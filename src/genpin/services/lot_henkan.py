@@ -12,6 +12,7 @@ from genpin.db.base import D, Database, insert, one, update, utcnow
 from ._common import (add_rireki, add_ukeharai, buzai_shiyou_chuu, create_lot, get_kyoten, get_lot, lot_summary,
                       next_doc_no, step_info)
 from .errors import GyoumuError
+from . import _hikiate as H
 from genpin.schema.codes import HENKAN_RIYUU_BY_SHUBETSU, label
 
 # 他のサービスから使う内部部品（UI からは使わない。SERVICE_API.md に載せない）
@@ -116,17 +117,20 @@ def _check_lot_usable(lot: dict, kyoten_cd: str | None = None):
 
 
 async def bunkatsu(db: Database, user: str, genpinhyo_no: str, kiridashi_suuryou: list, kyoten_cd: str | None = None, *,
-                   henkan_riyuu_kbn: str) -> dict:
+                   henkan_riyuu_kbn: str, shukka_meisai_id: int | None = None) -> dict:
     """ロットを分割する（元ロットを残し、切り出し分だけ新しい現品票を発行）。
 
     引数: genpinhyo_no＝元ロット、kiridashi_suuryou＝切り出す数量の list（例 [100, 50]）、kyoten_cd＝操作した拠点、
           henkan_riyuu_kbn＝分割の理由（REWORK 一部リワーク／SAMPLE サンプル抜き取り／SHIP_UNIT 出荷単位調整／OTHER その他）。
-          T_LOT_HENKAN.HENKAN_RIYUU_KBN に記録する
-    条件: 元ロットが仕掛中か在庫、着手中でない、保留中でない。切り出し合計 < 元の数量（元に残す数量が要る）
+          T_LOT_HENKAN.HENKAN_RIYUU_KBN に記録する。shukka_meisai_id＝倉庫のピッキングで切り出すときの出荷明細（souko.picking が
+          渡す。その明細の受注の出荷準備中の引当は切り出す側として数える）
+    条件: 元ロットが仕掛中か在庫、着手中でない、保留中でない。切り出し合計 < 元の数量（元に残す数量が要る）。
+          受注の引当は元のロットに残るので、元に残す数量は（引当中＋受注の出荷準備中）以上（HIKIATE_ZUMI）
     記録: T_LOT_HENKAN（分割・確定）、入力1行（元ロット×合計）、出力（新ロットごと）、新しい T_LOT と発行履歴（産出時発行）、
           T_LOT_UKEHARAI（元ロット 投入−合計、新ロット 産出＋）、T_LOT_KOUTEI_RIREKI（新ロットの到着）
     戻り値: {'lot_henkan_no', 'lot_henkan_id', 'moto_lot': lot_summary, 'shin_lots': [lot_summary]}
-    例外: HENKAN_RIYUU_FUSEI, SUURYOU_FUSEI, BUNKATSU_SUURYOU_FUSEI, HORYUU_LOT_SOUSA_FUKA, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI
+    例外: HENKAN_RIYUU_FUSEI, SUURYOU_FUSEI, BUNKATSU_SUURYOU_FUSEI, HORYUU_LOT_SOUSA_FUKA, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI,
+          HIKIATE_ZUMI
     """
     check_henkan_riyuu("SPLIT", henkan_riyuu_kbn)
     qs = [D(q) for q in kiridashi_suuryou]
@@ -138,6 +142,7 @@ async def bunkatsu(db: Database, user: str, genpinhyo_no: str, kiridashi_suuryou
         total = sum(qs, Decimal(0))
         if total >= D(lot["genzai_suuryou"]):
             raise GyoumuError("BUNKATSU_SUURYOU_FUSEI", goukei=total, genzai=lot["genzai_suuryou"])
+        await H.check_nokori(db, lot, D(lot["genzai_suuryou"]) - total, shukka_meisai_id=shukka_meisai_id)
         h, news = await bunkatsu_core(db, user, SHORI_BUNKATSU, lot, qs, riyuu_kbn=henkan_riyuu_kbn)
         moto = await get_lot(db, lot_id=lot["lot_id"])
     return {"lot_henkan_no": h["lot_henkan_no"], "lot_henkan_id": h["lot_henkan_id"], "moto_lot": lot_summary(moto),
@@ -158,10 +163,12 @@ async def tougou(db: Database, user: str, genpinhyo_nos: list[str], kyoten_cd: s
     引数: henkan_riyuu_kbn＝統合の理由（SHIP_UNIT 出荷単位調整／OTHER その他）。T_LOT_HENKAN.HENKAN_RIYUU_KBN に記録する
 
     混載規則: 所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態が一致すること。
-             どれも保留中・着手中でないこと。
+             どれも保留中・着手中でないこと。受注の引当（引当中・出荷準備中）が無いこと（入力ロットは全量消費するので、
+             引当があれば HIKIATE_ZUMI。先に受注の引当を外す）。
     記録: T_LOT_HENKAN（統合）、入力（各ロット全量）、出力（新ロット1）、受払（投入−／産出＋）、新ロットの到着
     戻り値: {'lot_henkan_no','lot_henkan_id','shin_lot': lot_summary,'moto_lots':[lot_summary]}
-    例外: HENKAN_RIYUU_FUSEI、KONSAI_FUKA（どの条件が違うかを riyuu に入れる）、HORYUU_LOT_SOUSA_FUKA、LOT_SHIYOU_FUKA
+    例外: HENKAN_RIYUU_FUSEI、KONSAI_FUKA（どの条件が違うかを riyuu に入れる）、HORYUU_LOT_SOUSA_FUKA、LOT_SHIYOU_FUKA、
+          HIKIATE_ZUMI
     """
     check_henkan_riyuu("MERGE", henkan_riyuu_kbn)
     if len(genpinhyo_nos) < 2 or len(set(genpinhyo_nos)) != len(genpinhyo_nos):
@@ -170,6 +177,7 @@ async def tougou(db: Database, user: str, genpinhyo_nos: list[str], kyoten_cd: s
         lots = [await get_lot(db, n) for n in genpinhyo_nos]
         for lt in lots:
             _check_lot_usable(lt, kyoten_cd)
+            await H.check_nashi(db, lt)
         base = lots[0]
         for col, msg in KONSAI_RULES:
             if any(lt[col] != base[col] for lt in lots[1:]):
@@ -249,6 +257,7 @@ async def tougou_kenshou(db: Database, genpinhyo_nos: list[str], kyoten_cd: str 
             if lt["genpinhyo_no"] in seen:
                 raise GyoumuError("KONSAI_FUKA", riyuu="同じ現品票をすでに読みました")
             _check_lot_usable(lt, kyoten_cd)
+            await H.check_nashi(db, lt)
             if i > 0:
                 for col, msg in KONSAI_RULES:
                     if lt[col] != base[col]:

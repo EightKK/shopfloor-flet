@@ -2,7 +2,8 @@
 
 タブ1「出荷準備」：左＝準備中の出荷の一覧と「新しい出荷」、右＝新規の配分の入力（出荷先・参照番号・品目と数量）か、
   選んだ出荷のピッキング（配分したロットをスキャンして出荷場へ。一部だけのロットはその場で分割）と確定・取消。
-タブ2「仕入先受入」：仕入先・品目・数量・仕入先ロット番号・納品書番号を入れて受入（新しい現品票）。右は最近の受入。
+タブ2「仕入先受入」：仕入先・品目・数量・単価（初期値は仕入単価マスタ）・仕入先ロット番号・納品書番号を入れて受入
+  （新しい現品票）。右は最近の受入（原価の権限があれば、行を押して締めていない受入の単価を直せる。DESIGN_NOTES 99・119）。
 タブ3「棚卸」：拠点の棚卸を始め、ロットをスキャンして実棚数量を入れ、確定で差異を棚卸調整にする。
 """
 from __future__ import annotations
@@ -12,10 +13,11 @@ from decimal import Decimal, InvalidOperation
 import flet as ft
 
 from genpin.schema.codes import label
-from genpin.services import idou, master, souko
+from genpin.services import genka, idou, master, souko
 
 from .. import components as C
 from .. import theme as T
+from .zaiko_ukeharai import KENGEN_SHIME, genka_kengen, ukeire_tanka_dialog
 
 ROUTE = "/souko"
 TITLE = "倉庫"
@@ -49,13 +51,13 @@ class Souko:
         self.tab = int(params["tab"]) if str(params.get("tab", "")).isdigit() and int(params["tab"]) < 3 else 0
         # 出荷準備
         self.junbi: list[dict] = []
-        self.sel: str | None = None
+        self.sel: str | None = params.get("no") if self.tab == 0 else None   # 受注の出荷準備から開く（DESIGN_NOTES 135）
         self.detail: dict | None = None
         self.new: dict | None = None
         self.err = None
         self.last: dict | None = None
         # 仕入先受入
-        self.uk = {"tori": None, "hin": None, "qty": "", "lotno": "", "denpyou": "",
+        self.uk = {"tori": None, "hin": None, "qty": "", "tanka": "", "tanka_tani": "", "lotno": "", "denpyou": "",
                    "basho": {"value": "SHELF", "label": "部材棚"}}
         self.uk_rows: list[dict] = []
         self.uk_err = None
@@ -236,7 +238,7 @@ class Souko:
             r = await self.guarded(lambda: souko.haibun_torikeshi(self.db, self.u["user_cd"], no))
             if r:
                 self.ctx.log("haibun-torikeshi", no)
-                self.ctx.notify(f"出荷 {no} の配分を取り消しました", "warn")
+                self.ctx.notify(f"出荷 {no} の配分を取り消しました" + C.jidou_kaijo_bun(r.get("jidou_kaijo")), "warn")
                 self.sel, self.detail, self.last = None, None, None
                 self.junbi = await souko.shukka_junbi_ichiran(self.db, self.kyoten)
                 self.draw()
@@ -248,7 +250,8 @@ class Souko:
         # 出荷番号と出荷先は1つの列に重ねる（左の区画は狭く、列を分けると出荷先が切れて読めない）
         t = C.SelTable([("出荷先・出荷番号", 5), ("品目", 3), ("ピッキング", 84, "right")], self.pick_junbi, key="sj")
         t.set_rows([[ft.Column([C.txt(r["saki_mei"] or "", T.FS_BODY, bold=True, max_lines=1),
-                                C.txt(f"{r['shukka_no']}" + (f"　参照 {r['gaibu_denpyou_no']}" if r["gaibu_denpyou_no"] else ""),
+                                C.txt(f"{r['shukka_no']}" + (f"　受注 {'、'.join(r['juchu_nos'])}" if r.get("juchu_nos") else
+                                                     (f"　参照 {r['gaibu_denpyou_no']}" if r["gaibu_denpyou_no"] else "")),
                                       T.FS_SMALL, color=T.SUB, max_lines=2)], spacing=0, tight=True),
                      C.txt(r["hinmoku"] or "", T.FS_SUB, max_lines=2),
                      C.txt(f"{r['picking_zumi']} / {r['lot_suu']}", T.FS_BODY, bold=True,
@@ -350,12 +353,15 @@ class Souko:
                        C.badge(f"ピッキング {d['picking_zumi']} / {d['lot_suu']}",
                                "ok" if d["picking_zumi"] == d["lot_suu"] else "warn")],
                       spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        juchu_nos = d.get("juchu_nos") or []
         info = C.txt(f"{dict(SAKI)[d['shukkasaki_kbn']]}　"
-                     f"{d['saki_mei'] or ''}" + (f"　参照 {d['gaibu_denpyou_no']}" if d["gaibu_denpyou_no"] else ""),
+                     f"{d['saki_mei'] or ''}" + (f"　受注 {'、'.join(juchu_nos)}" if juchu_nos else
+                                                 (f"　参照 {d['gaibu_denpyou_no']}" if d["gaibu_denpyou_no"] else "")),
                      T.FS_SUB, color=T.SUB)
         goukei = C.txt("　".join(f"{_hin(g)} {C.fmt_qty(g['suuryou'])} {g['tani']}" for g in d["goukei"]), T.FS_BODY)
         fiori = C.is_fiori()
-        ctrls: list[ft.Control] = [] if fiori else [head, info, goukei]
+        ctrls: list[ft.Control] = [] if fiori else [head, info, goukei] + (
+            [ft.Row(self.juchu_links(juchu_nos), spacing=8, wrap=True)] if self.juchu_links(juchu_nos) else [])
         if prep:
             nokori = d["lot_suu"] - d["picking_zumi"]
             ctrls.append(C.next_step(f"下のロットを置き場所から取り、現品票をスキャンしてください（あと {nokori}）" if nokori
@@ -385,7 +391,9 @@ class Souko:
                 tags=[C.badge(f"ピッキング {d['picking_zumi']} / {d['lot_suu']}",
                               "ok" if d["picking_zumi"] == d["lot_suu"] else "warn")],
                 attrs=[("出荷先", f"{dict(SAKI)[d['shukkasaki_kbn']]}　{d['saki_mei'] or ''}"),
-                       ("参照", d["gaibu_denpyou_no"] or "—"), ("品目と数量", goukei)])
+                       ("受注", "、".join(juchu_nos)) if juchu_nos else ("参照", d["gaibu_denpyou_no"] or "—"),
+                       ("品目と数量", goukei)],
+                actions=self.juchu_links(juchu_nos))
             body = ctrls + [C.obj_section("配分したロット", t.control, count=d["lot_suu"])]
             footer = C.footer_bar([
                 C.button("配分を取り消す", self.do_torikeshi, kind="danger", width=190, key="btn_torikeshi"),
@@ -399,6 +407,16 @@ class Souko:
                                  C.primary_button("出荷を確定", self.do_kakutei, width=220, key="btn_kakutei",
                                                   disabled=d["picking_zumi"] != d["lot_suu"])]))
         return ft.Column(ctrls, spacing=10, scroll=ft.ScrollMode.AUTO)
+
+    def juchu_links(self, juchu_nos: list) -> list[ft.Control]:
+        """受注から作った出荷：受注の画面へ戻るボタン（受注を開ける利用者だけ）。"""
+        m = next((x for x in getattr(self.ctx, "screens", None) or [] if getattr(x, "ROUTE", None) == "/juchu"), None)
+        if not juchu_nos or m is None or not self.ctx.can_open(m):
+            return []
+        return [C.button(f"受注 {no}", (lambda n=no: self.ctx.navigate("/juchu", no=n)), kind="text",
+                         icon=ft.Icons.RECEIPT_LONG_OUTLINED, height=44, size=T.FS_SUB, width=250,
+                         key=f"btn_juchu_{i}")
+                for i, no in enumerate(juchu_nos)]
 
     # ================================================================ 仕入先受入
     async def uk_choose(self, what: str):
@@ -417,11 +435,24 @@ class Souko:
             items = [{"value": c, "label": n} for c, n in (("SHELF", "部材棚"), ("RECV", "受入場"))]
             title = "置き場所"
 
-        def chosen(v):
+        async def chosen(v):
             self.uk[what] = next(i for i in items if i["value"] == v)
+            if what in ("tori", "hin"):
+                await self.uk_tanka_shokichi()
             self.draw()
 
         C.choice_dialog(self.ctx, title, items, chosen)
+
+    async def uk_tanka_shokichi(self):
+        """仕入先と品目がそろったら、単価に仕入単価マスタの値を入れる（無ければ空）。"""
+        u = self.uk
+        if not (u["tori"] and u["hin"]):
+            return
+        r = await C.run_guarded(self.ctx, lambda: genka.ukeire_tanka_shokichi(
+            self.db, kyoten_cd=self.kyoten, hinmoku_id=u["hin"]["value"], torihikisaki_cd=u["tori"]["value"]))
+        if r:
+            u["tanka"] = C.fmt_qty(r["tanka"], blank="").replace(",", "") if r["tanka"] is not None else ""
+            u["tanka_tani"] = f"{r['tsuuka_cd'] or ''}/{r['tani']}"
 
     async def uk_touroku(self):
         u = self.uk
@@ -437,7 +468,7 @@ class Souko:
 
         r = await self.guarded(lambda: idou.ukeire(
             self.db, self.u["user_cd"], kyoten_cd=self.kyoten, ukeiremoto_kbn="SUPPLIER",
-            hinmoku_id=u["hin"]["value"], suuryou=str(q), torihikisaki_cd=u["tori"]["value"],
+            hinmoku_id=u["hin"]["value"], suuryou=str(q), torihikisaki_cd=u["tori"]["value"], tanka=u["tanka"],
             shiiresaki_lot_no=u["lotno"].strip() or None, gaibu_denpyou_no=u["denpyou"].strip() or None,
             hokan_basho_cd=u["basho"]["value"]), on_error=on_err)
         if r:
@@ -446,6 +477,7 @@ class Souko:
             self.ctx.log("shiire-ukeire", {"ukeire_no": r["ukeire_no"], "no": r["lot"]["genpinhyo_no"]})
             self.ctx.notify(f"受入 {r['ukeire_no']}：現品票 {r['lot']['genpinhyo_no']} を発行しました")
             u.update({"qty": "", "lotno": "", "denpyou": ""})
+            await self.uk_tanka_shokichi()
             self.uk_rows = await souko.shiire_ukeire_ichiran(self.db, self.kyoten)
             self.draw()
 
@@ -467,6 +499,10 @@ class Souko:
                     C.txt(unit, T.FS_BODY, color=T.SUB),
                     C.button(basho["label"], lambda: self.uk_choose("basho"), width=140, sub="置き場所", key="uk_basho")],
                    spacing=T.GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row([C.text_input(u["tanka"], hint="単価", width=150, keyboard=ft.KeyboardType.NUMBER, key="uk_tanka",
+                                 on_change=lambda v: u.__setitem__("tanka", v)),
+                    C.txt(u["tanka_tani"], T.FS_BODY, color=T.SUB)],
+                   spacing=T.GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             C.text_input(u["lotno"], hint="仕入先ロット番号（任意）", key="uk_lotno", on_change=lambda v: u.__setitem__("lotno", v)),
             C.text_input(u["denpyou"], hint="納品書番号（任意）", key="uk_denpyou",
                          on_change=lambda v: u.__setitem__("denpyou", v)),
@@ -485,16 +521,24 @@ class Souko:
                                    disabled=not (u["tori"] and u["hin"]))
         if not fiori:
             form.append(ft.Row([ft.Container(expand=True), touroku]))
-        t = C.Table([("受入", 4), ("現品票", 128), ("品目", 2), ("数量", 72, "right")], scroll=True)
+        shuusei = genka_kengen(self.ctx, KENGEN_SHIME)   # 原価の権限があれば行を押して単価を直せる
+        t = C.Table([("受入", 4), ("現品票", 128), ("品目", 2), ("数量・単価", 92, "right")], scroll=True,
+                    on_row_click=self.tanka_dialog if shuusei else None)
         t.set_rows([[ft.Column([C.txt(r["ukeire_no"], T.FS_SMALL, bold=True, no_wrap=True),
                                 C.txt(f"{C.fmt_dt(r['ukeire_nichiji'], fmt='%m/%d %H:%M')}　{r['torihikisaki_mei'] or ''}",
                                       T.FS_SMALL, color=T.SUB, max_lines=1)], spacing=0, tight=True),
                      C.txt(r["genpinhyo_no"], T.FS_SMALL, no_wrap=True), C.txt(_hin(r), T.FS_SMALL, max_lines=1),
-                     f"{C.fmt_qty(r['suuryou'])} {r['tani']}"] for r in self.uk_rows], empty_text="受入はまだありません")
+                     ft.Column([C.txt(f"{C.fmt_qty(r['suuryou'])} {r['tani']}", T.FS_SMALL, no_wrap=True),
+                                C.txt(f"@{C.fmt_qty(r['ukeire_tanka'])}" if r.get("ukeire_tanka") is not None else "単価なし",
+                                      T.FS_SMALL - 1, no_wrap=True,
+                                      color=T.SUB if r.get("ukeire_tanka") is not None else T.ORANGE)],
+                               spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.END)]
+                    for r in self.uk_rows], keys=[r["ukeire_no"] for r in self.uk_rows],
+                   empty_text="受入はまだありません")
         if fiori:
             # 左の列＝入力のページ（受入の内容のセクション、受入を登録はフッター）、右の列＝最近の受入の一覧
             begin = C.column_page(
-                ft.Column([C.obj_section("受入の内容", form[1:5]), *form[5:]], spacing=16, tight=True),
+                ft.Column([C.obj_section("受入の内容", form[1:6]), *form[6:]], spacing=16, tight=True),
                 header=C.object_header("仕入先から受入", sub=self.kyoten), footer=C.footer_bar([touroku]))
             mid = ft.Container(ft.Column([C.list_toolbar("最近の受入", len(self.uk_rows)),
                                           ft.Container(t.control, expand=True)], spacing=10, expand=True), padding=16)
@@ -503,6 +547,17 @@ class Souko:
                        ft.Container(width=1, bgcolor=T.LINE),
                        ft.Column([C.txt("最近の受入", T.FS_SUB, color=T.SUB, bold=True), t.control], spacing=6, expand=58)],
                       spacing=16, vertical_alignment=ft.CrossAxisAlignment.STRETCH, expand=True)
+
+    def tanka_dialog(self, ukeire_no: str):
+        """受入単価の訂正（原価の権限があるとき。締めた月の受入は TANKA_SHIME_ZUMI を赤で出す）。部品は
+        zaiko_ukeharai.ukeire_tanka_dialog（受払表の警告・移動・出荷・受入の画面と共通）。"""
+        r = next((x for x in self.uk_rows if x["ukeire_no"] == ukeire_no), None)
+
+        async def done(_res):
+            self.uk_rows = await souko.shiire_ukeire_ichiran(self.db, self.kyoten)
+            self.draw()
+
+        return ukeire_tanka_dialog(self.ctx, r, done) if r else None
 
     # ================================================================ 棚卸
     async def tana_kaishi(self):
@@ -580,7 +635,8 @@ class Souko:
                                    on_error=on_err)
             if r:
                 self.ctx.log("tana-kakutei", {"no": t["tanaoroshi_no"], "chousei": len(r["chousei"])})
-                self.ctx.notify(f"棚卸 {t['tanaoroshi_no']} を確定しました（調整 {len(r['chousei'])} 件）")
+                self.ctx.notify(f"棚卸 {t['tanaoroshi_no']} を確定しました（調整 {len(r['chousei'])} 件）"
+                                + C.jidou_kaijo_bun(r.get("jidou_kaijo")), "warn" if r.get("jidou_kaijo") else "info")
                 self.tana, self.count, self.tana_last = None, None, None
                 self.tana_list = await souko.tanaoroshi_ichiran(self.db, self.kyoten)
                 self.draw()

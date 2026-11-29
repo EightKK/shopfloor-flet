@@ -2,9 +2,9 @@
 
 **Live demo: https://eightkk.github.io/shopfloor-flet/**
 
-現品票（ロットに付けるラベル）を中心に、現品票の発行、工程実績の入力、ロットの分割・統合、在庫照会、移動・出荷・受入、トレース（系譜）照会を **ブラウザだけで** 試せるアプリです。Python の [Flet](https://flet.dev) 1.1.4 で画面を作り、静的サイトとして出力します（Python はブラウザ内の Pyodide で動き、DB は [PGlite](https://pglite.dev)＝WebAssembly 版 PostgreSQL を IndexedDB に保存）。サーバーは不要で、実行時に CDN 等の外部へも取りに行きません。
+現品票（ロットに付けるラベル）を中心に、現品票の発行、工程実績の入力、ロットの分割・統合、在庫照会、移動・出荷・受入、トレース（系譜）照会、受注のロット引当と出荷、受払表（数量・金額）と月次締めを **ブラウザだけで** 試せるアプリです。Python の [Flet](https://flet.dev) 1.1.4 で画面を作り、静的サイトとして出力します（Python はブラウザ内の Pyodide で動き、DB は [PGlite](https://pglite.dev)＝WebAssembly 版 PostgreSQL を IndexedDB に保存）。サーバーは不要で、実行時に CDN 等の外部へも取りに行きません。
 
-> **English.** A prototype shop-floor production tracking app (lot labels, process results, lot split/merge, inventory, shipping, traceability) built with Flet 1.1.4 and exported as a fully static site: Python runs in the browser on Pyodide, and the database is PGlite persisted in IndexedDB. No server, no CDN at run time. The UI and docs are in Japanese. Sample data loads on first start, and your data stays in your own browser.
+> **English.** A prototype shop-floor production tracking app (lot labels, process results, lot split/merge, inventory, sales orders with lot allocation, shipping, stock ledger with moving-average costing and monthly closing, traceability) built with Flet 1.1.4 and exported as a fully static site: Python runs in the browser on Pyodide, and the database is PGlite persisted in IndexedDB. No server, no CDN at run time. The UI and docs are in Japanese. Sample data loads on first start, and your data stays in your own browser.
 
 ![工程実績入力](docs/screenshots/04_koutei_jisseki_open.png)
 
@@ -15,10 +15,11 @@
 | ホーム | 拠点の状況、業務の流れ（段階ごとの入口と待ちの件数） |
 | 現品票発行・工程実績入力・分割・統合 | 現場端末の画面。スキャン、着手時の検証、装置・作業者・部材の照合、中断・再開、不良、完了 |
 | 品質・訂正 | 不適合の起票と処置（リワーク・特別採用・廃棄）、保留の解除、検査記録、完了の取消 |
-| 在庫照会・移動・出荷・受入・倉庫 | 5つの見方の在庫、法人内移動・外注支給・法人間出荷・受入、出荷のピッキング、棚卸 |
+| 在庫照会・移動・出荷・受入・倉庫 | 5つの見方の在庫（引当済・引当可能の数も）と受払表（拠点×工程×品目。金額は受入単価と工数×賃率からの総平均、月次締め）、法人内移動・外注支給・法人間出荷・受入（受入単価）、出荷のピッキング、棚卸 |
+| 受注 | 受注の登録・CSV 取込、出荷拠点の在庫ロットへの引当・再引当、出荷準備→倉庫のピッキング→出荷確定、分納、引当の自動解除、納期遅れ・引当不足の警告 |
 | トレース照会 | 前方・後方の系譜図、影響ロットの一括保留 |
-| マスタ参照・製品構成・マスタ保守 | 品目・工程・製品BOP・組織、BOM／BOP の木、版の管理、Excel・CSV の一括取込 |
-| 設計情報 | システム概要、機能一覧、用語集、BPMN の業務フロー、概念データモデル、ER 図 |
+| マスタ参照・製品構成・マスタ保守 | 品目・工程・製品BOP・組織・仕入単価・賃率・販売単価、BOM／BOP の木、版の管理、Excel・CSV の一括取込 |
+| 設計情報 | システム概要、機能一覧、用語集、BPMN の業務フロー（受注〜出荷、受払表・原価・月次締めを含む5つ）、概念データモデル、ER 図 |
 | 管理・設定 | 監査ログ、連携（模擬）、カレンダー、権限、エクスポート・インポート・初期化 |
 
 どの画面も、上部バーの「使い方」で目的と手順を見られます。サンプルデータ（法人A 日本・法人B タイ）は初回起動時に自動で入ります。
@@ -37,7 +38,8 @@ Windows では `start.bat`（初回は環境作成とビルドも行う）／`st
 
 - データはブラウザ（オリジン）ごとで、端末間で共有しません。残したいデータは設定画面でエクスポートしてください。
 - 確認したブラウザは Chrome だけです。配信物は約 75 MB で、初回起動に十数秒かかります。
-- 認証、ラベルの実際の印刷、外部システムとの連携はありません。
+- 認証、ラベルの実際の印刷、外部システムとの連携、会計の仕訳・請求・消費税はありません。
+- 受払表・原価は開くたびに全期間の取引から計算します（取引が多いと重くなります）。
 
 詳細は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §8。
 

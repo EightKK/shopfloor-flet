@@ -160,6 +160,56 @@ MESSAGES: dict[str, dict] = {
     "SHUKKABA_NASHI": {"text": "拠点 {kyoten_cd} に出荷場（保管場所の区分＝出荷場）がありません。"},
     "TANAOROSHI_JISSHI_CHUU": {"text": "拠点 {kyoten_cd} では棚卸 {tanaoroshi_no} を実施中です。先に確定してください。"},
     "TANAOROSHI_TAISHOU_GAI": {"text": "{genpinhyo_no} はこの棚卸の拠点（{kyoten_cd}）のロットではありません。"},
+    # ---- 受注：登録・引当・出荷準備（services/juchu.py。DESIGN_NOTES 120〜） ----
+    "HIKIATE_ZUMI": {"text": "{genpinhyo_no} は受注 {juchu_no} に引き当てられています（引当 {hikiate}、ほかに使える数量 {aki}）。"
+                             "先に受注の引当を外すか、引き当てていない数量の範囲で使ってください。"},
+    "HIKIATE_ZUMI_IDOU": {"text": "{genpinhyo_no} は受注 {juchu_no} に引き当てられています。移動はロット全量で動くため、"
+                                  "先に受注の引当を外してください。"},
+    "JUCHU_MEISAI_NASHI": {"text": "受注の明細（品目・数量・納期）を入れてください。"},
+    "JUCHU_SAKI_FUMEI": {"text": "受注先が正しくありません（{riyuu}）。"},
+    "JUCHU_HINMOKU_FUSEI": {"text": "品目 {itm_cd} は受注できません（{riyuu}）。"},
+    "JUCHU_NOUKI_FUSEI": {"text": "日付が正しくありません（{hizuke}）。年-月-日で入れてください。"},
+    "JUCHU_JOUTAI": {"text": "受注 {juchu_no} の行 {gyou_no} は{joutai}のため、この操作はできません。"},
+    "JUCHU_SUURYOU_KAGEN": {"text": "受注数を {suuryou} にできません。出荷済 {shukka} と出荷準備中 {junbi} の合計 {kagen} より少なくできません。"},
+    "JUCHU_TORIKESHI_FUKA": {"text": "受注 {juchu_no} の行 {gyou_no} は出荷済か出荷準備中の数量があるため取り消せません。"
+                                     "残りは「打ち切り」で完了にしてください。"},
+    "JUCHU_JUNBI_CHUU": {"text": "受注 {juchu_no} の行 {gyou_no} は出荷準備中（{shukka_no}）です。先に出荷を確定するか、"
+                                 "出荷準備を取り消してください。"},
+    "JUCHU_NIJUU": {"text": "顧客注文番号 {kokyaku_chuumon_no} の受注はすでにあります（{juchu_no}）。"},
+    "HIKIATE_TAISHOU_GAI": {"text": "{genpinhyo_no} は引き当てられません（{riyuu}）。"},
+    "HIKIATE_CHOUKA": {"text": "引当が多すぎます。行 {gyou_no} の引当待ちは {hitsuyou} です（指定 {goukei}）。"},
+    "HIKIATE_AKI_FUSOKU": {"text": "{genpinhyo_no} の引当できる数量は {aki} です（指定 {suuryou}）。"},
+    "HIKIATE_NASHI": {"text": "受注 {juchu_no} に出荷準備できる引当がありません。先にロットを引き当ててください。"},
+    "JUCHU_TORIKOMI_ERR": {"text": "受注を取込めませんでした（{kensuu}件のエラー。何も登録していません）：{ichiran}"},
+    # 受注一覧・詳細・アラートの警告（level は WARN）
+    "JUCHU_NOUKI_OKURE": {"text": "納期 {nouki_bi} を過ぎています（残 {zan}）。", "level": "WARN"},
+    "JUCHU_HIKIATE_FUSOKU": {"text": "納期 {nouki_bi}（{made}）で、引当が {fusoku} 足りません。", "level": "WARN"},
+    "JUCHU_JIDOU_KAIJO": {"text": "{genpinhyo_no} の引当 {suuryou} を自動で外しました（{riyuu}）。再引当してください。",
+                          "level": "WARN"},
+    # ---- 原価：単価・賃率・月次締め（services/genka.py） ----
+    "TANKA_FUSEI": {"text": "単価が正しくありません（{tanka}）。0以上の数を入れてください。"},
+    "TANKA_SHIME_ZUMI": {"text": "受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。"},
+    "TANKA_MASTER_SHIME_ZUMI": {"text": "{taishou}の有効開始日 {tekiyou_kaishi_bi} は月次締めが済んだ {nengetsu} 以前のため、"
+                                        "登録・変更・削除できません。有効開始日を {tsugi} 以後にした行を足してください。"},
+    "NENGETSU_FUSEI": {"text": "月が正しくありません（{nengetsu}）。年-月（例 2026-11）で入れてください。"},
+    "KINGAKU_KIKAN": {"text": "金額は1か月ごとに出します（{kaishi}〜{shuuryou}）。期間を月の初日から末日にしてください。"},
+    "SHIME_ZUMI": {"text": "法人 {houjin_cd} の {nengetsu} は月次締めが済んでいます（締め戻しはできません）。"},
+    "SHIME_JUNBAN": {"text": "{nengetsu} は締められません。先に {mae} を締めてください（古い月から順に締めます）。"},
+    "SHIME_TOUGETSU": {"text": "{nengetsu} はまだ終わっていないため締められません（拠点 {kyoten_cd} の今日を含む月かその後）。"},
+    "SHIME_KAKE": {"text": "{nengetsu} は単価・賃率が欠けているため締められません（{kensuu} 件：{naiyou}）。"
+                           "受入の単価か賃率のマスタを入れてから締めてください。"},
+    # 試算の警告（行に付ける。level は WARN。月次締めでは SHIME_KAKE で止める）
+    "GENKA_TANKA_NASHI": {"text": "受入 {ukeire_no}（{genpinhyo_no}）の単価が入っていません。0円で試算しています。",
+                          "level": "WARN"},
+    "GENKA_CHINRITSU_NASHI": {"text": "工程実績 {koutei_jisseki_no} の賃率がありません（{kyoten_cd}・作業区 {sagyouku_cd}・"
+                                      "{hizuke}）。加工費を0円で試算しています。", "level": "WARN"},
+    "GENKA_TANKA_KIMARAZU": {"text": "受の数量が無いため平均単価が決まりません。払出・棚卸調整を0円で評価しています。",
+                             "level": "WARN"},
+    "GENKA_SHUUSOKU_SHINAI": {"text": "平均単価の計算が {kaisuu} 回で収束しませんでした。最後の値で試算しています。",
+                              "level": "WARN"},
+    # ---- 受払表（services/ukeharai.py） ----
+    "KIKAN_FUSEI": {"text": "期間が正しくありません（{kaishi}〜{shuuryou}）。開始日と終了日を年-月-日で、開始日が終了日と同じか前になるように入れてください。"},
+    "CSV_SHURUI_FUSEI": {"text": "CSV の種類が正しくありません（{shurui}）。集計表（SHUUKEI）か明細（MEISAI）を選んでください。"},
     # ---- 品質の後処理（services/hinshitsu.py） ----
     "FUTEKIGOU_KIHYOU_ZUMI": {"text": "このロットには処置が終わっていない不適合 {futekigou_no} があります。その不適合の処置を決めてください。"},
     "FUTEKIGOU_SHOCHI_ZUMI": {"text": "不適合 {futekigou_no} はすでに処置（{shochi}）が決まっています。"},
@@ -175,7 +225,7 @@ MESSAGES: dict[str, dict] = {
 
 # 着手時の検証で NG が複数あるときの重要度（前ほど重要）。画面は先頭の1つだけを見せる（DESIGN_NOTES の判断 34）。
 # ロットそのものの状態（不合格・保留＝現物を保留置場へ）→ 所在（輸送中・使えない状態）→ 場所（拠点違い）→ 工程の順番。
-JUUYOUDO = ["FUGOUKAKU", "HORYUU_CHUU", "YUSOU_CHUU", "LOT_SHIYOU_FUKA", "BUZAI_SHIYOU_CHUU", "JISSHI_KYOTEN_CHIGAI", "SHOZAI_CHIGAI",
+JUUYOUDO = ["FUGOUKAKU", "HORYUU_CHUU", "YUSOU_CHUU", "LOT_SHIYOU_FUKA", "BUZAI_SHIYOU_CHUU", "HIKIATE_ZUMI", "JISSHI_KYOTEN_CHIGAI", "SHOZAI_CHIGAI",
             "HOUJINKAN_STEP", "KOUTEI_MIKANRYOU", "KOUTEI_SUBETE_KANRYOU"]
 
 

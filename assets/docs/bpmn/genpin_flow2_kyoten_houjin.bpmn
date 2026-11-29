@@ -19,28 +19,28 @@
       </bpmn:lane>
     </bpmn:laneSet>
     <bpmn:startEvent id="K_start" name="支給品が届く">
-      <bpmn:outgoing>Flow_flow2_7</bpmn:outgoing>
+      <bpmn:outgoing>Flow_flow2_12</bpmn:outgoing>
       <bpmn:messageEventDefinition id="MessageEventDefinition_K_start" />
     </bpmn:startEvent>
     <bpmn:userTask id="K_touchaku" name="到着を確認（預け在庫）">
-      <bpmn:incoming>Flow_flow2_7</bpmn:incoming>
-      <bpmn:outgoing>Flow_flow2_8</bpmn:outgoing>
+      <bpmn:incoming>Flow_flow2_12</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow2_13</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:userTask id="K_kakou" name="リード加工の着手・完了を入力">
-      <bpmn:incoming>Flow_flow2_8</bpmn:incoming>
-      <bpmn:outgoing>Flow_flow2_9</bpmn:outgoing>
+      <bpmn:incoming>Flow_flow2_13</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow2_14</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:userTask id="K_henso" name="法人Aへ返送（移動伝票）">
-      <bpmn:incoming>Flow_flow2_9</bpmn:incoming>
-      <bpmn:outgoing>Flow_flow2_10</bpmn:outgoing>
+      <bpmn:incoming>Flow_flow2_14</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow2_15</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:endEvent id="K_end" name="返送済み">
-      <bpmn:incoming>Flow_flow2_10</bpmn:incoming>
+      <bpmn:incoming>Flow_flow2_15</bpmn:incoming>
     </bpmn:endEvent>
-    <bpmn:sequenceFlow id="Flow_flow2_7" sourceRef="K_start" targetRef="K_touchaku" />
-    <bpmn:sequenceFlow id="Flow_flow2_8" sourceRef="K_touchaku" targetRef="K_kakou" />
-    <bpmn:sequenceFlow id="Flow_flow2_9" sourceRef="K_kakou" targetRef="K_henso" />
-    <bpmn:sequenceFlow id="Flow_flow2_10" sourceRef="K_henso" targetRef="K_end" />
+    <bpmn:sequenceFlow id="Flow_flow2_12" sourceRef="K_start" targetRef="K_touchaku" />
+    <bpmn:sequenceFlow id="Flow_flow2_13" sourceRef="K_touchaku" targetRef="K_kakou" />
+    <bpmn:sequenceFlow id="Flow_flow2_14" sourceRef="K_kakou" targetRef="K_henso" />
+    <bpmn:sequenceFlow id="Flow_flow2_15" sourceRef="K_henso" targetRef="K_end" />
   </bpmn:process>
   <bpmn:process id="Process_PA" name="法人A 日本" isExecutable="false">
     <bpmn:laneSet id="LaneSet_PA">
@@ -50,8 +50,15 @@
         <bpmn:flowNodeRef>A_shuppatsu</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>A_henso</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>A_touchaku</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>A_join</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>A_shukka</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>A_end</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>A_picking</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_LA_E" name="営業">
+        <bpmn:flowNodeRef>E_start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>E_juchu</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>E_junbi</bpmn:flowNodeRef>
       </bpmn:lane>
     </bpmn:laneSet>
     <bpmn:startEvent id="A_start" name="前工程の完了（JP2 梱包）">
@@ -74,19 +81,45 @@
       <bpmn:incoming>Flow_flow2_4</bpmn:incoming>
       <bpmn:outgoing>Flow_flow2_5</bpmn:outgoing>
     </bpmn:userTask>
-    <bpmn:userTask id="A_shukka" name="出荷を記録（出荷先＝法人B・輸送中）">
+    <bpmn:exclusiveGateway id="A_join">
       <bpmn:incoming>Flow_flow2_5</bpmn:incoming>
+      <bpmn:incoming>Flow_flow2_11</bpmn:incoming>
       <bpmn:outgoing>Flow_flow2_6</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="A_shukka" name="出荷を確定（出荷先＝法人B・輸送中）">
+      <bpmn:incoming>Flow_flow2_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow2_7</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:endEvent id="A_end" name="出荷済み">
-      <bpmn:incoming>Flow_flow2_6</bpmn:incoming>
+      <bpmn:incoming>Flow_flow2_7</bpmn:incoming>
     </bpmn:endEvent>
+    <bpmn:startEvent id="E_start" name="法人Bから注文が届く">
+      <bpmn:outgoing>Flow_flow2_8</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MessageEventDefinition_E_start" />
+    </bpmn:startEvent>
+    <bpmn:userTask id="E_juchu" name="受注を登録（受注先＝グループ法人B）">
+      <bpmn:incoming>Flow_flow2_8</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow2_9</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="E_junbi" name="引当・出荷準備">
+      <bpmn:incoming>Flow_flow2_9</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow2_10</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="A_picking" name="ピッキング（倉庫＞出荷準備）">
+      <bpmn:incoming>Flow_flow2_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow2_11</bpmn:outgoing>
+    </bpmn:userTask>
     <bpmn:sequenceFlow id="Flow_flow2_1" sourceRef="A_start" targetRef="A_idou" />
     <bpmn:sequenceFlow id="Flow_flow2_2" sourceRef="A_idou" targetRef="A_shuppatsu" />
     <bpmn:sequenceFlow id="Flow_flow2_3" sourceRef="A_shuppatsu" targetRef="A_henso" />
     <bpmn:sequenceFlow id="Flow_flow2_4" sourceRef="A_henso" targetRef="A_touchaku" />
-    <bpmn:sequenceFlow id="Flow_flow2_5" sourceRef="A_touchaku" targetRef="A_shukka" />
-    <bpmn:sequenceFlow id="Flow_flow2_6" sourceRef="A_shukka" targetRef="A_end" />
+    <bpmn:sequenceFlow id="Flow_flow2_5" sourceRef="A_touchaku" targetRef="A_join" />
+    <bpmn:sequenceFlow id="Flow_flow2_6" sourceRef="A_join" targetRef="A_shukka" />
+    <bpmn:sequenceFlow id="Flow_flow2_7" sourceRef="A_shukka" targetRef="A_end" />
+    <bpmn:sequenceFlow id="Flow_flow2_8" sourceRef="E_start" targetRef="E_juchu" />
+    <bpmn:sequenceFlow id="Flow_flow2_9" sourceRef="E_juchu" targetRef="E_junbi" />
+    <bpmn:sequenceFlow id="Flow_flow2_10" sourceRef="E_junbi" targetRef="A_picking" />
+    <bpmn:sequenceFlow id="Flow_flow2_11" name="受注の出荷" sourceRef="A_picking" targetRef="A_join" />
   </bpmn:process>
   <bpmn:process id="Process_PB" name="法人B タイ TH1" isExecutable="false">
     <bpmn:laneSet id="LaneSet_PB">
@@ -102,80 +135,99 @@
       </bpmn:lane>
     </bpmn:laneSet>
     <bpmn:startEvent id="B_start" name="現品が届く">
-      <bpmn:outgoing>Flow_flow2_11</bpmn:outgoing>
+      <bpmn:outgoing>Flow_flow2_16</bpmn:outgoing>
       <bpmn:messageEventDefinition id="MessageEventDefinition_B_start" />
     </bpmn:startEvent>
-    <bpmn:userTask id="B_ukeire" name="受入を記録（相手伝票番号）">
-      <bpmn:incoming>Flow_flow2_11</bpmn:incoming>
-      <bpmn:outgoing>Flow_flow2_12</bpmn:outgoing>
+    <bpmn:userTask id="B_ukeire" name="受入を記録（相手伝票番号・受入単価）">
+      <bpmn:incoming>Flow_flow2_16</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow2_17</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:serviceTask id="B_lot" name="新しいロットと現品票・法人間ロット対応">
-      <bpmn:incoming>Flow_flow2_12</bpmn:incoming>
-      <bpmn:outgoing>Flow_flow2_13</bpmn:outgoing>
+      <bpmn:incoming>Flow_flow2_17</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow2_18</bpmn:outgoing>
     </bpmn:serviceTask>
     <bpmn:userTask id="B_atokoutei" name="後工程（組立・最終検査・梱包）">
-      <bpmn:incoming>Flow_flow2_13</bpmn:incoming>
-      <bpmn:outgoing>Flow_flow2_14</bpmn:outgoing>
+      <bpmn:incoming>Flow_flow2_18</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow2_19</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:userTask id="B_shukka" name="出荷を記録（顧客へ）">
-      <bpmn:incoming>Flow_flow2_14</bpmn:incoming>
-      <bpmn:outgoing>Flow_flow2_15</bpmn:outgoing>
+      <bpmn:incoming>Flow_flow2_19</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow2_20</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:endEvent id="B_end" name="出荷済み">
-      <bpmn:incoming>Flow_flow2_15</bpmn:incoming>
+      <bpmn:incoming>Flow_flow2_20</bpmn:incoming>
     </bpmn:endEvent>
-    <bpmn:sequenceFlow id="Flow_flow2_11" sourceRef="B_start" targetRef="B_ukeire" />
-    <bpmn:sequenceFlow id="Flow_flow2_12" sourceRef="B_ukeire" targetRef="B_lot" />
-    <bpmn:sequenceFlow id="Flow_flow2_13" sourceRef="B_lot" targetRef="B_atokoutei" />
-    <bpmn:sequenceFlow id="Flow_flow2_14" sourceRef="B_atokoutei" targetRef="B_shukka" />
-    <bpmn:sequenceFlow id="Flow_flow2_15" sourceRef="B_shukka" targetRef="B_end" />
+    <bpmn:sequenceFlow id="Flow_flow2_16" sourceRef="B_start" targetRef="B_ukeire" />
+    <bpmn:sequenceFlow id="Flow_flow2_17" sourceRef="B_ukeire" targetRef="B_lot" />
+    <bpmn:sequenceFlow id="Flow_flow2_18" sourceRef="B_lot" targetRef="B_atokoutei" />
+    <bpmn:sequenceFlow id="Flow_flow2_19" sourceRef="B_atokoutei" targetRef="B_shukka" />
+    <bpmn:sequenceFlow id="Flow_flow2_20" sourceRef="B_shukka" targetRef="B_end" />
   </bpmn:process>
   <bpmndi:BPMNDiagram id="BPMNDiagram_flow2" name="拠点・法人をまたぐフロー">
     <bpmndi:BPMNPlane id="BPMNPlane_flow2" bpmnElement="Collaboration_flow2">
       <bpmndi:BPMNShape id="Participant_PK_di" bpmnElement="Participant_PK" isHorizontal="true">
-        <dc:Bounds x="20" y="20" width="2624" height="190" />
+        <dc:Bounds x="20" y="20" width="2782" height="190" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Participant_PA_di" bpmnElement="Participant_PA" isHorizontal="true">
-        <dc:Bounds x="20" y="294" width="2624" height="150" />
+        <dc:Bounds x="20" y="294" width="2782" height="370" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Participant_PB_di" bpmnElement="Participant_PB" isHorizontal="true">
-        <dc:Bounds x="20" y="528" width="2624" height="300" />
+        <dc:Bounds x="20" y="748" width="2782" height="300" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Lane_LK_di" bpmnElement="Lane_LK" isHorizontal="true">
-        <dc:Bounds x="54" y="20" width="2590" height="190" />
+        <dc:Bounds x="54" y="20" width="2748" height="190" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Lane_LA_di" bpmnElement="Lane_LA" isHorizontal="true">
-        <dc:Bounds x="54" y="294" width="2590" height="150" />
+        <dc:Bounds x="54" y="294" width="2748" height="220" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_LA_E_di" bpmnElement="Lane_LA_E" isHorizontal="true">
+        <dc:Bounds x="54" y="514" width="2748" height="150" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Lane_LB_L_di" bpmnElement="Lane_LB_L" isHorizontal="true">
-        <dc:Bounds x="54" y="528" width="2590" height="150" />
+        <dc:Bounds x="54" y="748" width="2748" height="150" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Lane_LB_M_di" bpmnElement="Lane_LB_M" isHorizontal="true">
-        <dc:Bounds x="54" y="678" width="2590" height="150" />
+        <dc:Bounds x="54" y="898" width="2748" height="150" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="A_start_di" bpmnElement="A_start">
-        <dc:Bounds x="161" y="351" width="36" height="36" />
-        <bpmndi:BPMNLabel><dc:Bounds x="138" y="393" width="81" height="34" /></bpmndi:BPMNLabel>
+        <dc:Bounds x="161" y="386" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="138" y="428" width="81" height="34" /></bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="A_idou_di" bpmnElement="A_idou">
-        <dc:Bounds x="269" y="327" width="136" height="84" />
+        <dc:Bounds x="269" y="362" width="136" height="84" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="A_shuppatsu_di" bpmnElement="A_shuppatsu">
-        <dc:Bounds x="427" y="327" width="136" height="84" />
+        <dc:Bounds x="427" y="362" width="136" height="84" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="A_henso_di" bpmnElement="A_henso">
-        <dc:Bounds x="1267" y="351" width="36" height="36" />
-        <bpmndi:BPMNLabel><dc:Bounds x="1246" y="393" width="78" height="17" /></bpmndi:BPMNLabel>
+        <dc:Bounds x="1267" y="386" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1246" y="428" width="78" height="17" /></bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="A_touchaku_di" bpmnElement="A_touchaku">
-        <dc:Bounds x="1375" y="327" width="136" height="84" />
+        <dc:Bounds x="1375" y="362" width="136" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="A_join_di" bpmnElement="A_join" isMarkerVisible="true">
+        <dc:Bounds x="1576" y="379" width="50" height="50" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="A_shukka_di" bpmnElement="A_shukka">
-        <dc:Bounds x="1533" y="327" width="136" height="84" />
+        <dc:Bounds x="1691" y="362" width="136" height="84" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="A_end_di" bpmnElement="A_end">
-        <dc:Bounds x="1741" y="351" width="36" height="36" />
-        <bpmndi:BPMNLabel><dc:Bounds x="1733" y="393" width="52" height="17" /></bpmndi:BPMNLabel>
+        <dc:Bounds x="1899" y="386" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1891" y="428" width="52" height="17" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="E_start_di" bpmnElement="E_start">
+        <dc:Bounds x="635" y="571" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="620" y="613" width="65" height="34" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="E_juchu_di" bpmnElement="E_juchu">
+        <dc:Bounds x="743" y="547" width="136" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="E_junbi_di" bpmnElement="E_junbi">
+        <dc:Bounds x="901" y="547" width="136" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="A_picking_di" bpmnElement="A_picking">
+        <dc:Bounds x="1059" y="424" width="136" height="84" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="K_start_di" bpmnElement="K_start">
         <dc:Bounds x="635" y="97" width="36" height="36" />
@@ -195,91 +247,116 @@
         <bpmndi:BPMNLabel><dc:Bounds x="1259" y="139" width="52" height="17" /></bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="B_start_di" bpmnElement="B_start">
-        <dc:Bounds x="1741" y="585" width="36" height="36" />
-        <bpmndi:BPMNLabel><dc:Bounds x="1726" y="627" width="65" height="17" /></bpmndi:BPMNLabel>
+        <dc:Bounds x="1899" y="805" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1884" y="847" width="65" height="17" /></bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="B_ukeire_di" bpmnElement="B_ukeire">
-        <dc:Bounds x="1849" y="561" width="136" height="84" />
+        <dc:Bounds x="2007" y="781" width="136" height="84" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="B_lot_di" bpmnElement="B_lot">
-        <dc:Bounds x="2007" y="561" width="136" height="84" />
+        <dc:Bounds x="2165" y="781" width="136" height="84" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="B_atokoutei_di" bpmnElement="B_atokoutei">
-        <dc:Bounds x="2165" y="711" width="136" height="84" />
+        <dc:Bounds x="2323" y="931" width="136" height="84" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="B_shukka_di" bpmnElement="B_shukka">
-        <dc:Bounds x="2323" y="561" width="136" height="84" />
+        <dc:Bounds x="2481" y="781" width="136" height="84" />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="B_end_di" bpmnElement="B_end">
-        <dc:Bounds x="2531" y="585" width="36" height="36" />
-        <bpmndi:BPMNLabel><dc:Bounds x="2523" y="627" width="52" height="17" /></bpmndi:BPMNLabel>
+        <dc:Bounds x="2689" y="805" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="2681" y="847" width="52" height="17" /></bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
       <bpmndi:BPMNEdge id="Flow_flow2_1_di" bpmnElement="Flow_flow2_1">
-        <di:waypoint x="197" y="369" />
-        <di:waypoint x="269" y="369" />
+        <di:waypoint x="197" y="404" />
+        <di:waypoint x="269" y="404" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_flow2_2_di" bpmnElement="Flow_flow2_2">
-        <di:waypoint x="405" y="369" />
-        <di:waypoint x="427" y="369" />
+        <di:waypoint x="405" y="404" />
+        <di:waypoint x="427" y="404" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_flow2_3_di" bpmnElement="Flow_flow2_3">
-        <di:waypoint x="563" y="369" />
-        <di:waypoint x="1267" y="369" />
+        <di:waypoint x="563" y="404" />
+        <di:waypoint x="1267" y="404" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_flow2_4_di" bpmnElement="Flow_flow2_4">
-        <di:waypoint x="1303" y="369" />
-        <di:waypoint x="1375" y="369" />
+        <di:waypoint x="1303" y="404" />
+        <di:waypoint x="1375" y="404" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_flow2_5_di" bpmnElement="Flow_flow2_5">
-        <di:waypoint x="1511" y="369" />
-        <di:waypoint x="1533" y="369" />
+        <di:waypoint x="1511" y="404" />
+        <di:waypoint x="1576" y="404" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_flow2_6_di" bpmnElement="Flow_flow2_6">
-        <di:waypoint x="1669" y="369" />
-        <di:waypoint x="1741" y="369" />
+        <di:waypoint x="1626" y="404" />
+        <di:waypoint x="1691" y="404" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_flow2_7_di" bpmnElement="Flow_flow2_7">
+        <di:waypoint x="1827" y="404" />
+        <di:waypoint x="1899" y="404" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow2_8_di" bpmnElement="Flow_flow2_8">
+        <di:waypoint x="671" y="589" />
+        <di:waypoint x="743" y="589" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow2_9_di" bpmnElement="Flow_flow2_9">
+        <di:waypoint x="879" y="589" />
+        <di:waypoint x="901" y="589" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow2_10_di" bpmnElement="Flow_flow2_10">
+        <di:waypoint x="1037" y="589" />
+        <di:waypoint x="1048" y="589" />
+        <di:waypoint x="1048" y="466" />
+        <di:waypoint x="1059" y="466" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow2_11_di" bpmnElement="Flow_flow2_11">
+        <di:waypoint x="1127" y="508" />
+        <di:waypoint x="1127" y="536" />
+        <di:waypoint x="1601" y="536" />
+        <di:waypoint x="1601" y="429" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1194" y="515" width="65" height="17" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow2_12_di" bpmnElement="Flow_flow2_12">
         <di:waypoint x="671" y="115" />
         <di:waypoint x="743" y="115" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_flow2_8_di" bpmnElement="Flow_flow2_8">
+      <bpmndi:BPMNEdge id="Flow_flow2_13_di" bpmnElement="Flow_flow2_13">
         <di:waypoint x="879" y="115" />
         <di:waypoint x="901" y="115" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_flow2_9_di" bpmnElement="Flow_flow2_9">
+      <bpmndi:BPMNEdge id="Flow_flow2_14_di" bpmnElement="Flow_flow2_14">
         <di:waypoint x="1037" y="115" />
         <di:waypoint x="1059" y="115" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_flow2_10_di" bpmnElement="Flow_flow2_10">
+      <bpmndi:BPMNEdge id="Flow_flow2_15_di" bpmnElement="Flow_flow2_15">
         <di:waypoint x="1195" y="115" />
         <di:waypoint x="1267" y="115" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_flow2_11_di" bpmnElement="Flow_flow2_11">
-        <di:waypoint x="1777" y="603" />
-        <di:waypoint x="1849" y="603" />
+      <bpmndi:BPMNEdge id="Flow_flow2_16_di" bpmnElement="Flow_flow2_16">
+        <di:waypoint x="1935" y="823" />
+        <di:waypoint x="2007" y="823" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_flow2_12_di" bpmnElement="Flow_flow2_12">
-        <di:waypoint x="1985" y="603" />
-        <di:waypoint x="2007" y="603" />
+      <bpmndi:BPMNEdge id="Flow_flow2_17_di" bpmnElement="Flow_flow2_17">
+        <di:waypoint x="2143" y="823" />
+        <di:waypoint x="2165" y="823" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_flow2_13_di" bpmnElement="Flow_flow2_13">
-        <di:waypoint x="2143" y="603" />
-        <di:waypoint x="2154" y="603" />
-        <di:waypoint x="2154" y="753" />
-        <di:waypoint x="2165" y="753" />
+      <bpmndi:BPMNEdge id="Flow_flow2_18_di" bpmnElement="Flow_flow2_18">
+        <di:waypoint x="2301" y="823" />
+        <di:waypoint x="2312" y="823" />
+        <di:waypoint x="2312" y="973" />
+        <di:waypoint x="2323" y="973" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_flow2_14_di" bpmnElement="Flow_flow2_14">
-        <di:waypoint x="2301" y="753" />
-        <di:waypoint x="2312" y="753" />
-        <di:waypoint x="2312" y="603" />
-        <di:waypoint x="2323" y="603" />
+      <bpmndi:BPMNEdge id="Flow_flow2_19_di" bpmnElement="Flow_flow2_19">
+        <di:waypoint x="2459" y="973" />
+        <di:waypoint x="2470" y="973" />
+        <di:waypoint x="2470" y="823" />
+        <di:waypoint x="2481" y="823" />
       </bpmndi:BPMNEdge>
-      <bpmndi:BPMNEdge id="Flow_flow2_15_di" bpmnElement="Flow_flow2_15">
-        <di:waypoint x="2459" y="603" />
-        <di:waypoint x="2531" y="603" />
+      <bpmndi:BPMNEdge id="Flow_flow2_20_di" bpmnElement="Flow_flow2_20">
+        <di:waypoint x="2617" y="823" />
+        <di:waypoint x="2689" y="823" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="MsgFlow_flow2_1_di" bpmnElement="MsgFlow_flow2_1">
-        <di:waypoint x="495" y="327" />
+        <di:waypoint x="495" y="362" />
         <di:waypoint x="495" y="252" />
         <di:waypoint x="653" y="252" />
         <di:waypoint x="653" y="133" />
@@ -289,15 +366,15 @@
         <di:waypoint x="1127" y="157" />
         <di:waypoint x="1127" y="252" />
         <di:waypoint x="1285" y="252" />
-        <di:waypoint x="1285" y="351" />
+        <di:waypoint x="1285" y="386" />
         <bpmndi:BPMNLabel><dc:Bounds x="1137" y="232" width="91" height="17" /></bpmndi:BPMNLabel>
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="MsgFlow_flow2_3_di" bpmnElement="MsgFlow_flow2_3">
-        <di:waypoint x="1601" y="411" />
-        <di:waypoint x="1601" y="486" />
-        <di:waypoint x="1759" y="486" />
-        <di:waypoint x="1759" y="585" />
-        <bpmndi:BPMNLabel><dc:Bounds x="1611" y="466" width="156" height="17" /></bpmndi:BPMNLabel>
+        <di:waypoint x="1759" y="446" />
+        <di:waypoint x="1759" y="706" />
+        <di:waypoint x="1917" y="706" />
+        <di:waypoint x="1917" y="805" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1769" y="686" width="156" height="17" /></bpmndi:BPMNLabel>
       </bpmndi:BPMNEdge>
     </bpmndi:BPMNPlane>
   </bpmndi:BPMNDiagram>

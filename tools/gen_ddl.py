@@ -64,10 +64,20 @@ TYPE_OVERRIDES = {
     "HYOUJUN_JIKAN_FUN": "NUMERIC(12,2)",
     "SAISOU_KAISUU": "INTEGER",
     "HIZUKE": "DATE",
+    # 原価（単価・賃率は小さい値も持てるよう6桁、金額は4桁。端数は通貨の桁で丸めてから入れる）
+    "TANKA": "NUMERIC(18,6)",
+    "UKEIRE_TANKA": "NUMERIC(18,6)",
+    "HEIKIN_TANKA": "NUMERIC(18,6)",
+    "CHINRITSU": "NUMERIC(18,6)",
+    "KINGAKU": "NUMERIC(18,4)",
+    # 受注（販売単価も単価と同じ6桁。DESIGN_NOTES 120）
+    "HANBAI_TANKA": "NUMERIC(18,6)",
+    "GYOU_NO": "INTEGER",
     # 〜SHA は利用者コード（共通列 TOUROKUSHA と同じ書き方）
     "SHOUNINSHA": "TEXT",
     "KAIJOSHA": "TEXT",
     "KENSASHA": "TEXT",
+    "SHIMESHA": "TEXT",
 }
 
 # 区分列・UK 以外で NOT NULL にする列（テーブル → 列）
@@ -99,6 +109,15 @@ NOT_NULL_EXTRA: dict[str, set[str]] = {
     "M_SAIBAN_HANI": {"KYOTEN_ID", "SETTOUBU", "KAISHI_NO", "SHUURYOU_NO", "TSUGI_NO"},
     "M_CODE": {"HYOUJI_MEI_JA"},
     "M_SAGYOU_HYOUJUN_TEJUN": {"TEJUN_NAIYOU"},
+    "M_SHIIRE_TANKA": {"TANKA"},
+    "M_CHINRITSU": {"CHINRITSU"},
+    "T_GETSUJI_SHIME": {"TSUUKA_CD", "SHIME_NICHIJI", "SHIMESHA"},
+    "T_GETSUJI_SHIME_MEISAI": {"SUURYOU", "KINGAKU"},
+    "T_GETSUJI_SHIME_LOT": {"HINMOKU_ID", "TANI", "KOUTEI_GROUP_CD", "KOUTEI_CD", "SUURYOU"},
+    "M_HANBAI_TANKA": {"TANKA"},
+    "T_JUCHU": {"TORIHIKISAKI_ID", "KYOTEN_ID", "JUCHU_BI"},
+    "T_JUCHU_MEISAI": {"HINMOKU_ID", "JUCHU_SUURYOU", "TANI", "NOUKI_BI"},
+    "T_JUCHU_HIKIATE": {"JUCHU_MEISAI_ID", "LOT_ID", "HIKIATE_SUURYOU"},
 }
 
 DEFAULTS = {
@@ -107,6 +126,14 @@ DEFAULTS = {
     "GENZAI_SUURYOU": "0",
     "SAISOU_KAISUU": "0",
     "SAKUJO_FLG": "0",
+}
+
+# 表ごとの既定値（DEFAULTS より優先）。月次締め明細の工程なしは空文字（一意キーを効かせるため NULL にしない）
+TABLE_DEFAULTS = {
+    ("T_GETSUJI_SHIME_MEISAI", "KOUTEI_GROUP_CD"): "''",
+    ("T_GETSUJI_SHIME_MEISAI", "KOUTEI_CD"): "''",
+    ("T_GETSUJI_SHIME_LOT", "KOUTEI_GROUP_CD"): "''",
+    ("T_GETSUJI_SHIME_LOT", "KOUTEI_CD"): "''",
 }
 
 # 区分列の既定値
@@ -134,6 +161,14 @@ EXTRA_CHECKS = {
     "T_LOT_TAIOU": ["SHUKKA_LOT_ID <> UKEIRE_LOT_ID", "SUURYOU > 0"],
     "M_SAIBAN_HANI": ["KAISHI_NO <= SHUURYOU_NO", "TSUGI_NO BETWEEN KAISHI_NO AND SHUURYOU_NO + 1"],
     "M_HINMOKU_TAIOU": ["KANSAN_KEISUU > 0"],
+    "M_SHIIRE_TANKA": ["TANKA >= 0"],
+    "M_CHINRITSU": ["CHINRITSU >= 0"],
+    "T_UKEIRE": ["UKEIRE_TANKA IS NULL OR UKEIRE_TANKA >= 0"],
+    "T_GETSUJI_SHIME": ["SHIME_NENGETSU ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'"],
+    "T_GETSUJI_SHIME_LOT": ["YUSOU_NENGETSU IS NULL OR YUSOU_NENGETSU ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'"],
+    "M_HANBAI_TANKA": ["TANKA >= 0"],
+    "T_JUCHU_MEISAI": ["JUCHU_SUURYOU > 0", "HANBAI_TANKA IS NULL OR HANBAI_TANKA >= 0"],
+    "T_JUCHU_HIKIATE": ["HIKIATE_SUURYOU > 0"],
     # 理由は分割（4種）と統合（2種）だけ。codes.HENKAN_RIYUU_BY_SHUBETSU から作る
     "T_LOT_HENKAN": ["HENKAN_RIYUU_KBN IS NULL OR " + " OR ".join(
         f"(HENKAN_SHUBETSU_KBN = '{k}' AND HENKAN_RIYUU_KBN IN ({', '.join(repr(x) for x in v)}))"
@@ -152,6 +187,7 @@ EXTRA_INDEXES = [
     ("T_GENPINHYO_HAKKOU_RIREKI", ["GENPINHYO_NO"]),
     ("M_HINMOKU", ["ITM_CD"]),
     ("M_CODE", ["CODE_SHUBETSU", "HYOUJI_JUN"]),
+    ("T_JUCHU_HIKIATE", ["LOT_ID", "JOUTAI_KBN"]),
 ]
 
 ATTR_RE = re.compile(r"^(?:(PK/FK|FK/UK|PK|FK|UK)\s+)?([A-Z][A-Z0-9_]*)\s*(.*)$")
@@ -300,7 +336,7 @@ def generate(design_path: Path = design_doc.DEFAULT_PATH) -> tuple[str, dict]:
                 continue
             typ = col_type(n)
             nn = False
-            default = DEFAULTS.get(n)
+            default = TABLE_DEFAULTS.get((t, n), DEFAULTS.get(n))
             if c["values"]:
                 check_codes_against_design(t, n, c["values"])
             sh = C.column_shubetsu(t, n)

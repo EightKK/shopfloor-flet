@@ -15,7 +15,10 @@ async def zaiko_shoukai(db: Database, *, houjin_cd: str | None = None, kyoten_cd
     """在庫残高（V_ZAIKO_ZANDAKA）を名前つきで返す。条件は省略可。
 
     戻り値: [{'houjin_cd','kyoten_cd','kyoten_mei','kyoten_kbn','itm_cd','sub1','hinmoku_mei','tani',
-              'butsuri_joutai_kbn','hinshitsu_joutai_kbn','horyuu_flg','suuryou': Decimal,'lot_suu': int}]
+              'butsuri_joutai_kbn','hinshitsu_joutai_kbn','horyuu_flg','suuryou': Decimal,'lot_suu': int,
+              'hikiate_zumi': Decimal（受注の引当中＋出荷準備中）,'hikiate_kanou': Decimal（良品在庫の行だけ：数量−引当中−準備中の出荷。
+              ほかの行は0）}]
+    受払表は変えない（引当は受払を作らない。DESIGN_NOTES 128）。
     """
     conds, params = [], []
     for col, v in (("h.houjin_cd", houjin_cd), ("k.kyoten_cd", kyoten_cd), ("i.itm_cd", itm_cd),
@@ -24,14 +27,37 @@ async def zaiko_shoukai(db: Database, *, houjin_cd: str | None = None, kyoten_cd
             params.append(v)
             conds.append(f"{col} = ${len(params)}")
     where = (" WHERE " + " AND ".join(conds)) if conds else ""
-    return await db.query(f"""
+    rows = await db.query(f"""
         SELECT h.houjin_cd, k.kyoten_cd, k.kyoten_mei, k.kyoten_kbn, i.itm_cd, i.sub1, i.hinmoku_mei, i.kijun_tani AS tani,
-               z.butsuri_joutai_kbn, z.hinshitsu_joutai_kbn, z.horyuu_flg, z.suuryou, z.lot_suu
+               z.butsuri_joutai_kbn, z.hinshitsu_joutai_kbn, z.horyuu_flg, z.suuryou, z.lot_suu,
+               z.shoyuu_houjin_id, z.shozai_kyoten_id, z.hinmoku_id
           FROM V_ZAIKO_ZANDAKA z
           JOIN M_HOUJIN h ON h.houjin_id = z.shoyuu_houjin_id
           JOIN M_KYOTEN k ON k.kyoten_id = z.shozai_kyoten_id
           JOIN M_HINMOKU i ON i.hinmoku_id = z.hinmoku_id{where}
          ORDER BY h.houjin_cd, k.kyoten_cd, i.itm_cd, i.sub1, z.butsuri_joutai_kbn, z.hinshitsu_joutai_kbn""", params)
+    hk = {(r["shoyuu_houjin_id"], r["shozai_kyoten_id"], r["hinmoku_id"], r["butsuri_joutai_kbn"], r["hinshitsu_joutai_kbn"],
+           r["horyuu_flg"]): r for r in await db.query(f"""
+        SELECT l.shoyuu_houjin_id, l.shozai_kyoten_id, l.hinmoku_id, l.butsuri_joutai_kbn, l.hinshitsu_joutai_kbn, l.horyuu_flg,
+               sum({_HIKIATE}) AS hikiate, sum({_JUNBI}) AS junbi, sum({_HAIBUN}) AS haibun
+          FROM T_LOT l WHERE l.sakujo_flg = 0 AND l.genzai_suuryou <> 0
+         GROUP BY 1, 2, 3, 4, 5, 6""")}
+    for r in rows:
+        x = hk.get((r.pop("shoyuu_houjin_id"), r.pop("shozai_kyoten_id"), r.pop("hinmoku_id"), r["butsuri_joutai_kbn"],
+                    r["hinshitsu_joutai_kbn"], r["horyuu_flg"])) or {}
+        r["hikiate_zumi"] = D(x.get("hikiate")) + D(x.get("junbi"))
+        ok = r["butsuri_joutai_kbn"] == "STOCK" and not r["horyuu_flg"] and r["hinshitsu_joutai_kbn"] != "FAIL"
+        r["hikiate_kanou"] = max(D(r["suuryou"]) - D(x.get("hikiate")) - D(x.get("haibun")), Decimal(0)) if ok else Decimal(0)
+    return rows
+
+
+# ロットごとの受注の引当中・出荷準備中と、準備中の出荷の出荷明細の数量（在庫照会の「引当済」「引当可能」。DESIGN_NOTES 128）
+_HIKIATE = """COALESCE((SELECT sum(h.hikiate_suuryou) FROM T_JUCHU_HIKIATE h WHERE h.lot_id = l.lot_id
+                          AND h.joutai_kbn = 'HIKIATE' AND h.sakujo_flg = 0), 0)"""
+_JUNBI = """COALESCE((SELECT sum(h.hikiate_suuryou) FROM T_JUCHU_HIKIATE h WHERE h.lot_id = l.lot_id
+                        AND h.joutai_kbn = 'JUNBI' AND h.sakujo_flg = 0), 0)"""
+_HAIBUN = """COALESCE((SELECT sum(x.suuryou) FROM T_SHUKKA_MEISAI x JOIN T_SHUKKA s ON s.shukka_id = x.shukka_id
+                         WHERE x.lot_id = l.lot_id AND x.sakujo_flg = 0 AND s.joutai_kbn = 'PREP' AND s.sakujo_flg = 0), 0)"""
 
 
 async def koutei_betsu_shikake(db: Database, *, kyoten_cd: str | None = None, houjin_cd: str | None = None) -> list[dict]:
@@ -346,7 +372,9 @@ async def zaiko_lot_meisai(db: Database, *, houjin_cd: str | None = None, kyoten
               'koutei_group_mei','step_no','koutei_mei','touroku_nichiji',
               'keika_nissuu_touroku': int（現品票の登録からの日数）,'kikan': 経過期間の名前,
               'tairyuu': None | {'keika_nissuu','hyoujun_lt','chouka','machi_fun'}（現在ステップがある仕掛中・輸送中のみ。tairyuu_info）,
-              'idou_denpyou_no','idou_moto_kyoten_cd','shuppatsu_nichiji'（輸送中の移動伝票。無ければ None）}]（現品票番号順）
+              'idou_denpyou_no','idou_moto_kyoten_cd','shuppatsu_nichiji'（輸送中の移動伝票。無ければ None）,
+              'hikiate_zumi'（受注の引当中＋出荷準備中）,'hikiate_kanou'（良品在庫なら 数量−引当中−準備中の出荷、ほかは0）}]
+              （現品票番号順）
     """
     conds, params = ["l.genzai_suuryou <> 0"], []
     for col, v in (("h.houjin_cd", houjin_cd), ("k.kyoten_cd", kyoten_cd), ("i.itm_cd", itm_cd),
@@ -356,8 +384,10 @@ async def zaiko_lot_meisai(db: Database, *, houjin_cd: str | None = None, kyoten
             params.append(v)
             conds.append(f"{col} = ${len(params)}")
     params.append(int(limit))
-    rows = await db.query(LOT_SELECT + "".join(" AND " + c for c in conds)
-                          + f" ORDER BY l.genpinhyo_no LIMIT ${len(params)}", params)
+    rows = await db.query(LOT_SELECT.replace(" AS buzai_shiyou_jisseki_no",
+                                             f" AS buzai_shiyou_jisseki_no, {_HIKIATE} AS hk_hikiate, {_JUNBI} AS hk_junbi, "
+                                             f"{_HAIBUN} AS hk_haibun")
+                          + "".join(" AND " + c for c in conds) + f" ORDER BY l.genpinhyo_no LIMIT ${len(params)}", params)
     now = utcnow()
     idou: dict[int, dict] = {}
     if any(r["butsuri_joutai_kbn"] == "TRANSIT" for r in rows):
@@ -393,5 +423,9 @@ async def zaiko_lot_meisai(db: Database, *, houjin_cd: str | None = None, kyoten
                     "touroku_nichiji": r["touroku_nichiji"], "keika_nissuu_touroku": days,
                     "kikan": _kikan_label(days, kugiri), "tairyuu": tairyuu,
                     "idou_denpyou_no": d.get("idou_denpyou_no"), "idou_moto_kyoten_cd": d.get("idou_moto_kyoten_cd"),
-                    "shuppatsu_nichiji": d.get("shuppatsu_nichiji")})
+                    "shuppatsu_nichiji": d.get("shuppatsu_nichiji"),
+                    "hikiate_zumi": D(r["hk_hikiate"]) + D(r["hk_junbi"]),
+                    "hikiate_kanou": max(D(r["genzai_suuryou"]) - D(r["hk_hikiate"]) - D(r["hk_haibun"]), Decimal(0))
+                    if r["butsuri_joutai_kbn"] == "STOCK" and not r["horyuu_flg"] and r["hinshitsu_joutai_kbn"] != "FAIL"
+                    else Decimal(0)})
     return out

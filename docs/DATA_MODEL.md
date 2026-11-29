@@ -88,6 +88,8 @@
 
 ## マスタの表（master）
 
+組織・取引先・装置・作業者、品目と単位、工程・工程グループ・製品BOP、検査規格・作業標準、変更依頼と、金額のマスタ（原価の仕入単価・賃率、販売の販売単価）。金額のマスタは取引先×品目×単位（賃率は拠点×作業区）ごとに有効開始日で持ち、法人の機能通貨で、原価と販売を混ぜない。
+
 ### M_HOUJIN 法人
 
 グループ共通マスタ。行レベル分離のキーそのもの。
@@ -399,6 +401,44 @@
 - TEJUN_NAIYOU 手順の内容
 - KANRI_POINT 管理のポイント
 
+### M_SHIIRE_TANKA 仕入単価
+
+受入の単価の初期値。取引先×品目×単位ごとに有効開始日で持ち、受入の日（拠点の暦日）に有効な行のうち有効開始日が最も新しいものを使う。単価は法人の機能通貨で、その単位1あたり。グループ法人・外注先（有償支給の戻り）も取引先として持つ。
+
+- PK SHIIRE_TANKA_ID 仕入単価ID
+- FK HOUJIN_ID 法人
+- FK TORIHIKISAKI_ID 取引先
+- FK HINMOKU_ID 品目
+- TANI 単位
+- TEKIYOU_KAISHI_BI 有効開始日
+- UK (TORIHIKISAKI_ID, HINMOKU_ID, TANI, TEKIYOU_KAISHI_BI)
+- TANKA 単価（単位あたり・機能通貨）
+
+### M_CHINRITSU 賃率
+
+加工費＝工数×賃率の賃率。拠点×作業区ごとに有効開始日で持つ。賃率は1時間あたりの金額（法人の機能通貨）。工数は工程実績作業者の分なので、加工費＝工数（分）÷60×賃率。
+
+- PK CHINRITSU_ID 賃率ID
+- FK HOUJIN_ID 法人
+- FK KYOTEN_ID 拠点
+- FK SAGYOUKU_ID 作業区
+- TEKIYOU_KAISHI_BI 有効開始日
+- UK (KYOTEN_ID, SAGYOUKU_ID, TEKIYOU_KAISHI_BI)
+- CHINRITSU 賃率（1時間あたり・機能通貨）
+
+### M_HANBAI_TANKA 販売単価
+
+受注明細の単価の初期値。取引先（顧客・グループ法人）×品目×単位ごとに有効開始日で持ち、受注日（出荷拠点の暦日）に有効な行のうち有効開始日が最も新しいものを使う。単価は法人の機能通貨で、その単位1あたり。原価（仕入単価・賃率・受払表）とは混ぜない。
+
+- PK HANBAI_TANKA_ID 販売単価ID
+- FK HOUJIN_ID 法人
+- FK TORIHIKISAKI_ID 取引先
+- FK HINMOKU_ID 品目
+- TANI 単位
+- TEKIYOU_KAISHI_BI 有効開始日
+- UK (TORIHIKISAKI_ID, HINMOKU_ID, TANI, TEKIYOU_KAISHI_BI)
+- TANKA 単価（単位あたり・機能通貨）
+
 ### T_HENKOU_IRAI 変更依頼
 
 版を持つマスタの変更は必ず変更依頼を通す。影響確認は、対象品目を使う仕掛・在庫のロットを逆展開して行う。
@@ -412,6 +452,8 @@
 - SHOUNINSHA 承認者
 
 ## 実行の表（exec）
+
+ロット（現品票）とロット変換（系譜）、工程実績（人・装置・時間・区間・不良）、工程遷移履歴、検査・不適合・保留、現品票の発行履歴。実績は追記のみで、訂正は取消取引。
 
 ### T_LOT ロット（現品票）
 
@@ -628,9 +670,11 @@
 
 ## 在庫・系譜の表（stock）
 
+ロットの数量の増減（受払）と、移動・出荷・受入・法人間ロット対応・棚卸、受注（見出し・明細・引当）、月次締め、系譜と在庫残高のビュー。受払表は受払・工程遷移履歴・移動伝票から計算し、表には持たない（締めた月だけを月次締めに保存する）。受注の引当は受払を作らない。
+
 ### T_LOT_UKEHARAI ロット受払
 
-追記のみ。移動は受払を作らない。ロットの現在数量は受払の累計と一致する。
+追記のみ。移動は受払を作らない。ロットの現在数量は受払の累計と一致する。受払表・原価はこの表と工程遷移履歴・移動伝票から計算する。
 
 - PK LOT_UKEHARAI_ID 受払ID
 - FK SHOYUU_HOUJIN_ID 所有法人
@@ -660,9 +704,54 @@
 - TOUCHAKU_NICHIJI 到着日時
 - JOUTAI_KBN 状態
 
+### T_JUCHU 受注
+
+受注の見出し。受注先は顧客かグループ法人（外注先への有償支給は受注なしで出荷する）。登録と在庫の引当は別の操作。出荷拠点の良品在庫からロットを引き当て、出荷準備で倉庫の出荷（準備）を作る。金額は法人の機能通貨で、消費税は扱わない。
+
+- PK JUCHU_ID 受注ID
+- FK HOUJIN_ID 法人
+- UK JUCHU_NO 受注番号
+- JUCHUSAKI_KBN 受注先区分
+- FK TORIHIKISAKI_ID 受注先の取引先
+- FK AITE_HOUJIN_ID 相手法人（任意。グループ法人のとき）
+- FK KYOTEN_ID 出荷拠点
+- JUCHU_BI 受注日
+- KOKYAKU_CHUUMON_NO 顧客注文番号（任意。参照のみ）
+- BIKOU 備考
+- JOUTAI_KBN 状態
+
+### T_JUCHU_MEISAI 受注明細
+
+受注の行。数量は品目の基準単位だけ。引当数・出荷準備中の数・出荷済数は受注引当から数え、受注数−出荷済数＝残数が0で完了。数量は（出荷済＋出荷準備中）を下回れない。
+
+- PK JUCHU_MEISAI_ID 受注明細ID
+- FK JUCHU_ID 受注
+- GYOU_NO 行番号
+- UK (JUCHU_ID, GYOU_NO)
+- FK HINMOKU_ID 品目
+- JUCHU_SUURYOU 受注数
+- TANI 単位（品目の基準単位）
+- NOUKI_BI 納期
+- HANBAI_TANKA 販売単価（任意。単位あたり・機能通貨）
+- JOUTAI_KBN 状態
+- KANRYOU_RIYUU 完了理由（任意。打ち切り・取消のとき）
+
+### T_JUCHU_HIKIATE 受注引当
+
+受注明細×ロット×引当数。ロットの一部だけを引き当てられ、残りは別の受注に引き当てられる。出荷準備で出荷明細を指し（出荷明細と受注明細の対応）、出荷確定で出荷済になる。解除・自動解除の行は記録として残す。受払は作らない。
+
+- PK JUCHU_HIKIATE_ID 受注引当ID
+- FK JUCHU_MEISAI_ID 受注明細
+- FK LOT_ID ロット
+- HIKIATE_SUURYOU 引当数
+- JOUTAI_KBN 状態
+- FK SHUKKA_MEISAI_ID 出荷明細（任意。出荷準備・出荷済のとき）
+- KAIJO_NICHIJI 解除日時（任意）
+- KAIJO_RIYUU 解除理由（任意）
+
 ### T_SHUKKA 出荷
 
-顧客は外部コードで参照する。外注先への出荷は有償支給だけ。相手側の伝票番号は文字列で持ち、照合はしない。
+顧客は外部コードで参照する。外注先への出荷は有償支給だけ。相手側の伝票番号は文字列で持ち、照合はしない（受注から作った出荷は受注番号を入れる）。
 
 - PK SHUKKA_ID 出荷ID
 - FK HOUJIN_ID 法人
@@ -677,7 +766,7 @@
 
 ### T_SHUKKA_MEISAI 出荷明細
 
-出荷確定でロット受払（出荷）を同時に追記する。
+出荷確定でロット受払（出荷）を同時に追記する。受注から作った明細は受注引当から指される（受注明細との対応は受注引当で持つ）。
 
 - PK SHUKKA_MEISAI_ID 出荷明細ID
 - FK SHUKKA_ID 出荷
@@ -701,6 +790,7 @@
 - SUURYOU 数量
 - SHIIRESAKI_LOT_NO 仕入先ロットNo
 - 補 UKEIRE_NICHIJI 受入日時
+- 補 UKEIRE_TANKA 受入単価（任意。受入の単位あたり・機能通貨）
 
 ### T_LOT_TAIOU 法人間ロット対応
 
@@ -736,6 +826,61 @@
 - JITSUDANA_SUURYOU 実数
 - SAI_SUURYOU 差異
 
+### T_GETSUJI_SHIME 月次締め
+
+法人×月の締めの見出し。月は拠点のタイムゾーンでの暦月。古い月から順に締め、締めた月は変えない（締め戻しは無い）。締め日時より後に登録された受払・履歴は、属する日時が締めた月でも次の締めていない月に入れる。
+
+- PK GETSUJI_SHIME_ID 月次締めID
+- FK HOUJIN_ID 法人
+- SHIME_NENGETSU 締めの年月（YYYY-MM）
+- UK (HOUJIN_ID, SHIME_NENGETSU)
+- TSUUKA_CD 通貨（締めたときの機能通貨）
+- SHIME_NICHIJI 締め日時
+- SHIMESHA 締めた利用者
+
+### T_GETSUJI_SHIME_MEISAI 月次締め明細
+
+締めた月の残高と受払を「区分×数量×金額」の行で持つ。行のキーは拠点・品目・単位・工程（工程グループコード＋工程コード。工程なしは空文字）と区分（受払表の列のコード。期首・期末も行で持つ）。区分は列を固定しないので、区分を足しても表は変えない。平均単価はキーごとの月の総平均で、同じキーの行に同じ値を持つ。
+
+- PK GETSUJI_SHIME_MEISAI_ID 月次締め明細ID
+- FK GETSUJI_SHIME_ID 月次締め
+- FK KYOTEN_ID 拠点
+- FK HINMOKU_ID 品目
+- TANI 単位
+- KOUTEI_GROUP_CD 工程グループコード（工程なしは空文字）
+- KOUTEI_CD 工程コード（工程なしは空文字）
+- RETSU_CD 区分（受払表の列のコード）
+- UK (GETSUJI_SHIME_ID, KYOTEN_ID, HINMOKU_ID, TANI, KOUTEI_GROUP_CD, KOUTEI_CD, RETSU_CD)
+- SUURYOU 数量（±）
+- KINGAKU 金額（±・機能通貨）
+- HEIKIN_TANKA 平均単価（キーの月の総平均。決まらないときは空）
+
+### T_GETSUJI_SHIME_LOT 月次締めロット
+
+締めた月の終わり（起点の日時＝翌月1日 0:00 を UTC+14 で見た時刻。どの拠点の暦でも翌月が始まる前）のロットごとの状態。受払表・原価は、最後の締めより後の期間をこの状態と締めの明細を起点にし、それより後の受払・工程遷移履歴・移動だけを読んで計算する。行のキー（拠点・品目・単位・工程）はロットがその時点で数量を持つ受払表の行で、輸送中のロットは移動先の拠点と輸送中の数量・移動伝票・移動元の行を持つ。数量0で輸送中でないロットは持たない。締めの後に、起点より前の日時の取引が登録されたロットは、この状態を使わず全期間から再現する。
+
+- PK GETSUJI_SHIME_LOT_ID 月次締めロットID
+- FK GETSUJI_SHIME_ID 月次締め
+- FK HOUJIN_ID 法人（ロットの所有法人）
+- FK LOT_ID ロット
+- UK (GETSUJI_SHIME_ID, LOT_ID)
+- FK KYOTEN_ID 拠点（任意。起点の所在拠点。輸送中は移動先）
+- FK HINMOKU_ID 品目
+- TANI 単位
+- KOUTEI_GROUP_CD 工程グループコード（受払表の行。工程なしは空文字）
+- KOUTEI_CD 工程コード（受払表の行。工程なしは空文字）
+- FK KOUTEI_GROUP_STEP_ID ステップ（任意。最後にいたステップ）
+- KOUTEI_SHUURYOU_FLG 工程を離れた（そのステップを終えて在庫になった）
+- UKEHARAI_ARI_FLG 受払あり（受払が1件でもある）
+- SUURYOU 数量（受払の累計）
+- YUSOU_SUURYOU 輸送中の数量（任意。輸送中でなければ空）
+- FK IDOU_DENPYOU_ID 移動伝票（任意。輸送中の伝票）
+- FK IDOU_MOTO_KYOTEN_ID 移動元拠点（任意）
+- IDOU_MOTO_KOUTEI_GROUP_CD 移動元の工程グループコード（任意。輸送中の金額を評価する行）
+- IDOU_MOTO_KOUTEI_CD 移動元の工程コード（任意）
+- YUSOU_NENGETSU 移動出の取引の月（任意。輸送中の金額はこの月の移動元の行の平均単価）
+- ZENKIKAN_FLG 全期間から再現（1＝状態からは始められないので全期間の受払から再現する）
+
 ### V_LOT_KEIFU ロット系譜の辺（ビュー）
 
 確定済のロット変換の入力→出力と、T_LOT_TAIOU の和集合。取消済の変換は含めない。
@@ -761,6 +906,8 @@
 - LOT_SUU ロット数
 
 ## 共通の表（common）
+
+利用者・ロール・権限、採番範囲、拠点カレンダー、コードマスタ、連携の送受信、監査ログ、アラートルール。
 
 ### M_USER 利用者
 

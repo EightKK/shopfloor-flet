@@ -14,6 +14,10 @@
 - 顧客への出荷（JP1 ランクB 70 個・TH1 製品 50 個）、有償支給（1792 から K社へ。受入済み1件・受入待ち1件）
 - 出荷準備（JP1 の製品 1780 から 60 個を配分済み・ピッキング前）、JP1 の棚卸（確定済み。マスキング材の差異）
 - 連携の送信（販売管理の分は失敗）と受信の例、アラート条件（滞留・保留・棚卸差異・連携エラー）、ここからの監査ログ
+原価（seed_genka）
+- 仕入単価（仕入先・グループ法人・外注先×品目×単位）、全作業区の賃率（1時間あたり）、ロール「原価」と利用者 鈴木（suzuki）
+- 受入は単価を省いて流し、仕入単価マスタの値が入る（光沢剤（旧仕様）だけ手入力の例）
+- 月次締め：法人A・B とも 2026-10 まで締めた（10月は取引が無い）。11月は試算（12月になれば締められる）
 """
 from __future__ import annotations
 
@@ -134,7 +138,9 @@ async def _masters(db: Database) -> _Ids:
         ("A", "LF-HOOP", "", "リードフレーム（フープ）", "MID", "フープ"), ("A", "LF-PC", "", "リードフレーム（個片）", "MID", "個"),
         # 発行の時点では最終製品が決まらない例（中間品111 → 塗装仕上げなら 111X、溶接組立なら 111Y。DESIGN_NOTES 93）
         ("A", "MID-111", "", "中間品111（プレス品）", "MID", "個"), ("A", "FG-111X", "", "製品111X（塗装仕上げ）", "FG", "個"),
-        ("A", "FG-111Y", "", "製品111Y（溶接組立）", "FG", "個")]:
+        ("A", "FG-111Y", "", "製品111Y（溶接組立）", "FG", "個"),
+        # 受注のサンプル用の仕入品（仕入先から受け入れて顧客へ売る。受注・引当・分納の例を、ほかのサンプルの在庫に触れずに作る）
+        ("A", "FG-9100", "", "補修用端子（仕入品）", "FG", "個")]:
         I[f"i:{hj}:{cd}:{s1}"] = await ins("M_HINMOKU", {"houjin_id": I[hj], "itm_cd": cd, "sub1": s1, "sub2": "", "sub3": "",
                                                          "hinmoku_mei": mei, "hinmoku_kbn": kbn, "kijun_tani": tani,
                                                          "lot_kanri_kbn": "REQ",
@@ -302,7 +308,154 @@ async def _masters(db: Database) -> _Ids:
                                "jouken": '{}', "tsuuchisaki": "admin-jp", "yuukou_flg": 1})
     await ins("M_ALERT_RULE", {"houjin_id": I["B"], "alert_rule_cd": "AL-TAIRYUU-TH", "taishou_kbn": "STAGNATION",
                                "jouken": '{"hikaku": "HYOUJUN_LT"}', "tsuuchisaki": "leader-th1", "yuukou_flg": 1})
+    await seed_genka(db)
+    await seed_juchu_master(db)
     return I
+
+
+# 原価（DESIGN_NOTES 97・101）
+# 仕入単価：(法人, 取引先コード, 品目コード, SUB1, 単位, 有効開始日, 単価（その単位あたり・法人の機能通貨）)
+SHIIRE_TANKA = [
+    ("A", "T-SUP01", "PL-MAT-11", "", "kg", "2026-04-01", "1200"),
+    ("A", "T-SUP01", "PL-MAT-11", "", "kg", "2026-11-20", "1250"),     # 単価の改定（11/20 以後の受入から）
+    ("A", "T-SUP01", "PL-MAT-12", "", "L", "2026-04-01", "2600"),
+    ("A", "T-SUP01", "PL-MAT-14", "", "L", "2026-04-01", "1800"),
+    ("A", "T-SUP01", "PL-MAT-20", "", "L", "2026-04-01", "3200"),
+    ("A", "T-SUP01", "PL-MAT-31", "", "m", "2026-04-01", "45"),
+    ("A", "T-SUP01", "PL-MAT-31", "", "巻", "2026-04-01", "4200"),     # 別の単位の単価（1巻＝100m）
+    ("A", "T-SUP01", "FG-9100", "", "個", "2026-04-01", "300"),        # 受注のサンプル用の仕入品
+    ("A", "T-B", "FG-7310-A", "", "個", "2026-04-01", "820"),          # グループ法人（タイ）からの製品
+    ("A", "T-KSHA", "SEMI-2040", "B", "個", "2026-04-01", "95"),       # 外注先（有償支給の戻り）
+    ("B", "T-THSUP", "TH-PIN-01", "", "個", "2026-04-01", "0.85"),
+    ("B", "T-A", "TH-2040", "A", "個", "2026-04-01", "28.50"),         # グループ法人（日本）からのメッキ品
+]
+# 賃率：(拠点, 作業区, 有効開始日, 賃率（1時間あたり・法人の機能通貨）)。サンプルのすべての作業区
+CHINRITSU = [
+    ("JP1", "SM1", "2026-04-01", "3600"), ("JP1", "PL1", "2026-04-01", "4200"), ("JP1", "PL1", "2026-11-21", "4500"),
+    ("JP1", "PL2", "2026-04-01", "4200"), ("JP2", "KK1", "2026-04-01", "3000"), ("KSHA", "LD1", "2026-04-01", "3300"),
+    ("TH1", "AS1", "2026-04-01", "220"),
+]
+# 月次締め：(法人, 締めた利用者, 締めた日時)。どちらも 2026-10 を締めた
+SHIME = [("A", "suzuki", jst(2, 10)), ("B", "admin", ict(2, 10))]
+# ロール「原価」と権限、原価の担当（法人A）
+GENKA_ROLE = ("GENKA", "原価")
+GENKA_KENGEN = [("GENKA", "APPROVE"), ("ZAIKO", "READ"), ("TRACE", "READ")]
+GENKA_USERS = [("suzuki", "鈴木", "A")]
+
+
+async def seed_genka(db: Database, user: str = SEED) -> int:
+    """原価のサンプル（仕入単価・賃率・ロール「原価」と担当の利用者）を入れる。コードで引き、無いもの・登録済みのものは飛ばす。
+    サンプルの投入と、原価の表が無かった版の DB を移行するとき（migrate.UPGRADES）に使う。入れた行数を返す。"""
+    n = 0
+
+    async def ins(t, v):
+        nonlocal n
+        n += 1
+        return await insert(db, t, v, user, SEED)
+
+    for hj, tori, itm, s1, tani, bi, tanka in SHIIRE_TANKA:
+        r = await one(db, """SELECT h.houjin_id, t.torihikisaki_id, i.hinmoku_id FROM M_HOUJIN h
+                               JOIN M_TORIHIKISAKI t ON t.houjin_id = h.houjin_id AND t.torihikisaki_cd = $2 AND t.sakujo_flg = 0
+                               JOIN M_HINMOKU i ON i.houjin_id = h.houjin_id AND i.itm_cd = $3 AND i.sub1 = $4 AND i.sub2 = ''
+                                AND i.sub3 = '' AND i.sakujo_flg = 0
+                              WHERE h.houjin_cd = $1""", [hj, tori, itm, s1])
+        if not r or await one(db, "SELECT 1 AS x FROM M_SHIIRE_TANKA WHERE torihikisaki_id = $1 AND hinmoku_id = $2 AND tani = $3 "
+                                  "AND tekiyou_kaishi_bi = $4::date AND sakujo_flg = 0",
+                              [r["torihikisaki_id"], r["hinmoku_id"], tani, bi]):
+            continue
+        await ins("M_SHIIRE_TANKA", {"houjin_id": r["houjin_id"], "torihikisaki_id": r["torihikisaki_id"],
+                                     "hinmoku_id": r["hinmoku_id"], "tani": tani, "tekiyou_kaishi_bi": bi, "tanka": tanka})
+    for kyoten, ku, bi, cr in CHINRITSU:
+        r = await one(db, """SELECT k.houjin_id, k.kyoten_id, s.sagyouku_id FROM M_KYOTEN k
+                               JOIN M_SAGYOUKU s ON s.kyoten_id = k.kyoten_id AND s.sagyouku_cd = $2 AND s.sakujo_flg = 0
+                              WHERE k.kyoten_cd = $1 AND k.sakujo_flg = 0""", [kyoten, ku])
+        if not r or await one(db, "SELECT 1 AS x FROM M_CHINRITSU WHERE kyoten_id = $1 AND sagyouku_id = $2 "
+                                  "AND tekiyou_kaishi_bi = $3::date AND sakujo_flg = 0", [r["kyoten_id"], r["sagyouku_id"], bi]):
+            continue
+        await ins("M_CHINRITSU", {"houjin_id": r["houjin_id"], "kyoten_id": r["kyoten_id"], "sagyouku_id": r["sagyouku_id"],
+                                  "tekiyou_kaishi_bi": bi, "chinritsu": cr})
+    if not await one(db, "SELECT 1 AS x FROM M_HOUJIN WHERE sakujo_flg = 0"):
+        return n
+    role = await one(db, "SELECT role_id FROM M_ROLE WHERE role_cd = $1 AND sakujo_flg = 0", [GENKA_ROLE[0]])
+    role_id = role["role_id"] if role else await ins("M_ROLE", {"role_cd": GENKA_ROLE[0], "role_mei": GENKA_ROLE[1]})
+    for kinou, kg in GENKA_KENGEN:
+        if not await one(db, "SELECT 1 AS x FROM M_ROLE_KENGEN WHERE role_id = $1 AND kinou_cd = $2 AND sakujo_flg = 0",
+                         [role_id, kinou]):
+            await ins("M_ROLE_KENGEN", {"role_id": role_id, "kinou_cd": kinou, "kengen_kbn": kg})
+    for login, mei, hj in GENKA_USERS:
+        h = await one(db, "SELECT houjin_id FROM M_HOUJIN WHERE houjin_cd = $1 AND sakujo_flg = 0", [hj])
+        if not h or await one(db, "SELECT 1 AS x FROM M_USER WHERE login_id = $1 AND sakujo_flg = 0", [login]):
+            continue
+        uid = await ins("M_USER", {"login_id": login, "hyouji_mei": mei, "houjin_id": h["houjin_id"],
+                                   "hyouji_gengo_cd": "ja", "joutai_kbn": "ACTIVE"})
+        await ins("M_USER_ROLE", {"user_id": uid, "role_id": role_id, "houjin_id": h["houjin_id"], "kyoten_id": None})
+    return n
+
+
+# 受注（DESIGN_NOTES 120〜）
+# 販売単価：(法人, 取引先コード, 品目コード, SUB1, 単位, 有効開始日, 単価（その単位あたり・法人の機能通貨）)
+HANBAI_TANKA = [
+    ("A", "T-CUST01", "FG-9100", "", "個", "2026-04-01", "450"),
+    ("A", "T-CUST01", "FG-9100", "", "個", "2026-12-01", "480"),       # 単価の改定（12/1 以後の受注から）
+    ("A", "T-CUST01", "FG-7310-A", "", "個", "2026-04-01", "1500"),
+    ("A", "T-CUST01", "SEMI-2040", "B", "個", "2026-04-01", "120"),
+    ("A", "T-B", "FG-7310-A", "", "個", "2026-04-01", "1100"),          # グループ法人（タイ）向け
+    ("B", "T-THCUST", "TH-7310", "A", "個", "2026-04-01", "45.00"),
+]
+# ロール「営業」と権限、営業の担当（法人A）
+EIGYOU_ROLE = ("EIGYOU", "営業")
+EIGYOU_KENGEN = [("JUCHU", "WRITE"), ("ZAIKO", "READ"), ("TRACE", "READ")]
+EIGYOU_USERS = [("watanabe", "渡辺", "A")]
+# 受注のアラート条件：(法人, ルールコード, 対象, 条件, 通知先)
+JUCHU_ALERT = [("A", "AL-NOUKI", "NOUKI_OKURE", "{}", "eigyou-jp"),
+               ("A", "AL-HIKIATE", "HIKIATE_FUSOKU", '{"nissuu": 3}', "eigyou-jp"),
+               ("A", "AL-HIKIATE-KAIJO", "HIKIATE_KAIJO", "{}", "eigyou-jp")]
+
+
+async def seed_juchu_master(db: Database, user: str = SEED) -> int:
+    """受注のマスタのサンプル（販売単価・ロール「営業」と担当・受注のアラート条件）を入れる。コードで引き、無いもの・登録済みの
+    ものは飛ばす。サンプルの投入と、受注の表が無かった版の DB を移行するとき（migrate.UPGRADES）に使う。入れた行数を返す。"""
+    n = 0
+
+    async def ins(t, v):
+        nonlocal n
+        n += 1
+        return await insert(db, t, v, user, SEED)
+
+    for hj, tori, itm, s1, tani, bi, tanka in HANBAI_TANKA:
+        r = await one(db, """SELECT h.houjin_id, t.torihikisaki_id, i.hinmoku_id FROM M_HOUJIN h
+                               JOIN M_TORIHIKISAKI t ON t.houjin_id = h.houjin_id AND t.torihikisaki_cd = $2 AND t.sakujo_flg = 0
+                               JOIN M_HINMOKU i ON i.houjin_id = h.houjin_id AND i.itm_cd = $3 AND i.sub1 = $4 AND i.sub2 = ''
+                                AND i.sub3 = '' AND i.sakujo_flg = 0
+                              WHERE h.houjin_cd = $1""", [hj, tori, itm, s1])
+        if not r or await one(db, "SELECT 1 AS x FROM M_HANBAI_TANKA WHERE torihikisaki_id = $1 AND hinmoku_id = $2 AND tani = $3 "
+                                  "AND tekiyou_kaishi_bi = $4::date AND sakujo_flg = 0",
+                              [r["torihikisaki_id"], r["hinmoku_id"], tani, bi]):
+            continue
+        await ins("M_HANBAI_TANKA", {"houjin_id": r["houjin_id"], "torihikisaki_id": r["torihikisaki_id"],
+                                     "hinmoku_id": r["hinmoku_id"], "tani": tani, "tekiyou_kaishi_bi": bi, "tanka": tanka})
+    if not await one(db, "SELECT 1 AS x FROM M_HOUJIN WHERE sakujo_flg = 0"):
+        return n
+    role = await one(db, "SELECT role_id FROM M_ROLE WHERE role_cd = $1 AND sakujo_flg = 0", [EIGYOU_ROLE[0]])
+    role_id = role["role_id"] if role else await ins("M_ROLE", {"role_cd": EIGYOU_ROLE[0], "role_mei": EIGYOU_ROLE[1]})
+    for kinou, kg in EIGYOU_KENGEN:
+        if not await one(db, "SELECT 1 AS x FROM M_ROLE_KENGEN WHERE role_id = $1 AND kinou_cd = $2 AND sakujo_flg = 0",
+                         [role_id, kinou]):
+            await ins("M_ROLE_KENGEN", {"role_id": role_id, "kinou_cd": kinou, "kengen_kbn": kg})
+    for login, mei, hj in EIGYOU_USERS:
+        h = await one(db, "SELECT houjin_id FROM M_HOUJIN WHERE houjin_cd = $1 AND sakujo_flg = 0", [hj])
+        if not h or await one(db, "SELECT 1 AS x FROM M_USER WHERE login_id = $1 AND sakujo_flg = 0", [login]):
+            continue
+        uid = await ins("M_USER", {"login_id": login, "hyouji_mei": mei, "houjin_id": h["houjin_id"],
+                                   "hyouji_gengo_cd": "ja", "joutai_kbn": "ACTIVE"})
+        await ins("M_USER_ROLE", {"user_id": uid, "role_id": role_id, "houjin_id": h["houjin_id"], "kyoten_id": None})
+    for hj, cd, kbn, jouken, saki in JUCHU_ALERT:
+        h = await one(db, "SELECT houjin_id FROM M_HOUJIN WHERE houjin_cd = $1 AND sakujo_flg = 0", [hj])
+        if not h or await one(db, "SELECT 1 AS x FROM M_ALERT_RULE WHERE alert_rule_cd = $1 AND sakujo_flg = 0", [cd]):
+            continue
+        await ins("M_ALERT_RULE", {"houjin_id": h["houjin_id"], "alert_rule_cd": cd, "taishou_kbn": kbn, "jouken": jouken,
+                                   "tsuuchisaki": saki, "yuukou_flg": 1})
+    return n
 
 
 # 作業標準：(法人, 品目コード, SUB1, 工程コード, 版, 標準作業時間（分）, 注意事項, [(手順番号, 手順の内容, 管理のポイント)])
@@ -396,11 +549,18 @@ async def _history(db: Database, I: _Ids) -> None:
     async def at(t):
         set_clock(t)
 
+    # ---- 月次締め：サンプルの時計の前月（2026-10）まで締めた状態にする（10月は取引が無いので空の締め。DESIGN_NOTES 117） ----
+    from genpin.services import genka_keisan
+    for hj, user, t in SHIME:
+        await at(t)
+        await genka_keisan.getsuji_shime(db, user, hj, "2026-10")
+
     # ---- 部材の受入（仕入先から） ----
-    async def recv(no, item, qty, t, kyoten="JP1", lotno=None, sup="T-SUP01"):
+    async def recv(no, item, qty, t, kyoten="JP1", lotno=None, sup="T-SUP01", tanka=None):
         await at(t)
         return await idou.ukeire(db, "ito", kyoten_cd=kyoten, ukeiremoto_kbn="SUPPLIER", hinmoku_id=I[item], suuryou=qty,
-                                 torihikisaki_cd=sup, shiiresaki_lot_no=lotno, genpinhyo_no=no, hokan_basho_cd="SHELF")
+                                 torihikisaki_cd=sup, shiiresaki_lot_no=lotno, genpinhyo_no=no, hokan_basho_cd="SHELF",
+                                 tanka=tanka)
 
     for no, item, qty, sl in [("JP1-0004790300", "i:A:PL-MAT-11:", 50, "MK-2611-001"),
                               ("JP1-0004790350", "i:A:PL-MAT-14:", 20, "TK-2611-014"),
@@ -413,7 +573,8 @@ async def _history(db: Database, I: _Ids) -> None:
                               ("JP1-0004790268", "i:A:PL-MAT-31:", 100, "MS-2611-032"),
                               ("JP1-0004790455", "i:A:PL-MAT-12:", 2, "KZ-2609-112"),
                               ("JP1-0004790470", "i:A:PL-MAT-20:", 2, "KZ-2611-022")]:
-        await recv(no, item, qty, jst(16, 9), lotno=sl)
+        # 光沢剤（旧仕様）だけは受入で単価を入れた例（マスタの 2600 ではなく 2650）
+        await recv(no, item, qty, jst(16, 9), lotno=sl, tanka="2650" if no == "JP1-0004790455" else None)
     await recv("TH1-0007100001", "i:B:TH-PIN-01:", 5000, ict(16, 9), kyoten="TH1", sup="T-THSUP")
     await at(jst(16, 10))
     await kj.horyuu(db, "yamada", "JP1-0004790470", "INVEST", "成分の確認")
@@ -591,14 +752,15 @@ async def _demo_hikitsugi(db: Database, I: _Ids, at, step) -> None:
         await genpinhyo.hakkou(db, "nakamura", seihin_bop_id=I["bop:MID-111:v1"], hinmoku_id=I["i:A:MID-111:"], suuryou=qty,
                                kyoten_cd="JP1", genpinhyo_no=no)
     for no, qty, d, h in [("JP1-0004790913", 120, 23, 9), ("JP1-0004790911", 200, 24, 9), ("JP1-0004790912", 150, 24, 10)]:
-        await step(no, "JP1", "S1006", jst(d, h), jst(d, h, 50), ryouhin=qty)
-        await step(no, "JP1", "S1006", jst(d, h + 4), jst(d, h + 4, 50), ryouhin=qty)
+        await step(no, "JP1", "S1006", jst(d, h), jst(d, h, 50), ryouhin=qty, sagyouku="SM1")
+        await step(no, "JP1", "S1006", jst(d, h + 4), jst(d, h + 4, 50), ryouhin=qty, sagyouku="SM1")
         if no == "JP1-0004790913":
             await at(jst(23, 15))
             await kj.hikitsugi(db, "nakamura", no, I["bop:FG-111Y:v1"])
-            r = await step(no, "JP1", "S1003", jst(23, 16), jst(23, 17), ryouhin=118, furyou={"SONOTA": 2})
+            r = await step(no, "JP1", "S1003", jst(23, 16), jst(23, 17), ryouhin=118, furyou={"SONOTA": 2},
+                           sagyouku="SM1")
             y = next(x["genpinhyo_no"] for x in r["lots"] if x["shutsuryoku_kbn"] == "GOOD")
-            await step(y, "JP1", "S1003", jst(23, 17, 30), jst(23, 18, 30), ryouhin=118)
+            await step(y, "JP1", "S1003", jst(23, 17, 30), jst(23, 18, 30), ryouhin=118, sagyouku="SM1")
     await at(jst(25, 9))
     await kj.hikitsugi(db, "nakamura", "JP1-0004790912", I["bop:FG-111X:v1"])
     await _set_tsugi(db, I, "JP1", mae)
@@ -642,6 +804,8 @@ async def _demo_souko_renkei(db: Database, I: _Ids, at) -> None:
     await at(ict(27, 9))
     await idou.shukka(db, "somchai", kyoten_cd="TH1", shukkasaki_kbn="CUSTOMER", torihikisaki_cd="T-THCUST",
                       meisai=[{"genpinhyo_no": "TH1-0007100003", "suuryou": 50}], gaibu_denpyou_no="TC-SO-0457")
+    # 受注：状態の違う受注（分納・出荷準備・引当・自動解除・納期遅れ。DESIGN_NOTES 132）。出荷の確定は連携の前に済ませる
+    await _demo_juchu(db, I, at)
     # 連携：送るデータを作って送信（販売管理を止めておき、失敗→再送を試せるようにする）
     await at(jst(27, 9, 30))
     await kanri.renkei_sakusei(db, "admin")
@@ -661,6 +825,65 @@ async def _demo_souko_renkei(db: Database, I: _Ids, at) -> None:
                                                 '"souchi": "AS-50-01"}', "PROCESSED")]:
         await insert(db, "T_RENKEI_JUSHIN", {"houjin_id": I[hj], "message_id": mid, "soushinmoto_kbn": moto,
                                              "naiyou": naiyou, "joutai_kbn": st}, "admin", "KANRI.RENKEI_JUSHIN")
+
+
+async def _demo_juchu(db: Database, I: _Ids, at) -> None:
+    """受注のサンプル（DESIGN_NOTES 132）。仕入品 FG-9100 を JP1 に5ロット受け入れ（4790951〜4790955）、サンプル電機などの
+    受注を状態の違う形で作る。ほかのサンプルの在庫（1780・ランクB など）には引き当てない（既存の例・テストを変えないため）。
+    ピッキングの切り出しで作る現品票は 4790960 から採番する（画面設計の通しの例の番号に影響させない）。
+      J1 完了（100。11/20 出荷）／J2 分納中（250 のうち 150 出荷、残り 100 を引当済）／J3 出荷準備中（120。ピッキング前）／
+      J4 引当済（100）／J5 一部引当（300 のうち 200）／J6 引当の自動解除（手で選んだ 4790955 が保留になり外れた）／
+      J7 未引当（グループ法人＝タイ子会社。FG-7310-A）／J8 納期遅れ（11/25 納期。未引当）
+    """
+    from genpin.services import idou, juchu, koutei_jisseki as kj, souko
+    mae = (await one(db, "SELECT tsugi_no FROM M_SAIBAN_HANI WHERE saiban_hani_id = $1", [I["sh:JP1"]]))["tsugi_no"]
+    await _set_tsugi(db, I, "JP1", 4790960)
+    L = ["JP1-0004790951", "JP1-0004790952", "JP1-0004790953", "JP1-0004790954", "JP1-0004790955"]
+    for no, q, d in zip(L, (300, 200, 150, 120, 80), (18, 20, 22, 24, 25)):
+        await at(jst(d, 9))
+        await idou.ukeire(db, "ito", kyoten_cd="JP1", ukeiremoto_kbn="SUPPLIER", hinmoku_id=I["i:A:FG-9100:"], suuryou=q,
+                          torihikisaki_cd="T-SUP01", shiiresaki_lot_no=f"HT-2611-{no[-2:]}", genpinhyo_no=no,
+                          hokan_basho_cd="SHELF", gaibu_denpyou_no=f"DN-HT-11{d}")
+
+    async def touroku(t, chuumon, q, nouki, *, itm="FG-9100", kbn="CUSTOMER", hikiate=False):
+        await at(t)
+        r = await juchu.juchu_touroku(db, "watanabe", kyoten_cd="JP1", juchusaki_kbn=kbn,
+                                      torihikisaki_cd="T-CUST01" if kbn == "CUSTOMER" else None,
+                                      aite_houjin_cd="B" if kbn == "GROUP" else None, kokyaku_chuumon_no=chuumon,
+                                      meisai=[{"itm_cd": itm, "suuryou": q, "nouki_bi": nouki}], hikiate=hikiate)
+        return r["juchu_no"]
+
+    async def junbi_shukka(no, t0, t1, t2, *, kakutei=True):
+        await at(t0)
+        d = await juchu.shukka_junbi(db, "watanabe", no)
+        if not kakutei:
+            return d
+        await at(t1)
+        for m in d["meisai"]:
+            await souko.picking(db, "ito", d["shukka_no"], m["genpinhyo_no"])
+        await at(t2)
+        return await souko.shukka_kakutei(db, "ito", d["shukka_no"])
+
+    j1 = await touroku(jst(18, 10), "C5001-PO-7701", 100, "2026-11-21", hikiate=True)
+    j2 = await touroku(jst(19, 10), "C5001-PO-7715", 250, "2026-12-01")
+    await at(jst(19, 11))
+    await juchu.hikiate(db, "watanabe", j2, 1, lots=[{"genpinhyo_no": L[0], "suuryou": 150}])   # 手で選んだロットと数量
+    await junbi_shukka(j1, jst(20, 10), jst(20, 13), jst(20, 14))
+    await touroku(jst(20, 15), "C5001-PO-7720", 20, "2026-11-25", itm="FG-7310-A")             # J8 納期遅れ（未引当）
+    await junbi_shukka(j2, jst(21, 9), jst(21, 10), jst(21, 11))                                # 150 を先に出荷（分納）
+    await at(jst(21, 13))
+    await juchu.hikiate(db, "watanabe", j2)                                                     # 残り 100 を引当
+    j3 = await touroku(jst(24, 10), "C5001-PO-7730", 120, "2026-11-30", hikiate=True)
+    await touroku(jst(25, 10), "C5001-PO-7741", 100, "2026-12-04", hikiate=True)                # J4 引当済
+    j6 = await touroku(jst(26, 10), "C5001-PO-7748", 80, "2026-12-03")
+    await at(jst(26, 10, 10))
+    await juchu.hikiate(db, "watanabe", j6, 1, lots=[{"genpinhyo_no": L[4], "suuryou": 80}])
+    await touroku(jst(26, 11), "C5001-PO-7750", 300, "2026-12-10", hikiate=True)                # J5 一部引当（200）
+    await touroku(jst(26, 13), "TH-PO-26-0470", 30, "2026-12-15", itm="FG-7310-A", kbn="GROUP")  # J7 未引当（グループ法人）
+    await at(jst(26, 14))
+    await kj.horyuu(db, "yamada", L[4], "QUALITY", "外観の確認（顧客の指摘）")                  # J6 の引当が自動で外れる
+    await junbi_shukka(j3, jst(26, 16), None, None, kakutei=False)                              # J3 出荷準備中（ピッキング前）
+    await _set_tsugi(db, I, "JP1", mae)
 
 
 async def load_seed(db: Database) -> None:

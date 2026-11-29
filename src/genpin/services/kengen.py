@@ -3,6 +3,9 @@
 画面は「必要な権限」（機能コードと READ／WRITE／APPROVE）を宣言し、シェルが左ナビ・ホームの入口・画面を開く操作で確かめる
 （設定画面の「権限で画面を出し分ける」が入のとき）。認証は無い（利用者は上部バーで切り替える）。
 ロール ADMIN（システム管理者）はすべての機能を持つものとする（サンプルの権限表は MASTER だけなので補った。DESIGN_NOTES 62）。
+機能 GENKA（原価）は仕入単価・賃率のマスタ保守、月次締め、金額の照会に使う（ロール「原価」。DESIGN_NOTES 101）。
+機能 JUCHU（受注）は受注の登録・引当・出荷準備と販売単価のマスタ保守に使う（ロール「営業」。参照は IDOU でもよい：
+JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129）。
 """
 from __future__ import annotations
 
@@ -20,7 +23,13 @@ KINOU = {
     "TRACE": "トレース",
     "MASTER": "マスタ",
     "KANRI": "管理（監査ログ・連携・カレンダー・アラート）",
+    "GENKA": "原価（単価・賃率・月次締め・金額照会）",
+    "JUCHU": "受注（登録・引当・出荷準備・販売単価）",
 }
+# 受注の画面で使う必要な権限（DESIGN_NOTES 129）。参照は受注の参照か、倉庫の人（移動・出荷・受入・倉庫の参照以上）。
+# 登録・変更・引当・出荷準備・販売単価マスタの保守は受注の登録（ロール「営業」と管理者）。
+JUCHU_SANSHOU: list[tuple[str, str]] = [("JUCHU", "READ"), ("IDOU", "READ")]
+JUCHU_TOUROKU: list[tuple[str, str]] = [("JUCHU", "WRITE")]
 ZENKEN_ROLES = ("ADMIN",)
 
 

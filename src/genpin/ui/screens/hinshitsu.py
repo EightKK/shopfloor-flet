@@ -187,7 +187,10 @@ class Hinshitsu:
                                    on_error=on_err)
             if r:
                 self.ctx.log("hinshitsu-kihyou", r["futekigou_no"])
-                await self.after_action(f"不適合 {r['futekigou_no']} を起票し、{no} を保留にしました", "warn")
+                if r.get("jidou_kaijo"):
+                    self.ctx.log("jidou-kaijo", {"no": no, "kaijo": len(r["jidou_kaijo"])})
+                await self.after_action(f"不適合 {r['futekigou_no']} を起票し、{no} を保留にしました"
+                                        + C.jidou_kaijo_bun(r.get("jidou_kaijo")), "warn")
 
         C.choice_dialog(self.ctx, "保留の理由", items, chosen)
 
@@ -205,6 +208,9 @@ class Hinshitsu:
                 m = f"{no} を特別採用にしました" + (f"（次は {ik['step_no']} {ik['koutei_mei']}）" if ik else "")
             else:
                 m = f"{no} を廃棄しました"
+            if r.get("jidou_kaijo"):
+                self.ctx.log("jidou-kaijo", {"no": no, "kaijo": len(r["jidou_kaijo"])})
+                return m + C.jidou_kaijo_bun(r["jidou_kaijo"]), "warn"
             return m, "info"
 
         msg = {"REWORK": f"{no} をリワークの戻り先へ戻します。",
@@ -484,8 +490,9 @@ class Hinshitsu:
             self.k_vals = {}
             self.k_rireki = await hs.kensa_rireki(self.db, no)
             self.ctx.log("kensa-touroku", {"no": no, "hantei": r["hantei_kbn"], "futekigou": r["futekigou_no"]})
-            self.ctx.notify(f"検査結果 {r['kensa_kekka_no']} を登録しました（{label('T_KENSA_KEKKA.HANTEI_KBN', r['hantei_kbn'])}）",
-                            "warn" if r["hantei_kbn"] == "FAIL" else "info")
+            self.ctx.notify(f"検査結果 {r['kensa_kekka_no']} を登録しました（{label('T_KENSA_KEKKA.HANTEI_KBN', r['hantei_kbn'])}）"
+                            + C.jidou_kaijo_bun(r.get("jidou_kaijo")),
+                            "warn" if r["hantei_kbn"] == "FAIL" or r.get("jidou_kaijo") else "info")
             self.draw()
 
     def tab_kensa(self) -> ft.Control:
@@ -645,7 +652,8 @@ class Hinshitsu:
                 self.t_err = None
                 self.t_result = r
                 self.ctx.log("torikeshi", {"jisseki": row["koutei_jisseki_no"], "mukou": r["mukou_lots"]})
-                self.ctx.notify(f"{row['koutei_jisseki_no']} の完了を取り消しました", "warn")
+                self.ctx.notify(f"{row['koutei_jisseki_no']} の完了を取り消しました" + C.jidou_kaijo_bun(r.get("jidou_kaijo")),
+                                "warn")
                 self.t_rows = await hs.kanryou_ichiran(self.db, self.t_no) if self.t_no else []
                 self.t_sel = None
                 self.draw()

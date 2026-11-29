@@ -55,6 +55,14 @@ def switch_user(ui: UI, login: str, area_cd: str):
     top.sort(key=lambda h: -(h["w"] * h["h"]))
     h = top[0]
     ui.click(h["x"] + h["w"] / 2, h["y"] + h["h"] / 2, 1500)
+    vh = ui.page.viewport_size["height"]
+    for _ in range(4):   # 利用者が増えて一覧の下の端にかかる行は、押せる位置まで送る
+        hits = ui.find(login)
+        if not hits or hits[0]["y"] + hits[0]["h"] < vh - 200:
+            break
+        ui.page.mouse.move(hits[0]["x"] + hits[0]["w"] / 2, vh / 2)   # 利用者の一覧の列の上で送る
+        ui.page.mouse.wheel(0, 160)
+        ui.wait(500)
     ui.click_text(login)
     ui.click_text(area_cd)
     i = ui.mark()
@@ -493,7 +501,7 @@ def shots_a(ui: UI):
     ui.scan("JP1-0004821816", "[GENPIN] r2a-tougou-add")
     ui.click_text("出荷単位調整", exact=True, wait=600)
     ui.shot("tougou")
-    for v, name in [(0, "zaiko_ichiran"), (1, "zaiko_koutei_betsu"), (4, "zaiko_keika_tairyuu")]:
+    for v, name in [(0, "zaiko_ichiran"), (1, "zaiko_koutei_betsu"), (4, "zaiko_keika_tairyuu"), (5, "zaiko_ukeharai")]:
         ui.go(f"/zaiko?view={v}", needle="[GENPIN] r2a-zaiko")
         ui.shot(name)
     ui.go("/idou", needle="[GENPIN] idou-list")
@@ -575,7 +583,7 @@ def narrow(ui: UI):
     ui.shot("tougou")
     ui.go("/genpinhyo-hakkou")
     ui.shot("hakkou")
-    for v in (0, 4):
+    for v in (0, 4, 5):
         ui.go(f"/zaiko?view={v}", needle="[GENPIN] r2a-zaiko")
         ui.shot(f"zaiko_{v}")
     ui.go("/idou", needle="[GENPIN] idou-list")
@@ -590,6 +598,162 @@ def narrow(ui: UI):
     ui.shot("sekkei")
     ui.go("/settei")
     ui.shot("settei")
+
+
+def yoko_okuri(ui: UI, name: str):
+    """受払表の数の列を横に送って撮る（左の固定列「品目」「拠点・工程」が残り、右の列が見えること）。"""
+    h = ui.find("期首残", exact=True)
+    if not h:
+        ui.facts[name] = {"error": "期首残 not found"}
+        return
+    x, y = h[0]["x"] + h[0]["w"] / 2, h[0]["y"] + 60
+    before = h[0]["x"]
+    ui.page.mouse.move(x, y)
+    ui.page.mouse.wheel(1600, 0)
+    ui.wait(900)
+    h2 = ui.find("期首残", exact=True)
+    hin = ui.find("品目", exact=True)
+    ui.facts[name] = {"kishu_x_before": round(before), "kishu_x_after": round(h2[0]["x"]) if h2 else None,
+                      "hinmoku_visible": bool(hin), "hinmoku_x": round(hin[0]["x"]) if hin else None,
+                      "kimatsu_visible": ui.has("期末残")}
+    ui.shot(name)
+    ui.page.mouse.move(x, y)
+    ui.page.mouse.wheel(-3200, 0)
+    ui.wait(600)
+
+
+def ukeharai(ui: UI):
+    """在庫照会の受払：数量（作業者）→ 行の明細 → 原価の担当（鈴木）で金額・締めの帯 → 金額の明細 → SAP Fiori風。
+    --width 960 --height 768 でも撮る（表は横に送れ、画面は崩れないこと）。"""
+    open_app(ui, "/zaiko?view=5")
+    ui.wait_log("[GENPIN] ukeharai", 0)
+    ui.wait(1500)
+    ui.semantics()
+    ui.facts["ukeharai_suuryou"] = last_json(ui, "[GENPIN] ukeharai {")
+    ui.facts["ukeharai_kingaku_toggle_operator"] = ui.has("金額", exact=True)
+    ui.shot("ukeharai_suuryou")
+    yoko_okuri(ui, "ukeharai_suuryou_yoko")
+    ui.act("[GENPIN] ukeharai-meisai", lambda: ui.click_text("溶接", pick="top"))
+    ui.shot("ukeharai_meisai")
+    switch_user(ui, "suzuki", "PL1")
+    ui.go("/zaiko?view=5", needle="[GENPIN] ukeharai")
+    ui.act("[GENPIN] ukeharai {", lambda: ui.click_text("金額", exact=True, pick="top"), settle=1500)
+    ui.facts["ukeharai_kingaku"] = last_json(ui, "[GENPIN] ukeharai {")
+    ui.facts["ukeharai_shime_button"] = ui.has("11月を締める") or ui.has("12月を締める")
+    ui.shot("ukeharai_kingaku")
+    yoko_okuri(ui, "ukeharai_kingaku_yoko")
+    ui.act("[GENPIN] ukeharai-meisai", lambda: ui.click_text("溶接", pick="top"))
+    ui.shot("ukeharai_kingaku_meisai")
+    ui.go("/settei")
+    ui.act("[GENPIN] screen", lambda: ui.click_text("SAP Fiori風", exact=True), settle=2000)
+    ui.go("/zaiko?view=5&uh=kingaku", needle="[GENPIN] ukeharai", settle=1500)
+    ui.shot("ukeharai_fiori")
+    yoko_okuri(ui, "ukeharai_fiori_yoko")
+    ui.act("[GENPIN] ukeharai-meisai", lambda: ui.click_text("溶接", pick="top"))
+    ui.shot("ukeharai_fiori_meisai")
+    ui.go("/settei")
+    ui.act("[GENPIN] screen", lambda: ui.click_text("SmartCraft風", exact=True), settle=2000)
+    ui.go("/zaiko?view=5&uh=kingaku", needle="[GENPIN] ukeharai", settle=1500)
+    ui.shot("ukeharai_smartcraft")
+    yoko_okuri(ui, "ukeharai_smartcraft_yoko")
+
+
+def juchu(ui: UI):
+    """受注（DESIGN_NOTES 133〜）：営業（渡辺）で一覧（警告の札）→ 未引当の受注（タイ子会社 FG-7310-A 30）の詳細 → 行の
+    「引当を選ぶ」→ 引き当てる → 出荷準備 → 倉庫でピッキング（管理者）→ 新しい受注 → 取込（テンプレートをそのまま）
+    → 管理のアラート → 在庫照会の引当の列 → SAP Fiori風・SmartCraft風・SmartHR風。--width 960 --height 768 でも撮る。"""
+    import tempfile
+    from pathlib import Path
+
+    open_app(ui, "/juchu")
+    ui.wait_log("[GENPIN] juchu {", 0)
+    switch_user(ui, "watanabe", "PL1")
+    ui.go("/juchu", needle="[GENPIN] juchu {")
+    ui.facts["juchu_list"] = last_json(ui, "[GENPIN] juchu {")
+    ui.shot("juchu_list")
+    no = "SO-JP1-261126-0003"   # TH-PO-26-0470（グループ法人、未引当）
+    ui.act("[GENPIN] juchu-shousai", lambda: ui.click_text(no))
+    ui.shot("juchu_detail")
+    ui.act("[GENPIN] juchu-gyou", lambda: ui.click_text("1　FG-7310-A"))
+    ui.act("[GENPIN] juchu-kouho", lambda: ui.click_text("引当を選ぶ", exact=True))
+    ui.facts["juchu_kouho"] = last_json(ui, "[GENPIN] juchu-kouho")
+    ui.scroll_to("引き当てる")
+    ui.shot("juchu_hikiate_sentaku")
+    ui.act("[GENPIN] juchu-hikiate", lambda: ui.click_text("引き当てる", exact=True, pick="bottom"))
+    ui.facts["juchu_hikiate"] = last_json(ui, "[GENPIN] juchu-hikiate")
+    ui.shot("juchu_hikiate_kekka")
+    ui.page.mouse.move(760, 400)
+    ui.page.mouse.wheel(0, -3000)
+    ui.wait(500)
+    ui.click_text("出荷準備", exact=True, pick="top")
+    ui.shot("juchu_junbi_dialog")
+    ui.act("[GENPIN] juchu-junbi", lambda: ui.click_text("出荷準備する", exact=True))
+    ui.facts["juchu_junbi"] = last_json(ui, "[GENPIN] juchu-junbi")
+    ui.shot("juchu_junbi_kekka")
+    shukka_no = ui.facts["juchu_junbi"]["shukka_no"]
+    # 倉庫の人（管理者）でピッキングへ
+    switch_user(ui, "admin", "PL1")
+    ui.go(f"/juchu?no={no}")
+    ui.scroll_to("倉庫で開く")
+    ui.act("[GENPIN] souko-junbi", lambda: ui.click_text("倉庫で開く", pick="bottom"), settle=1500)
+    ui.facts["souko_juchu_no"] = ui.has(no)
+    ui.shot("souko_juchu_junbi")
+    # 新しい受注
+    switch_user(ui, "watanabe", "PL1")
+    ui.go("/juchu", needle="[GENPIN] juchu {")
+    ui.act("[GENPIN] juchu-new", lambda: ui.click_text("新しい受注", exact=True))
+    ui.click_text("受注先を選ぶ", wait=1500)
+    ui.click_text("T-CUST01　サンプル電機")
+    ui.click_text("品目を選ぶ", wait=1500)
+    ui.click_text("FG-7310-A　製品")
+    h = ui.find("FG-7310-A　製品")[0]        # 品目のボタンの右に 数量（120）・単位・納期（190）の欄
+    y, right = h["y"] + h["h"] / 2, h["x"] + h["w"]
+    ui.click(right + 60, y)
+    ui.type("40", enter=False)
+    ui.click(right + 260, y)
+    ui.type("2026-12-18", enter=False)
+    h = ui.find("顧客注文番号", exact=True)[0]   # ラベルの下の入力欄
+    ui.click(h["x"] + 60, h["y"] + h["h"] + 26)
+    ui.type("C5001-PO-7790", enter=False)
+    ui.shot("juchu_new")
+    ui.act("[GENPIN] juchu-touroku", lambda: ui.click_text("登録する", exact=True))
+    ui.facts["juchu_touroku"] = last_json(ui, "[GENPIN] juchu-touroku")
+    ui.shot("juchu_new_kekka")
+    # 取込（テンプレートをそのまま取り込む）
+    ui.go("/juchu?tab=1", needle="[GENPIN] juchu {")
+    sys_path = Path(tempfile.mkdtemp()) / "juchu_torikomi.csv"
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from genpin.services import torikomi as TK   # 標準ライブラリだけ
+    sys_path.write_bytes(TK.juchu_template()[1])
+    try:
+        with ui.page.expect_file_chooser(timeout=15000) as fc:
+            ui.click_text("ファイルを選んで取り込む")
+        fc.value.set_files(str(sys_path))
+        ui.wait(2000)
+        ui.act("[GENPIN] juchu-torikomi", lambda: ui.click_text("取り込む", exact=True))
+        ui.facts["juchu_torikomi"] = last_json(ui, "[GENPIN] juchu-torikomi")
+    except Exception as ex:  # noqa: BLE001  (ファイル選択が開けない環境では撮るだけ)
+        ui.facts["juchu_torikomi"] = f"skipped: {type(ex).__name__}: {ex}"[:200]
+    ui.shot("juchu_torikomi")
+    # アラート・在庫照会
+    ui.go("/kanri?tab=3")
+    ui.facts["alert_nouki"] = ui.has("納期遅れ")
+    ui.shot("kanri_alert")
+    ui.go("/zaiko", needle="[GENPIN] r2a-zaiko")
+    ui.facts["zaiko_hikiate_col"] = ui.has("引当可能")
+    ui.shot("zaiko_hikiate")
+    # テーマ
+    for theme, name in (("SAP Fiori風", "fiori"), ("SmartCraft風", "smartcraft"), ("SmartHR風", "smarthr")):
+        ui.go("/settei")
+        ui.act("[GENPIN] screen", lambda t=theme: ui.click_text(t, exact=True), settle=2000)
+        ui.go("/juchu", needle="[GENPIN] juchu {")
+        ui.shot(f"juchu_{name}_list")
+        ui.act("[GENPIN] juchu-shousai", lambda: ui.click_text("SO-JP1-261126-0002"))
+        ui.act("[GENPIN] juchu-gyou", lambda: ui.click_text("1　FG-9100"))
+        ui.shot(f"juchu_{name}_detail")
+    ui.go("/settei")
+    ui.act("[GENPIN] screen", lambda: ui.click_text("標準", exact=True), settle=2000)
 
 
 # ---------------------------------------------------------------------------

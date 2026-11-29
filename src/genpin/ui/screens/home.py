@@ -352,6 +352,11 @@ async def build(ctx, params: dict) -> ft.Control:
 
         counts["hinshitsu"] = ("処置待ち", len(await hs.youshochi_ichiran(ctx.db, kyoten_cd=u.get("kyoten_cd"))))
         counts["shukka"] = ("準備中", len(await souko.shukka_junbi_ichiran(ctx.db, u.get("kyoten_cd"))))
+        from genpin.services import juchu
+
+        counts["juchu"] = ("引当待ち", sum(1 for r in await juchu.juchu_ichiran(ctx.db, houjin_cd=u.get("houjin_cd"),
+                                                                              joutai_kbn="OPEN")
+                                          if r["mi_hikiate_suu"] > 0))
     except Exception as ex:  # noqa: BLE001
         ctx.log("home-error", "flow", str(ex))
     chouka = sorted([r for r in dekiru + chuu if r.get("hyoujun_chouka")], key=lambda r: -(r.get("machi_fun") or 0))

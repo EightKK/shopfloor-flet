@@ -127,6 +127,7 @@ SHADOW_CARD = [
 ]
 SHADOW_BTN = [ft.BoxShadow(blur_radius=10, spread_radius=-2, color="#0b6b73,0.28", offset=ft.Offset(0, 4))]
 SHADOW_BAR = [ft.BoxShadow(blur_radius=6, color="#0f2a30,0.05", offset=ft.Offset(0, 1))]
+SCROLL_SHADE = "#0f2a30,0.16"   # 横に送る表の右端の影（続きがあることの目印。透明からこの色へ）
 
 
 def page_theme() -> ft.Theme:
@@ -226,6 +227,7 @@ SMARTHR: dict = dict(
     SHADOW_CARD=[ft.BoxShadow(blur_radius=4, color="#030302,0.15")],                       # 公式 BASE
     SHADOW_BTN=None,                                                                       # 公式のボタンは影なし
     SHADOW_BAR=[ft.BoxShadow(blur_radius=2, color="#030302,0.3", offset=ft.Offset(0, 1))],  # 公式 LAYER1
+    SCROLL_SHADE="#030302,0.15",
     BAND_RUN="#0f7f85", BAND_STOP="#e01e5a", STOP_TINT="#fdecf1", BAND_INFO=_SHR_MAIN, START_BG=_SHR_MAIN,
     FINISH_BG="#00609f",
 )
@@ -293,6 +295,7 @@ FIORI: dict = dict(
                  ft.BoxShadow(blur_radius=4, color="#223548,0.2", offset=ft.Offset(0, 2))],
     SHADOW_BTN=None,                                                                             # 公式のボタンは影なし
     SHADOW_BAR=[ft.BoxShadow(blur_radius=2, color="#223548,0.05", offset=ft.Offset(0, 2))],     # 公式 HeaderShadow
+    SCROLL_SHADE="#223548,0.16",
     BAND_RUN="#256f3a", BAND_STOP="#aa0808", STOP_TINT="#ffeaf4", BAND_INFO=_FIO_BRAND, START_BG=_FIO_BRAND,
     FINISH_BG=_FIO_HIGHLIGHT,
 )
@@ -365,6 +368,7 @@ SMARTCRAFT: dict = dict(
                  ft.BoxShadow(blur_radius=1, color="#192d50,0.10")],
     SHADOW_BTN=[ft.BoxShadow(blur_radius=6, color="#0d72d2,0.25", offset=ft.Offset(0, 2))],
     SHADOW_BAR=[ft.BoxShadow(blur_radius=6, color="#192d50,0.18", offset=ft.Offset(0, 2))],
+    SCROLL_SHADE="#192d50,0.14",
 )
 
 THEMES: dict[str, dict] = {"standard": {}, "smarthr": SMARTHR, "fiori": FIORI, "smartcraft": SMARTCRAFT}

@@ -3,6 +3,7 @@
 区分：法人内移動／外注先へ支給（無償）／有償支給／法人間出荷／顧客出荷（＋外注先からの戻り）。状態：出発前／輸送中／到着・受入済。
 出す側の操作は利用者の拠点（ctx.user の kyoten_cd）にあるロット、受ける側の操作は移動先の拠点（移動伝票）か
 受入法人の拠点（法人間出荷・有償支給）で行う。上部バーの利用者切替で法人Bの担当にすれば受入ができる。
+受入済みの行には受入単価を出し、原価の登録（GENKA WRITE）があれば「単価を直す」で訂正できる（DESIGN_NOTES 149）。
 """
 from __future__ import annotations
 
@@ -11,11 +12,12 @@ from decimal import Decimal, InvalidOperation
 import flet as ft
 
 from genpin.schema import codes
-from genpin.services import idou, master
+from genpin.services import genka, idou, master
 
 from .. import components as C
 from ..i18n import lang
 from .. import theme as T
+from .zaiko_ukeharai import KENGEN_SHIME, genka_kengen, open_ukeire_tanka
 
 ROUTE = "/idou"
 TITLE = "移動・出荷・受入"
@@ -165,17 +167,26 @@ class IdouShukkaUkeire:
         saki = await master.hinmoku_list(self.ctx.db, houjin_cd=u["houjin_cd"])
         state = {"bop": None}
         prev = []
-        for x in d["lots"]:
+        tanka_tf: dict[int, ft.TextField] = {}   # 出荷明細ID → 受入単価の欄（初期値は仕入単価マスタ）
+        for i, x in enumerate(d["lots"]):
             if x["ukeire"]:
                 continue
             m = moto.get((x["itm_cd"], x["sub1"] or ""), {})
             gc = m.get("kyoutsuu_hinmoku_cd")
             to = next((h for h in saki if gc and h.get("kyoutsuu_hinmoku_cd") == gc), None)
-            prev.append(ft.Row([
+            row = [
                 C.txt(f"{x['genpinhyo_no']}　{item_text(x)}　{C.fmt_qty(x['suuryou'])} {x['tani']}", T.FS_SUB, expand=True),
                 C.txt("→", T.FS_BODY),
                 C.txt(f"{item_text(to)}（{gc}）" if to else "対応なし", T.FS_SUB, color=T.TEXT if to else T.RED, expand=True),
-            ], spacing=8))
+            ]
+            if to:
+                tk = await genka.ukeire_tanka_shokichi(self.ctx.db, kyoten_cd=u["kyoten_cd"], hinmoku_id=to["hinmoku_id"],
+                                                       shukka_meisai_id=x["shukka_meisai_id"])
+                tf = C.text_input(self.tanka_text(tk["tanka"]), hint="単価", width=120, keyboard=ft.KeyboardType.NUMBER,
+                                  key=f"ukeire_tanka_{i}")
+                tanka_tf[x["shukka_meisai_id"]] = tf
+                row += [tf, C.txt(f"{tk['tsuuka_cd'] or ''}/{tk['tani']}", T.FS_SMALL, color=T.SUB)]
+            prev.append(ft.Row(row, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
         bop_col = ft.Column(spacing=0)
 
         def draw_bops():
@@ -195,7 +206,8 @@ class IdouShukkaUkeire:
 
         async def ok():
             C.close_dialog(self.ctx)
-            await self.do_receive({"seihin_bop_id": state["bop"]})
+            await self.do_receive({"seihin_bop_id": state["bop"],
+                                   "tanka_meisai": {k: (tf.value or "").strip() or None for k, tf in tanka_tf.items()}})
 
         content = ft.Column([
             C.txt(f"{d['denpyou_no']}　法人{d['moto_houjin_cd']} {d['moto_kyoten_cd']} から", T.FS_BODY),
@@ -217,6 +229,17 @@ class IdouShukkaUkeire:
         state["item"] = cur["hinmoku_id"] if cur else None
         qty = C.text_input(str(C.fmt_qty(first.get("suuryou"))).replace(",", "") if first else "", width=200,
                            keyboard=ft.KeyboardType.NUMBER, key="ukeire_qty")
+        tanka = C.text_input("", hint="単価", width=200, keyboard=ft.KeyboardType.NUMBER, key="ukeire_tanka")
+        tanka_tani = C.txt("", T.FS_SMALL, color=T.SUB)
+
+        async def set_tanka():
+            """品目を選ぶたびに、単価を仕入単価マスタ（外注先×品目）の値にする。"""
+            if not (state["item"] and first):
+                return
+            tk = await genka.ukeire_tanka_shokichi(self.ctx.db, kyoten_cd=u["kyoten_cd"], hinmoku_id=state["item"],
+                                                   shukka_meisai_id=first["shukka_meisai_id"])
+            tanka.value = self.tanka_text(tk["tanka"])
+            tanka_tani.value = f"{tk['tsuuka_cd'] or ''}/{tk['tani']}"
         col = ft.Column(spacing=0, scroll=ft.ScrollMode.AUTO, height=240)
 
         def draw_items():
@@ -224,12 +247,14 @@ class IdouShukkaUkeire:
                                        on_click=(lambda i=h["hinmoku_id"]: set_item(i)), key=f"ukeire_item_{h['hinmoku_id']}")
                             for h in items]
 
-        def set_item(i):
+        async def set_item(i):
             state["item"] = i
             draw_items()
+            await set_tanka()
             dlg.update()
 
         draw_items()
+        await set_tanka()
 
         async def ok():
             try:
@@ -238,7 +263,7 @@ class IdouShukkaUkeire:
                 self.ctx.notify("数量を入れてください", "error")
                 return
             C.close_dialog(self.ctx)
-            await self.do_receive({"hinmoku_id": state["item"], "suuryou": q})
+            await self.do_receive({"hinmoku_id": state["item"], "suuryou": q, "tanka": (tanka.value or "").strip() or None})
 
         content = ft.Column([
             C.txt(f"{d['denpyou_no']}　{d['saki_mei']} からの戻り", T.FS_BODY),
@@ -246,8 +271,40 @@ class IdouShukkaUkeire:
             ft.Container(col, border=T.border_all(), border_radius=T.RADIUS),
             ft.Row([C.txt("数量（1ロットあたり）", T.FS_SUB, color=T.SUB, bold=True), qty], spacing=12,
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row([C.txt("単価", T.FS_SUB, color=T.SUB, bold=True), tanka, tanka_tani], spacing=12,
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ], spacing=10, tight=True)
         dlg = self.dialog("受入を登録", content, ok, "受入を登録")
+
+    def tanka_row(self, uk: dict, i: int) -> ft.Control | None:
+        """受入済みの行の受入単価（受け入れた法人の利用者にだけ。未入力は橙の「単価なし」）と、原価の登録（GENKA WRITE）が
+        あるときの「単価を直す」（受入単価の訂正。締めた月の受入は TANKA_SHIME_ZUMI を赤で。DESIGN_NOTES 149）。"""
+        if not uk.get("ukeire_no") or uk.get("houjin_cd") != self.user.get("houjin_cd"):
+            return None
+        t = uk.get("ukeire_tanka")
+        parts: list[ft.Control] = [
+            C.txt(f"受入 {uk['ukeire_no']}", T.FS_SMALL, color=T.SUB, no_wrap=True),
+            C.txt(f"@{C.fmt_qty(t)} {uk.get('tsuuka_cd') or ''}/{uk.get('tani') or ''}" if t is not None else "単価なし",
+                  T.FS_SMALL, bold=t is None, color=T.SUB if t is not None else T.ORANGE, no_wrap=True,
+                  key=f"tanka_{i}")]
+        if genka_kengen(self.ctx, KENGEN_SHIME):
+            parts += [C.button("単価を直す", lambda no=uk["ukeire_no"]: self.open_tanka(no), height=44, width=130,
+                               size=T.FS_SUB, key=f"btn_tanka_{i}")]
+        return ft.Row(parts, spacing=8, wrap=True, run_spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    async def open_tanka(self, ukeire_no: str):
+        """受入単価の訂正（部品は zaiko_ukeharai.ukeire_tanka_dialog）。直したら一覧を読み直す。"""
+        async def done(_res):
+            await self.reload()
+            self.draw()
+
+        self.ctx.log("idou-tanka", ukeire_no)
+        return await open_ukeire_tanka(self.ctx, ukeire_no, done)
+
+    @staticmethod
+    def tanka_text(v) -> str:
+        """単価の欄の初期値（桁区切りなし。無ければ空）。"""
+        return C.fmt_qty(v, blank="").replace(",", "") if v is not None else ""
 
     def dialog(self, title, content, on_ok, ok_text) -> ft.AlertDialog:
         dlg = ft.AlertDialog(
@@ -509,6 +566,9 @@ class IdouShukkaUkeire:
                 row.append(ft.Row([C.txt("⇔", T.FS_BODY, color=T.PRIMARY), no_ctrl(uk["genpinhyo_no"]),
                                    C.txt(f"法人{uk['houjin_cd']} {item_text(uk)}", T.FS_SMALL, color=T.SUB)],
                                   spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, wrap=True))
+                tanka = self.tanka_row(uk, len(lines) - n_head)
+                if tanka is not None:
+                    row.append(tanka)
             lines.append(ft.Container(ft.Column(row, spacing=2), border=T.border_bottom(),
                                       padding=ft.Padding.only(bottom=6)))
         if self.error is not None:

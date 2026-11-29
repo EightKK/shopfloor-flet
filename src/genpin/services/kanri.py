@@ -16,6 +16,7 @@ from genpin.db.base import D, Database, insert, norm, one, parse_ts, to_local, u
 from genpin.schema.codes import label
 from ._common import get_kyoten
 from .errors import GyoumuError
+from . import genka
 
 S_CAL = "KANRI.CALENDAR"
 S_RENKEI = "KANRI.RENKEI"
@@ -103,7 +104,8 @@ async def calendar_tsuki_sakusei(db: Database, user: str, kyoten_cd: str, nen: i
 async def renkei_sakusei(db: Database, user: str) -> dict:
     """送るデータを取引から作り、送信キュー（T_RENKEI_SOUSHIN、送信待ち）に入れる。作ったことのあるものは作らない
     （メッセージIDで判定）。
-      販売管理 SAL-<出荷番号>：顧客への出荷（出荷済）とロット・数量
+      販売管理 SAL-<出荷番号>：顧客への出荷（出荷済）とロット・数量。受注から出荷準備した出荷は、明細に受注番号・行番号・
+               販売単価・金額（数量×単価を法人の機能通貨の桁で丸めたもの。単価が無ければ空）と通貨を足す（受注なしの出荷は今どおり）
       購買     PUR-<受入番号>：仕入先からの受入
       会計     ACC-<拠点>-<日付>：拠点・日ごとの受払の集計と工数。日は拠点のタイムゾーンの暦日で、拠点の前日までの日
     戻り値: {'sakusei': {宛先: 件数}}
@@ -125,14 +127,32 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
                                           t.torihikisaki_cd, t.gaibu_cd
                                      FROM T_SHUKKA s LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = s.torihikisaki_id
                                     WHERE s.joutai_kbn = 'SHIPPED' AND s.shukkasaki_kbn = 'CUSTOMER' AND s.sakujo_flg = 0"""):
-            m = await db.query("""SELECT l.genpinhyo_no, i.itm_cd, i.sub1, x.suuryou FROM T_SHUKKA_MEISAI x
+            m = await db.query("""SELECT l.genpinhyo_no, i.itm_cd, i.sub1, x.suuryou, j.juchu_no, jm.gyou_no, jm.hanbai_tanka,
+                                         h.hikiate_suuryou, hj.kinou_tsuuka_cd AS tsuuka_cd
+                                    FROM T_SHUKKA_MEISAI x
                                     JOIN T_LOT l ON l.lot_id = x.lot_id JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
-                                   WHERE x.shukka_id = $1 AND x.sakujo_flg = 0""", [s["shukka_id"]])
+                                    LEFT JOIN T_JUCHU_HIKIATE h ON h.shukka_meisai_id = x.shukka_meisai_id AND h.sakujo_flg = 0
+                                         AND h.joutai_kbn = 'SHUKKA'
+                                    LEFT JOIN T_JUCHU_MEISAI jm ON jm.juchu_meisai_id = h.juchu_meisai_id
+                                    LEFT JOIN T_JUCHU j ON j.juchu_id = jm.juchu_id
+                                    LEFT JOIN M_HOUJIN hj ON hj.houjin_id = j.houjin_id
+                                   WHERE x.shukka_id = $1 AND x.sakujo_flg = 0
+                                   ORDER BY x.shukka_meisai_id, h.juchu_hikiate_id""", [s["shukka_id"]])
+            meisai = []
+            for x in m:
+                row = {"lot": x["genpinhyo_no"], "hinmoku": f"{x['itm_cd']} {x['sub1']}".strip(),
+                       "suuryou": str(norm(x["suuryou"] if x["juchu_no"] is None else x["hikiate_suuryou"]))}
+                if x["juchu_no"]:   # 受注から出荷準備した出荷（DESIGN_NOTES 126）
+                    tk = x["hanbai_tanka"]
+                    kin = None if tk is None else genka.kingaku_marume(D(x["hikiate_suuryou"]) * D(tk),
+                                                                       genka.tsuuka_keta(x["tsuuka_cd"]))
+                    row.update({"juchu_no": x["juchu_no"], "gyou_no": x["gyou_no"],
+                                "hanbai_tanka": None if tk is None else str(norm(tk)),
+                                "kingaku": None if kin is None else str(norm(kin)), "tsuuka": x["tsuuka_cd"]})
+                meisai.append(row)
             await put(s["houjin_id"], f"SAL-{s['shukka_no']}", "SALES",
                       {"shukka_no": s["shukka_no"], "shukka_nichiji": s["shukka_nichiji"], "kokyaku": s["gaibu_cd"],
-                       "sanshou_no": s["gaibu_denpyou_no"],
-                       "meisai": [{"lot": x["genpinhyo_no"], "hinmoku": f"{x['itm_cd']} {x['sub1']}".strip(),
-                                   "suuryou": str(norm(x["suuryou"]))} for x in m]})
+                       "sanshou_no": s["gaibu_denpyou_no"], "meisai": meisai})
         for u in await db.query("""SELECT u.ukeire_no, u.houjin_id, u.ukeire_nichiji, u.suuryou, u.gaibu_denpyou_no,
                                           u.shiiresaki_lot_no, t.gaibu_cd, i.itm_cd, l.genpinhyo_no
                                      FROM T_UKEIRE u LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = u.torihikisaki_id
@@ -245,7 +265,10 @@ async def renkei_ichiran(db: Database, *, joutai: str | None = None, atesaki: st
 async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]:
     """有効なアラート条件ごとに、いま当てはまる対象を数える。
       STAGNATION 滞留（標準LT超過の仕掛。zaiko.tairyuu_ichiran）／LONG_HOLD 長い保留（条件 {"nissuu": N} 日を超えて解除されて
-      いない保留）／STOCK_DIFF 棚卸差異（最後に確定した棚卸の差異）／INTEG_ERROR 連携エラー（送信の失敗）
+      いない保留）／STOCK_DIFF 棚卸差異（最後に確定した棚卸の差異）／INTEG_ERROR 連携エラー（送信の失敗）／
+      NOUKI_OKURE 納期遅れ（納期を過ぎて残数のある受注の行）／HIKIATE_FUSOKU 引当不足（条件 {"nissuu": N}：納期まで N 日以内
+      〈過ぎたものも〉で引当待ちのある行。既定 3）／HIKIATE_KAIJO 引当の自動解除（自動で外れた引当があり、まだ引当待ちのある行）。
+      受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定
     戻り値: [{'alert_rule_cd','taishou_kbn','taishou_mei','tsuuchisaki','houjin_cd','kensuu','items': [文字列]}]
     """
     from . import zaiko
@@ -286,6 +309,15 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
                                                                    WHERE joutai_kbn = 'CONFIRMED' GROUP BY kyoten_id)""",
                                     [r["houjin_id"]]):
                 items.append(f"{m['tanaoroshi_no']}　{m['genpinhyo_no']}　差異 {norm(m['sai_suuryou'])}")
+        elif kbn in ("NOUKI_OKURE", "HIKIATE_FUSOKU", "HIKIATE_KAIJO"):
+            from . import juchu
+            code = {"NOUKI_OKURE": "JUCHU_NOUKI_OKURE", "HIKIATE_FUSOKU": "JUCHU_HIKIATE_FUSOKU",
+                    "HIKIATE_KAIJO": "JUCHU_JIDOU_KAIJO"}[kbn]
+            for j in await juchu.juchu_ichiran(db, houjin_cd=r["houjin_cd"], joutai_kbn="OPEN", keikoku_nomi=True,
+                                               fusoku_nissuu=int(jouken.get("nissuu", juchu.FUSOKU_NISSUU)), limit=1000):
+                for e in j["keikoku"]:
+                    if e["code"] == code:
+                        items.append(f"{j['juchu_no']}-{e['detail']['gyou_no']}　{j['saki_mei']}　{e['message']}")
         elif kbn == "INTEG_ERROR":
             for m in await db.query("SELECT message_id, saisou_kaisuu FROM T_RENKEI_SOUSHIN WHERE joutai_kbn = 'FAILED' "
                                     "AND houjin_id = $1 AND sakujo_flg = 0 ORDER BY message_id", [r["houjin_id"]]):

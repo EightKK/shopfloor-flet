@@ -1,0 +1,173 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1874" height="760" viewBox="0 0 1874 760" font-family="NotoSansJP">
+<rect x="0" y="0" width="1874" height="760" fill="#ffffff"/>
+<rect x="20" y="20" width="1834" height="720" rx="0" fill="#ffffff" stroke="#5b6470" stroke-width="1.4"/>
+<rect x="20" y="20" width="34" height="720" rx="0" fill="#f3f4f6" stroke="#5b6470" stroke-width="1.4"/>
+<text x="37" y="343.4" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle">法</text>
+<text x="37" y="360.2" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle">人</text>
+<text x="37" y="377" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle">A</text>
+<text x="37" y="410.6" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle">日</text>
+<text x="37" y="427.4" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle">本</text>
+<rect x="54" y="20" width="1800" height="150" rx="0" fill="none" stroke="#c9d0d8" stroke-width="1.0"/>
+<rect x="54" y="20" width="32" height="150" rx="0" fill="#fafbfc" stroke="#c9d0d8" stroke-width="1.0"/>
+<text x="70" y="92.2" font-family="NotoSansJP" font-size="14" fill="#5b6470" text-anchor="middle">倉</text>
+<text x="70" y="107.9" font-family="NotoSansJP" font-size="14" fill="#5b6470" text-anchor="middle">庫</text>
+<rect x="54" y="170" width="1800" height="150" rx="0" fill="none" stroke="#c9d0d8" stroke-width="1.0"/>
+<rect x="54" y="170" width="32" height="150" rx="0" fill="#fafbfc" stroke="#c9d0d8" stroke-width="1.0"/>
+<text x="70" y="234.4" font-family="NotoSansJP" font-size="14" fill="#5b6470" text-anchor="middle">作</text>
+<text x="70" y="250" font-family="NotoSansJP" font-size="14" fill="#5b6470" text-anchor="middle">業</text>
+<text x="70" y="265.7" font-family="NotoSansJP" font-size="14" fill="#5b6470" text-anchor="middle">者</text>
+<rect x="54" y="320" width="1800" height="260" rx="0" fill="none" stroke="#c9d0d8" stroke-width="1.0"/>
+<rect x="54" y="320" width="32" height="260" rx="0" fill="#fafbfc" stroke="#c9d0d8" stroke-width="1.0"/>
+<text x="70" y="431.5" font-family="NotoSansJP" font-size="14" fill="#5b6470" text-anchor="middle">シ</text>
+<text x="70" y="447.2" font-family="NotoSansJP" font-size="14" fill="#5b6470" text-anchor="middle">ス</text>
+<text x="70" y="462.9" font-family="NotoSansJP" font-size="14" fill="#5b6470" text-anchor="middle">テ</text>
+<text x="70" y="478.6" font-family="NotoSansJP" font-size="14" fill="#5b6470" text-anchor="middle">ム</text>
+<rect x="54" y="580" width="1800" height="160" rx="0" fill="none" stroke="#c9d0d8" stroke-width="1.0"/>
+<rect x="54" y="580" width="32" height="160" rx="0" fill="#fafbfc" stroke="#c9d0d8" stroke-width="1.0"/>
+<text x="70" y="657.2" font-family="NotoSansJP" font-size="14" fill="#5b6470" text-anchor="middle">原</text>
+<text x="70" y="672.9" font-family="NotoSansJP" font-size="14" fill="#5b6470" text-anchor="middle">価</text>
+<path d="M197 95 L260 95" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="269,95 259,98.8 259,91.2" fill="#1f2328"/>
+<path d="M405 95 L416 95 L416 390 L418 390" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="427,390 417,393.8 417,386.2" fill="#1f2328"/>
+<path d="M197 245 L260 245" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="269,245 259,248.8 259,241.2" fill="#1f2328"/>
+<path d="M337 287 L337 510 L418 510" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="427,510 417,513.8 417,506.2" fill="#1f2328"/>
+<path d="M563 390 L653 390 L653 416" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="653,425 649.2,415 656.8,415" fill="#1f2328"/>
+<path d="M563 510 L653 510 L653 484" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="653,475 656.8,485 649.2,485" fill="#1f2328"/>
+<path d="M678 450 L811 450 L811 609" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="811,618 807.2,608 814.8,608" fill="#1f2328"/>
+<path d="M879 660 L890 660 L890 450 L892 450" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="901,450 891,453.8 891,446.2" fill="#1f2328"/>
+<path d="M1037 450 L1093 450" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="1102,450 1092,453.8 1092,446.2" fill="#1f2328"/>
+<path d="M1127 475 L1127 609" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="1127,618 1123.2,608 1130.8,608" fill="#1f2328"/>
+<path d="M1059 660 L969 660 L969 501" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="969,492 972.8,502 965.2,502" fill="#1f2328"/>
+<path d="M1152 450 L1285 450 L1285 609" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="1285,618 1281.2,608 1288.8,608" fill="#1f2328"/>
+<path d="M1353 660 L1385.5 660 L1385.5 450 L1409 450" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="1418,450 1408,453.8 1408,446.2" fill="#1f2328"/>
+<path d="M1468 450 L1524 450" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="1533,450 1523,453.8 1523,446.2" fill="#1f2328"/>
+<path d="M1443 475 L1443 660 L1574 660" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="1583,660 1573,663.8 1573,656.2" fill="#1f2328"/>
+<path d="M1669 450 L1732 450" fill="none" stroke="#1f2328" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="1741,450 1731,453.8 1731,446.2" fill="#1f2328"/>
+<circle cx="179" cy="95" r="18" fill="#ffffff" stroke="#1f2328" stroke-width="1.6"/>
+<text x="179" y="132.2" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">仕入品が届く</text>
+<rect x="269" y="53" width="136" height="84" rx="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
+<circle cx="283" cy="65" r="3.6" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
+<path d="M277.0 77.0 L277.0 74.0 Q277.0 70.0 283.0 70.0 Q289.0 70.0 289.0 74.0 L289.0 77.0 Z" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
+<text x="337" y="90.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">受入を登録</text>
+<text x="337" y="108" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（単価はマスタ</text>
+<text x="337" y="126" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">の値・直せる）</text>
+<circle cx="179" cy="245" r="18" fill="#ffffff" stroke="#1f2328" stroke-width="1.6"/>
+<text x="179" y="282.2" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">工程の作業</text>
+<rect x="269" y="203" width="136" height="84" rx="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
+<circle cx="283" cy="215" r="3.6" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
+<path d="M277.0 227.0 L277.0 224.0 Q277.0 220.0 283.0 220.0 Q289.0 220.0 289.0 224.0 L289.0 227.0 Z" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
+<text x="337" y="249.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">着手・完了を入力</text>
+<text x="337" y="267" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（作業者の工数）</text>
+<rect x="427" y="348" width="136" height="84" rx="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
+<path d="M445.5 363 L449 363" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M444.2 366.2 L446.7 368.7" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M441 367.5 L441 371" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M437.8 366.2 L435.3 368.7" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M436.5 363 L433 363" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M437.8 359.8 L435.3 357.3" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M441 358.5 L441 355" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M444.2 359.8 L446.7 357.3" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<circle cx="441" cy="363" r="5.5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3"/>
+<circle cx="441" cy="363" r="2.2" fill="#ffffff" stroke="#5b6470" stroke-width="1.1"/>
+<text x="495" y="394.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">受入の受払を記録</text>
+<text x="495" y="412" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（数量×受入単価）</text>
+<rect x="427" y="468" width="136" height="84" rx="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
+<path d="M445.5 483 L449 483" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M444.2 486.2 L446.7 488.7" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M441 487.5 L441 491" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M437.8 486.2 L435.3 488.7" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M436.5 483 L433 483" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M437.8 479.8 L435.3 477.3" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M441 478.5 L441 475" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M444.2 479.8 L446.7 477.3" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<circle cx="441" cy="483" r="5.5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3"/>
+<circle cx="441" cy="483" r="2.2" fill="#ffffff" stroke="#5b6470" stroke-width="1.1"/>
+<text x="495" y="514.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">ロット変換・受払</text>
+<text x="495" y="532" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">と工数を記録</text>
+<polygon points="653,425 678,450 653,475 628,450" fill="#ffffff" stroke="#1f2328" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M645 442 L661 458" fill="none" stroke="#1f2328" stroke-width="2.6" stroke-linejoin="round"/>
+<path d="M645 458 L661 442" fill="none" stroke="#1f2328" stroke-width="2.6" stroke-linejoin="round"/>
+<rect x="743" y="618" width="136" height="84" rx="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
+<circle cx="757" cy="630" r="3.6" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
+<path d="M751.0 642.0 L751.0 639.0 Q751.0 635.0 757.0 635.0 Q763.0 635.0 763.0 639.0 L763.0 642.0 Z" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
+<text x="811" y="664.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">受払表を見る</text>
+<text x="811" y="682" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（数量・金額）</text>
+<rect x="901" y="408" width="136" height="84" rx="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
+<path d="M919.5 423 L923 423" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M918.2 426.2 L920.7 428.7" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M915 427.5 L915 431" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M911.8 426.2 L909.3 428.7" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M910.5 423 L907 423" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M911.8 419.8 L909.3 417.3" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M915 418.5 L915 415" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M918.2 419.8 L920.7 417.3" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<circle cx="915" cy="423" r="5.5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3"/>
+<circle cx="915" cy="423" r="2.2" fill="#ffffff" stroke="#5b6470" stroke-width="1.1"/>
+<text x="969" y="445.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">総平均で試算</text>
+<text x="969" y="463" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（加工費＝工数</text>
+<text x="969" y="481" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">×賃率）</text>
+<polygon points="1127,425 1152,450 1127,475 1102,450" fill="#ffffff" stroke="#1f2328" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1119 442 L1135 458" fill="none" stroke="#1f2328" stroke-width="2.6" stroke-linejoin="round"/>
+<path d="M1119 458 L1135 442" fill="none" stroke="#1f2328" stroke-width="2.6" stroke-linejoin="round"/>
+<text x="1127" y="419.7" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">単価・賃率の欠け</text>
+<rect x="1059" y="618" width="136" height="84" rx="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
+<circle cx="1073" cy="630" r="3.6" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
+<path d="M1067.0 642.0 L1067.0 639.0 Q1067.0 635.0 1073.0 635.0 Q1079.0 635.0 1079.0 639.0 L1079.0 642.0 Z" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
+<text x="1127" y="655.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">単価・賃率を</text>
+<text x="1127" y="673" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">登録、受入単価</text>
+<text x="1127" y="691" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">を訂正</text>
+<rect x="1217" y="618" width="136" height="84" rx="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
+<circle cx="1231" cy="630" r="3.6" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
+<path d="M1225.0 642.0 L1225.0 639.0 Q1225.0 635.0 1231.0 635.0 Q1237.0 635.0 1237.0 639.0 L1237.0 642.0 Z" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
+<text x="1285" y="664.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">月を締める</text>
+<text x="1285" y="682" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（古い月から順）</text>
+<polygon points="1443,425 1468,450 1443,475 1418,450" fill="#ffffff" stroke="#1f2328" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1435 442 L1451 458" fill="none" stroke="#1f2328" stroke-width="2.6" stroke-linejoin="round"/>
+<path d="M1435 458 L1451 442" fill="none" stroke="#1f2328" stroke-width="2.6" stroke-linejoin="round"/>
+<text x="1443" y="419.7" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">締められるか</text>
+<circle cx="1601" cy="660" r="18" fill="#ffffff" stroke="#1f2328" stroke-width="3.6"/>
+<text x="1601" y="697.2" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">赤で止める</text>
+<text x="1601" y="714.1" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">（前月の未締め、</text>
+<text x="1601" y="731" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">当月、欠け）</text>
+<rect x="1533" y="408" width="136" height="84" rx="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
+<path d="M1551.5 423 L1555 423" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M1550.2 426.2 L1552.7 428.7" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M1547 427.5 L1547 431" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M1543.8 426.2 L1541.3 428.7" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M1542.5 423 L1539 423" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M1543.8 419.8 L1541.3 417.3" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M1547 418.5 L1547 415" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M1550.2 419.8 L1552.7 417.3" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
+<circle cx="1547" cy="423" r="5.5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3"/>
+<circle cx="1547" cy="423" r="2.2" fill="#ffffff" stroke="#5b6470" stroke-width="1.1"/>
+<text x="1601" y="454.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">平均単価と期末の</text>
+<text x="1601" y="472" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">数量・金額を保存</text>
+<circle cx="1759" cy="450" r="18" fill="#ffffff" stroke="#1f2328" stroke-width="3.6"/>
+<text x="1759" y="487.2" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">締め済み</text>
+<text x="1759" y="504.1" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">（翌月の期首）</text>
+<rect x="683" y="431" width="110" height="18" rx="0" fill="#ffffff"/>
+<text x="686" y="443" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">月末・必要なとき</text>
+<rect x="1131" y="483" width="110" height="18" rx="0" fill="#ffffff"/>
+<text x="1134" y="495" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">ある（橙の警告）</text>
+<rect x="1157" y="431" width="32" height="18" rx="0" fill="#ffffff"/>
+<text x="1160" y="443" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">ない</text>
+<rect x="1473" y="431" width="32" height="18" rx="0" fill="#ffffff"/>
+<text x="1476" y="443" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">はい</text>
+<rect x="1448" y="641" width="45" height="18" rx="0" fill="#ffffff"/>
+<text x="1451" y="653" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">いいえ</text>
+</svg>

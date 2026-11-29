@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1216" height="331" viewBox="0 0 1216 331" font-family="NotoSansJP">
+<rect x="0" y="0" width="1216" height="331" fill="#ffffff"/>
+<text x="16" y="30" font-family="NotoSansJP" font-size="13" fill="#5b6470" text-anchor="start">箱＝引当の状態、矢印＝操作。引当待ち＝受注数−出荷済−出荷準備中−引当中（行の数量から数え、列には持たない）。</text>
+<path d="M248 89 L335 89" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="344,89 334,92.8 334,85.2" fill="#5b6470"/>
+<text x="296" y="82" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">引当・再引当</text>
+<path d="M538.5 89 L625.5 89" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="634.5,89 624.5,92.8 624.5,85.2" fill="#5b6470"/>
+<text x="586.5" y="82" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">出荷準備</text>
+<path d="M854 89 L941 89" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="950,89 940,92.8 940,85.2" fill="#5b6470"/>
+<text x="902" y="82" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">出荷確定</text>
+<path d="M441.2 132 L441.2 193" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="441.2,202 437.5,192 445,192" fill="#5b6470"/>
+<text x="449.2" y="172" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">外す</text>
+<path d="M538.5 103 L586.5 103 L586.5 245 L625.5 245" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="634.5,245 624.5,248.8 624.5,241.2" fill="#5b6470"/>
+<text x="594.5" y="179" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">使えなくなった</text>
+<path d="M744.2 132 L744.2 193" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round" stroke-dasharray="5 4"/>
+<polygon points="744.2,202 740.5,192 748,192" fill="#5b6470"/>
+<text x="752.2" y="172" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">準備の取消の後</text>
+<rect x="16" y="46" width="232" height="86" rx="6" fill="#ffffff" stroke="#5b6470" stroke-width="1.5"/>
+<text x="132" y="75" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">引当待ち</text>
+<text x="132" y="95" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">引き当てていない数量</text>
+<text x="132" y="113" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">受注の登録・数量を増やすと増える</text>
+<rect x="344" y="46" width="194.5" height="86" rx="6" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="441.2" y="75" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">引当中</text>
+<text x="441.2" y="95" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">ロットの一部の数量でもよい</text>
+<text x="441.2" y="113" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">出荷拠点の良品在庫だけ</text>
+<rect x="634.5" y="46" width="219.5" height="86" rx="6" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="744.2" y="75" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">出荷準備中</text>
+<text x="744.2" y="95" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">倉庫の準備中の出荷を指す</text>
+<text x="744.2" y="113" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">ピッキングで切り出すと付け替え</text>
+<rect x="950" y="46" width="250" height="86" rx="6" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="1075" y="75" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">出荷済</text>
+<text x="1075" y="95" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">出荷済数に数える</text>
+<text x="1075" y="113" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">残数0で行が完了</text>
+<rect x="344" y="202" width="194.5" height="86" rx="6" fill="#ffffff" stroke="#5b6470" stroke-width="1.5"/>
+<text x="441.2" y="231" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">解除</text>
+<text x="441.2" y="251" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">引当を外す・数量を減らす</text>
+<text x="441.2" y="269" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">打ち切り・取消</text>
+<rect x="634.5" y="202" width="219.5" height="86" rx="6" fill="#ffffff" stroke="#b42318" stroke-width="1.5"/>
+<text x="744.2" y="231" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">自動解除</text>
+<text x="744.2" y="251" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">保留・不合格・廃棄・数量の減少</text>
+<text x="744.2" y="269" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">足りない分を納期の遅い順に</text>
+<text x="954" y="220" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">引当中のロットを投入・統合・移動・受</text>
+<text x="954" y="241" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">注なしの出荷に使って空きを超えるとき</text>
+<text x="954" y="262" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">は赤で止める（自動解除はしない）。</text>
+<text x="954" y="283" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">再引当は画面の操作で、受入や解除で空</text>
+<text x="954" y="304" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">いても自動では動かない。</text>
+</svg>

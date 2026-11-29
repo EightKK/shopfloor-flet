@@ -877,7 +877,10 @@ class Jisseki:
             r = await self.guarded(lambda: kj.horyuu(self.db, self.u["user_cd"], self.no, code,
                                                      label("HORYUU_RIYUU_KBN", code)))
             if r:
-                self.ctx.notify(f"現品票 {self.no} を保留にしました（{label('HORYUU_RIYUU_KBN', code)}）", "warn")
+                self.ctx.notify(f"現品票 {self.no} を保留にしました（{label('HORYUU_RIYUU_KBN', code)}）"
+                                + C.jidou_kaijo_bun(r.get("jidou_kaijo")), "warn")
+                if r.get("jidou_kaijo"):
+                    self.ctx.log("jidou-kaijo", {"no": self.no, "kaijo": len(r["jidou_kaijo"])})
                 self.last = None
                 await self.reload()
                 self.draw()
