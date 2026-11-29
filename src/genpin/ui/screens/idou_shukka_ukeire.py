@@ -3,6 +3,7 @@
 区分：法人内移動／外注先へ支給（無償）／有償支給／法人間出荷／顧客出荷（＋外注先からの戻り）。状態：出発前／輸送中／到着・受入済。
 出す側の操作は利用者の拠点（ctx.user の kyoten_cd）にあるロット、受ける側の操作は移動先の拠点（移動伝票）か
 受入法人の拠点（法人間出荷・有償支給）で行う。上部バーの利用者切替で法人Bの担当にすれば受入ができる。
+受入済みの行には受入単価を出し、原価の登録（GENKA WRITE）があれば「単価を直す」で訂正できる（DESIGN_NOTES 149）。
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from genpin.services import genka, idou, master
 from .. import components as C
 from ..i18n import lang
 from .. import theme as T
+from .zaiko_ukeharai import KENGEN_SHIME, genka_kengen, open_ukeire_tanka
 
 ROUTE = "/idou"
 TITLE = "移動・出荷・受入"
@@ -273,6 +275,31 @@ class IdouShukkaUkeire:
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ], spacing=10, tight=True)
         dlg = self.dialog("受入を登録", content, ok, "受入を登録")
+
+    def tanka_row(self, uk: dict, i: int) -> ft.Control | None:
+        """受入済みの行の受入単価（受け入れた法人の利用者にだけ。未入力は橙の「単価なし」）と、原価の登録（GENKA WRITE）が
+        あるときの「単価を直す」（受入単価の訂正。締めた月の受入は TANKA_SHIME_ZUMI を赤で。DESIGN_NOTES 149）。"""
+        if not uk.get("ukeire_no") or uk.get("houjin_cd") != self.user.get("houjin_cd"):
+            return None
+        t = uk.get("ukeire_tanka")
+        parts: list[ft.Control] = [
+            C.txt(f"受入 {uk['ukeire_no']}", T.FS_SMALL, color=T.SUB, no_wrap=True),
+            C.txt(f"@{C.fmt_qty(t)} {uk.get('tsuuka_cd') or ''}/{uk.get('tani') or ''}" if t is not None else "単価なし",
+                  T.FS_SMALL, bold=t is None, color=T.SUB if t is not None else T.ORANGE, no_wrap=True,
+                  key=f"tanka_{i}")]
+        if genka_kengen(self.ctx, KENGEN_SHIME):
+            parts += [C.button("単価を直す", lambda no=uk["ukeire_no"]: self.open_tanka(no), height=44, width=130,
+                               size=T.FS_SUB, key=f"btn_tanka_{i}")]
+        return ft.Row(parts, spacing=8, wrap=True, run_spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    async def open_tanka(self, ukeire_no: str):
+        """受入単価の訂正（部品は zaiko_ukeharai.ukeire_tanka_dialog）。直したら一覧を読み直す。"""
+        async def done(_res):
+            await self.reload()
+            self.draw()
+
+        self.ctx.log("idou-tanka", ukeire_no)
+        return await open_ukeire_tanka(self.ctx, ukeire_no, done)
 
     @staticmethod
     def tanka_text(v) -> str:
@@ -539,6 +566,9 @@ class IdouShukkaUkeire:
                 row.append(ft.Row([C.txt("⇔", T.FS_BODY, color=T.PRIMARY), no_ctrl(uk["genpinhyo_no"]),
                                    C.txt(f"法人{uk['houjin_cd']} {item_text(uk)}", T.FS_SMALL, color=T.SUB)],
                                   spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, wrap=True))
+                tanka = self.tanka_row(uk, len(lines) - n_head)
+                if tanka is not None:
+                    row.append(tanka)
             lines.append(ft.Container(ft.Column(row, spacing=2), border=T.border_bottom(),
                                       padding=ft.Padding.only(bottom=6)))
         if self.error is not None:

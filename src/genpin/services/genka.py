@@ -198,6 +198,31 @@ async def shime_zumi(db: Database, houjin_id: int, hassei_nengetsu: str, touroku
                                AND sakujo_flg = 0 ORDER BY shime_nengetsu LIMIT 1""", [houjin_id, hassei_nengetsu, touroku_nichiji])
 
 
+async def ukeire_joho(db: Database, ukeire_no: str) -> dict:
+    """受入1件の単価の訂正に要る内容（受払表の警告「単価なし」から訂正のダイアログを開くとき）。
+
+    戻り値: {'ukeire_no','ukeiremoto_kbn','ukeire_nichiji','houjin_cd','kyoten_cd','torihikisaki_mei','genpinhyo_no',
+             'itm_cd','sub1','hinmoku_mei','suuryou','tani','ukeire_tanka': Decimal|None,'tsuuka_cd'（受入法人の機能通貨）,
+             'shime_nengetsu'（入っている月次締めの月。まだなら None）}
+    例外: MASTER_NASHI（受入が無い）
+    """
+    u = await one(db, """SELECT u.ukeire_no, u.ukeiremoto_kbn, u.ukeire_nichiji, u.touroku_nichiji, u.houjin_id,
+                                h.houjin_cd, h.kinou_tsuuka_cd AS tsuuka_cd, k.kyoten_cd, k.timezone, t.torihikisaki_mei,
+                                l.genpinhyo_no, i.itm_cd, i.sub1, i.hinmoku_mei, u.suuryou, l.tani, u.ukeire_tanka
+                           FROM T_UKEIRE u JOIN M_HOUJIN h ON h.houjin_id = u.houjin_id
+                           JOIN M_KYOTEN k ON k.kyoten_id = u.kyoten_id
+                           JOIN T_LOT l ON l.lot_id = u.lot_id JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
+                           LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = u.torihikisaki_id
+                          WHERE u.ukeire_no = $1 AND u.sakujo_flg = 0""", [ukeire_no])
+    if not u:
+        raise GyoumuError("MASTER_NASHI", taishou="受入", cd=ukeire_no)
+    s = await shime_zumi(db, u["houjin_id"], nengetsu(u["ukeire_nichiji"] or u["touroku_nichiji"], u["timezone"]),
+                         u["touroku_nichiji"])
+    out = {k: v for k, v in u.items() if k not in ("houjin_id", "timezone", "touroku_nichiji")}
+    out["shime_nengetsu"] = s["shime_nengetsu"] if s else None
+    return out
+
+
 async def ukeire_tanka_shuusei(db: Database, user: str, ukeire_no: str, tanka) -> dict:
     """受入の単価を入れ直す（締めていない月の受入だけ）。tanka＝単価（受入の単位あたり・機能通貨。空・None で未入力に戻す）。
 

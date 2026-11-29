@@ -600,6 +600,28 @@ def narrow(ui: UI):
     ui.shot("settei")
 
 
+def yoko_okuri(ui: UI, name: str):
+    """受払表の数の列を横に送って撮る（左の固定列「品目」「拠点・工程」が残り、右の列が見えること）。"""
+    h = ui.find("期首残", exact=True)
+    if not h:
+        ui.facts[name] = {"error": "期首残 not found"}
+        return
+    x, y = h[0]["x"] + h[0]["w"] / 2, h[0]["y"] + 60
+    before = h[0]["x"]
+    ui.page.mouse.move(x, y)
+    ui.page.mouse.wheel(1600, 0)
+    ui.wait(900)
+    h2 = ui.find("期首残", exact=True)
+    hin = ui.find("品目", exact=True)
+    ui.facts[name] = {"kishu_x_before": round(before), "kishu_x_after": round(h2[0]["x"]) if h2 else None,
+                      "hinmoku_visible": bool(hin), "hinmoku_x": round(hin[0]["x"]) if hin else None,
+                      "kimatsu_visible": ui.has("期末残")}
+    ui.shot(name)
+    ui.page.mouse.move(x, y)
+    ui.page.mouse.wheel(-3200, 0)
+    ui.wait(600)
+
+
 def ukeharai(ui: UI):
     """在庫照会の受払：数量（作業者）→ 行の明細 → 原価の担当（鈴木）で金額・締めの帯 → 金額の明細 → SAP Fiori風。
     --width 960 --height 768 でも撮る（表は横に送れ、画面は崩れないこと）。"""
@@ -610,6 +632,7 @@ def ukeharai(ui: UI):
     ui.facts["ukeharai_suuryou"] = last_json(ui, "[GENPIN] ukeharai {")
     ui.facts["ukeharai_kingaku_toggle_operator"] = ui.has("金額", exact=True)
     ui.shot("ukeharai_suuryou")
+    yoko_okuri(ui, "ukeharai_suuryou_yoko")
     ui.act("[GENPIN] ukeharai-meisai", lambda: ui.click_text("溶接", pick="top"))
     ui.shot("ukeharai_meisai")
     switch_user(ui, "suzuki", "PL1")
@@ -618,18 +641,21 @@ def ukeharai(ui: UI):
     ui.facts["ukeharai_kingaku"] = last_json(ui, "[GENPIN] ukeharai {")
     ui.facts["ukeharai_shime_button"] = ui.has("11月を締める") or ui.has("12月を締める")
     ui.shot("ukeharai_kingaku")
+    yoko_okuri(ui, "ukeharai_kingaku_yoko")
     ui.act("[GENPIN] ukeharai-meisai", lambda: ui.click_text("溶接", pick="top"))
     ui.shot("ukeharai_kingaku_meisai")
     ui.go("/settei")
     ui.act("[GENPIN] screen", lambda: ui.click_text("SAP Fiori風", exact=True), settle=2000)
     ui.go("/zaiko?view=5&uh=kingaku", needle="[GENPIN] ukeharai", settle=1500)
     ui.shot("ukeharai_fiori")
+    yoko_okuri(ui, "ukeharai_fiori_yoko")
     ui.act("[GENPIN] ukeharai-meisai", lambda: ui.click_text("溶接", pick="top"))
     ui.shot("ukeharai_fiori_meisai")
     ui.go("/settei")
     ui.act("[GENPIN] screen", lambda: ui.click_text("SmartCraft風", exact=True), settle=2000)
     ui.go("/zaiko?view=5&uh=kingaku", needle="[GENPIN] ukeharai", settle=1500)
     ui.shot("ukeharai_smartcraft")
+    yoko_okuri(ui, "ukeharai_smartcraft_yoko")
 
 
 def juchu(ui: UI):

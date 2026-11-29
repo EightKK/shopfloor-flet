@@ -8,7 +8,8 @@
 - 文字: genpin_no（現品票番号）, txt, label_value, qty_line, section_title
 - ボタン: button, primary_button, outline_button, icon_button
 - 入力: ScanField（スキャン欄。demo_mode の「一覧」つき）, Tenkey（テンキー）, text_input
-- 一覧: list_row, Table（表）, SelTable（選択の印つきの表）, tabs（タブ）, filter_bar（絞り込みの帯。テーマで形が変わる）
+- 一覧: list_row, Table（表）, SelTable（選択の印つきの表）, FrozenTable（左の列を固定して右を横に送る表）, tabs（タブ）,
+        filter_bar（絞り込みの帯。テーマで形が変わる）
 - 状態: message_panel（赤・橙の面）, status_line（緑・赤・橙の1行）, next_step（次にすることの1行）, step_strip（工程の順路）,
         badge（状態の小札）, loading, loading_center, empty_state
 - 面: card（白いカード）
@@ -630,6 +631,127 @@ class SelTable:
                      for c, col in zip(foot, self.columns)]
             self.body.controls.append(ft.Container(ft.Row(cells, spacing=12), border=T.border_top(T.LINE_STRONG),
                                                    padding=ft.Padding.symmetric(horizontal=8, vertical=12)))
+        return self
+
+
+class FrozenTable:
+    """左の列を固定し、右の列だけを横に送る表（列の多い受払表）。選択の印は SelTable と同じ。
+
+        t = FrozenTable([("品目", 200), ("拠点・工程", 170)], [("期首残", 92, "right"), ...], on_click=self.pick, key="uh")
+        t.set_rows(rows, keys=[...], selected=self.sel)   # rows の各行＝固定側の列＋送る側の列を続けて並べたもの
+
+    固定側（fixed）と送る側（scroll。横に送る Row）は同じ縦の送り（control の Column）に入り、行・見出しの高さを
+    row_h・HEAD_H にそろえるので、縦に送っても行がずれない（セルは1〜2行に収める）。送る側の右端には続きがあることを
+    示す影と「›」を重ね（押すと右へ送る）、右端まで送ると消す。列の幅は px だけ（比率は使えない）。
+    部品の key：f"{key}_{i}"（固定側の行）、f"{key}_s_{i}"（送る側の行）、f"{key}_fixed"・f"{key}_scroll"（両側）、
+    f"{key}_shade"（右端の影）。
+    """
+    HEAD_H = 40
+    PAD = 8
+    GAP = 12
+
+    def __init__(self, fixed: Sequence[tuple], scroll: Sequence[tuple], on_click: Callable[[Any], Any] | None = None, *,
+                 row_h: int | None = None, key: str = "t", avail_w: float | None = None):
+        self.fixed, self.scroll_cols = list(fixed), list(scroll)
+        self.on_click = on_click
+        self.key = key
+        self.row_h = row_h or T.ROW_H
+        self.fixed_w = self._width(self.fixed)
+        self.scroll_w = self._width(self.scroll_cols)
+        self.left = ft.Column(spacing=0, width=self.fixed_w)
+        self.right = ft.Column(spacing=0, width=self.scroll_w)
+        self.empty = ft.Container()
+        # 横に送る側。avail_w（送る側に使える幅の見込み）が送る側の幅より狭ければ、最初から影を出す（大きさ・送りの
+        # 通知で正しい状態に直す）
+        self.viewport_w = avail_w
+        self.at_end = False
+        self.hrow = ft.Row([self.right], scroll=ft.ScrollMode.AUTO, spacing=0, scroll_interval=120,
+                           on_scroll=self._on_scroll, key=f"{key}_scroll",
+                           vertical_alignment=ft.CrossAxisAlignment.START)
+        self.shade = ft.Container(
+            ft.Container(ft.Icon(ft.Icons.CHEVRON_RIGHT, size=20, color=T.PRIMARY_DARK), height=self.HEAD_H,
+                         alignment=ft.Alignment.CENTER),
+            width=22, alignment=ft.Alignment.TOP_CENTER, right=0, top=0, bottom=0,
+            gradient=ft.LinearGradient(colors=["#ffffff,0.0", T.SCROLL_SHADE], begin=ft.Alignment.CENTER_LEFT,
+                                       end=ft.Alignment.CENTER_RIGHT),
+            on_click=lambda e: spawn(self.page_right), tooltip="右へ送る", key=f"{key}_shade",
+            visible=self._overflow())
+        scroll_side = ft.Container(ft.Stack([self.hrow, self.shade]), expand=True, on_size_change=self._on_size,
+                                   key=f"{key}_scroll_side")
+        fixed_side = ft.Container(self.left, border=ft.Border.only(right=ft.BorderSide(1, T.LINE_STRONG)),
+                                  key=f"{key}_fixed")
+        self.control = ft.Column([ft.Row([fixed_side, scroll_side], spacing=0,
+                                         vertical_alignment=ft.CrossAxisAlignment.START),
+                                  self.empty], spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)
+
+    def _width(self, cols) -> float:
+        return sum(c[1] for c in cols) + self.GAP * max(0, len(cols) - 1) + 2 * self.PAD
+
+    def _overflow(self) -> bool:
+        return bool(self.viewport_w is not None and self.viewport_w + 1 < self.scroll_w and not self.at_end)
+
+    def _set_shade(self):
+        v = self._overflow()
+        if self.shade.visible != v:
+            self.shade.visible = v
+            try:
+                self.shade.update()
+            except Exception:  # noqa: BLE001  (まだ画面に載っていない)
+                pass
+
+    def _on_size(self, e):
+        if getattr(e, "width", None):
+            self.viewport_w = e.width
+            self._set_shade()
+
+    def _on_scroll(self, e):
+        mx = getattr(e, "max_scroll_extent", None)
+        px = getattr(e, "pixels", None)
+        if mx is None or px is None:
+            return
+        self.at_end = px >= mx - 2
+        self._set_shade()
+
+    async def page_right(self):
+        """右へ送る（送る側の見える幅の 3/4。影の「›」を押したとき）。"""
+        await self.hrow.scroll_to(delta=max(200, (self.viewport_w or 600) * 0.75), duration=250)
+
+    def _head(self, cols, side: str) -> ft.Control:
+        line = T.HEAD_LINE
+        r = T.HEAD_RADIUS if not line else 0
+        radius = (ft.BorderRadius.only(top_left=r, bottom_left=r) if side == "fixed"
+                  else ft.BorderRadius.only(top_right=r, bottom_right=r)) if r else None
+        return ft.Container(ft.Row([SelTable._cell(txt(c[0], T.FS_SMALL, color=T.SUB, bold=True, no_wrap=True), c)
+                                    for c in cols], spacing=self.GAP),
+                            height=self.HEAD_H, padding=ft.Padding.symmetric(horizontal=self.PAD), bgcolor=T.HEAD_BG,
+                            border=T.border_bottom(line) if line else None, border_radius=radius)
+
+    def _row(self, cells, cols, k, i: int, sel: bool, side: str) -> ft.Control:
+        fixed = side == "fixed"
+        return ft.Container(
+            ft.Row([SelTable._cell(c if isinstance(c, ft.Control) else txt(c, T.FS_SUB, no_wrap=True), col)
+                    for c, col in zip(cells, cols)], spacing=self.GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            height=self.row_h, padding=ft.Padding.only(left=(4 if sel else self.PAD) if fixed else self.PAD,
+                                                       right=self.PAD),
+            border=ft.Border.only(bottom=ft.BorderSide(1, T.LINE),
+                                  left=ft.BorderSide(4, T.PRIMARY) if (sel and fixed) else None),
+            bgcolor=T.SELECTED_BG if sel else None,
+            on_click=(lambda e, kk=k: spawn(self.on_click, kk)) if self.on_click else None,
+            ink=self.on_click is not None, key=f"{self.key}_{i}" if fixed else f"{self.key}_s_{i}")
+
+    def set_rows(self, rows, keys=None, selected=None, empty_text="ありません"):
+        """行を入れ替える（update は呼び出し側で）。各行は固定側の列＋送る側の列。"""
+        rows = list(rows)
+        keys = list(keys) if keys is not None else list(range(len(rows)))
+        nf = len(self.fixed)
+        self.left.controls = [self._head(self.fixed, "fixed")]
+        self.right.controls = [self._head(self.scroll_cols, "scroll")]
+        for i, (r, k) in enumerate(zip(rows, keys)):
+            sel = selected is not None and k == selected
+            self.left.controls.append(self._row(r[:nf], self.fixed, k, i, sel, "fixed"))
+            self.right.controls.append(self._row(r[nf:], self.scroll_cols, k, i, sel, "scroll"))
+        self.empty.content = (ft.Container(txt(empty_text, T.FS_BODY, color=T.SUB),
+                                           padding=ft.Padding.symmetric(horizontal=8, vertical=18)) if not rows else None)
         return self
 
 

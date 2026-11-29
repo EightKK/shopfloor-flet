@@ -899,7 +899,8 @@ kingaku=True: 期間は1か月（初日〜末日）。genka_keisan.kingaku_meisa
           'aite_denpyou_no'（出荷は外部伝票番号、移動伝票は便番号）,
           'lots': [{'genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani','butsuri_joutai_kbn','shukka_meisai_id',
                     'ukeire': None | {'genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani','ukeire_no',
-                                      'ukeire_nichiji','houjin_cd','kyoten_cd','taiou_shubetsu_kbn'}}]}]
+                                      'ukeire_nichiji','houjin_cd','kyoten_cd','taiou_shubetsu_kbn',
+                                      'ukeire_tanka'（Decimal。None＝未入力）,'tsuuka_cd'（受入法人の機能通貨）}}]}]
 ```
 
 ### `idou.denpyou_shousai(db: Database, denpyou_no: str) -> dict`
@@ -1447,6 +1448,17 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
 変わると、締めた月の明細（kingaku_meisai。保存した単価と今のマスタで作り直す）が保存値と合わなくなるため。
 ほかの表は何もしない。
 例外: TANKA_MASTER_SHIME_ZUMI（ERROR。有効開始日を次の月の1日以後にした行を足すよう案内する）
+```
+
+### `genka.ukeire_joho(db: Database, ukeire_no: str) -> dict`
+
+```text
+受入1件の単価の訂正に要る内容（受払表の警告「単価なし」から訂正のダイアログを開くとき）。
+
+戻り値: {'ukeire_no','ukeiremoto_kbn','ukeire_nichiji','houjin_cd','kyoten_cd','torihikisaki_mei','genpinhyo_no',
+         'itm_cd','sub1','hinmoku_mei','suuryou','tani','ukeire_tanka': Decimal|None,'tsuuka_cd'（受入法人の機能通貨）,
+         'shime_nengetsu'（入っている月次締めの月。まだなら None）}
+例外: MASTER_NASHI（受入が無い）
 ```
 
 ### `genka.ukeire_tanka_shokichi(db: Database, *, kyoten_cd: str, hinmoku_id: int, torihikisaki_cd: str | None = None, shukka_meisai_id: int | None = None, hizuke: date | datetime | str | None = None) -> dict`

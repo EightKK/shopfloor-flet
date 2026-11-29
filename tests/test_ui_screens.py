@@ -394,6 +394,185 @@ async def test_ukeharai_tab(db, theme):
         set_clock(None)
 
 
+def _heights(col) -> list:
+    return [c.height for c in col.controls]
+
+
+@pytest.mark.parametrize("theme", ["standard", "smarthr", "fiori", "smartcraft"])
+async def test_ukeharai_koteiretsu(db, theme):
+    """受払表は左の2列（品目・拠点と工程）を固定し、数の列だけを横に送る。両側は同じ縦の送りに入り、行と見出しの高さが
+    そろう（縦に送ってもずれない）。右端の影は送れる幅があるときだけ出て、右端まで送ると消える（DESIGN_NOTES 149）。"""
+    from genpin.db.base import set_clock
+    from genpin.services import ukeharai
+    from genpin.ui import theme as T
+    from genpin.ui.context import AppContext
+    from genpin.ui.screens import zaiko_shoukai as SZ
+    from conftest import jst
+
+    class Ev:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    ctx = AppContext(FakePage())
+    ctx.db = db
+    set_clock(jst(28, 9))
+    try:
+        T.apply(theme)
+        for user, kingaku in (("takahashi", False), ("suzuki", True)):
+            await ctx.set_user(user, "PL1")
+            z = SZ.Zaiko(ctx, {"view": "5", "uh": "kingaku" if kingaku else ""})
+            await z.load_master()
+            await z.load()
+            z.draw()
+            assert z.uh.kingaku == kingaku and z.uh.rows
+            ft_ = z.uh.frozen
+            fixed, scroll = _find_key(z.root, "uh_fixed"), _find_key(z.root, "uh_scroll")
+            assert fixed is not None and scroll is not None and scroll.scroll == ft.ScrollMode.AUTO
+            ftx, stx = _texts(fixed), _texts(scroll)
+            assert "品目" in ftx and "拠点・工程" in ftx and "工程なし" in ftx
+            assert not any(x["mei"] in ftx for x in ukeharai.retsu_teigi(kingaku=kingaku))
+            assert all(x["mei"] in stx for x in ukeharai.retsu_teigi(kingaku=kingaku)) and "品目" not in stx
+            assert ("平均単価" in stx) == kingaku
+            # 同じ縦の送り（固定側と送る側を並べた Row を、送れる Column が包む）
+            outer = ft_.control
+            assert outer.scroll == ft.ScrollMode.AUTO and fixed in outer.controls[0].controls
+            # 行と見出しの高さがそろう（見出し＋行の数も同じ）
+            hl, hr = _heights(ft_.left), _heights(ft_.right)
+            assert len(hl) == len(hr) == len(z.uh.rows) + 1 and hl == hr and None not in hl
+            assert _find_key(z.root, "uh_0") is not None and _find_key(z.root, "uh_s_0") is not None
+            # 右端の影：1280 幅では数の列が収まらないので最初から出る。右端まで送ると消え、戻すと出る
+            assert ft_.shade.visible
+            ft_._on_scroll(Ev(pixels=ft_.scroll_w, max_scroll_extent=ft_.scroll_w - 500))
+            assert not ft_.shade.visible
+            ft_._on_scroll(Ev(pixels=10, max_scroll_extent=ft_.scroll_w - 500))
+            assert ft_.shade.visible
+            ft_._on_size(Ev(width=ft_.scroll_w + 50))       # 広い画面で全部の列が収まる
+            assert not ft_.shade.visible
+            # 送る側の行を押しても固定側と同じ行が選ばれ、両側に選択の地が付く
+            i = next(i for i, r in enumerate(z.uh.rows) if r["koutei_cd"] == "YOUSETSU")
+            await z.uh.open_row(i)
+            if theme == "fiori":    # 明細を開くと左の列は品目・期末残だけ（固定の表は使わない）
+                assert z.uh.meisai is not None
+            else:
+                assert _find_key(z.root, f"uh_{i}").bgcolor == T.SELECTED_BG == _find_key(z.root, f"uh_s_{i}").bgcolor
+            await z.uh.close_meisai()
+    finally:
+        T.apply("standard")
+        set_clock(None)
+
+
+@pytest.mark.parametrize("theme", ["standard", "smarthr", "fiori", "smartcraft"])
+async def test_ukeharai_keikoku_tanka(db, theme):
+    """受払表の金額の警告「単価なし」から、その受入の単価の訂正を開ける（GENKA の登録）。直すと受払表を開き直し、警告が消える。
+    締めた月に入った受入は最初から TANKA_SHIME_ZUMI を赤で出し、「単価を直す」は押せない（DESIGN_NOTES 149）。"""
+    from genpin.db.base import set_clock
+    from genpin.ui import theme as T
+    from genpin.ui.context import AppContext
+    from genpin.ui.screens import zaiko_shoukai as SZ
+    from genpin.ui.screens import zaiko_ukeharai as UH
+    from conftest import jst
+
+    page = FakePage()
+    shown = []
+    page.show_dialog = lambda d, *a, **k: shown.append(d)
+    ctx = AppContext(page)
+    ctx.db = db
+    set_clock(jst(28, 9))
+    try:
+        T.apply(theme)
+        no = "RC-JP1-261116-0001"
+        await db.execute("UPDATE T_UKEIRE SET ukeire_tanka = NULL WHERE ukeire_no = $1", [no])
+        await ctx.set_user("suzuki")
+        z = SZ.Zaiko(ctx, {"view": "5", "uh": "kingaku"})
+        await z.load_master()
+        await z.load()
+        z.draw()
+        ks = [k for k in z.uh.hyou["keikoku"] if k.get("ukeire_no") == no]
+        assert ks and ks[0]["code"] == "GENKA_TANKA_NASHI"
+        i = z.uh.hyou["keikoku"].index(ks[0])
+        if i == 0:
+            btn = _find_key(z.root, "uh_tanka_0")
+            assert btn is not None and btn.on_click is not None
+        # 一覧のダイアログの行のボタン
+        await _find_key(z.root, "uh_keikoku").on_click(None)
+        assert _find_key(shown[-1], f"uh_tanka_{i}") is not None
+        await _find_key(shown[-1], f"uh_tanka_{i}").on_click(None)
+        dlg = shown[-1]
+        assert "受入単価の訂正" in _texts(dlg) and _find_key(dlg, "dlg_ok").on_click is not None
+        f = _find_key(dlg, "tanka_shuusei")
+        f.value = "1205"
+        await f.on_change(None)
+        await _find_key(dlg, "dlg_ok").on_click(None)
+        assert (await db.query("SELECT ukeire_tanka FROM T_UKEIRE WHERE ukeire_no = $1", [no]))[0]["ukeire_tanka"] == 1205
+        assert not any(k.get("ukeire_no") == no for k in z.uh.hyou["keikoku"])   # 開き直した
+        # 締めた月に入った受入：最初から赤、押せない
+        await db.execute("UPDATE T_GETSUJI_SHIME SET shime_nengetsu = '2026-11', shime_nichiji = now() "
+                         "WHERE houjin_id = (SELECT houjin_id FROM M_HOUJIN WHERE houjin_cd = 'A')")
+        dlg = await UH.open_ukeire_tanka(ctx, no)
+        assert any("月次締めに入っている" in t for t in _texts(dlg)) and _find_key(dlg, "dlg_ok").on_click is None
+        # 原価の登録が無い利用者（物流）には開かない。警告のボタンも出ない
+        await ctx.set_user("ito")
+        assert await UH.open_ukeire_tanka(ctx, no) is None
+    finally:
+        T.apply("standard")
+        set_clock(None)
+
+
+@pytest.mark.parametrize("theme", ["standard", "smarthr", "fiori", "smartcraft"])
+async def test_idou_ukeire_tanka(db, theme):
+    """移動・出荷・受入の受入済みの行（法人間の受入・有償支給の戻り）：受け入れた法人の利用者に受入単価（未入力は橙の
+    「単価なし」）を出し、GENKA の登録があれば「単価を直す」で訂正できる。締めた月の受入は赤（DESIGN_NOTES 149）。"""
+    from genpin.db.base import set_clock
+    from genpin.ui import theme as T
+    from genpin.ui.context import AppContext
+    from genpin.ui.screens import idou_shukka_ukeire as SI
+    from conftest import jst
+
+    page = FakePage()
+    shown = []
+    page.show_dialog = lambda d, *a, **k: shown.append(d)
+    ctx = AppContext(page)
+    ctx.db = db
+    set_clock(jst(28, 9))
+    try:
+        T.apply(theme)
+        await db.execute("UPDATE T_UKEIRE SET ukeire_tanka = NULL WHERE ukeire_no = 'RC-JP1-261126-0001'")
+        # 物流（原価の権限なし）：単価は見えるが直せない
+        await ctx.set_user("ito", "PL1")
+        s = SI.IdouShukkaUkeire(ctx, {"no": "SH-TH1-261126-0001"})   # 法人B → 法人A（受入 RC-JP1-261127-0001）
+        await s.load()
+        s.draw()
+        assert _find_key(s.root, "tanka_0").value.startswith("@820") and _find_key(s.root, "btn_tanka_0") is None
+        await s.pick("SH-JP1-261125-0001")                        # 有償支給の戻り（単価なし）
+        t = _find_key(s.root, "tanka_0")
+        assert t.value == "単価なし" and t.color == T.ORANGE
+        await s.pick("SH-JP2-261124-0001")                        # 法人A → 法人B：受入は法人B なので出さない
+        assert _find_key(s.root, "tanka_0") is None
+        # 原価の担当：直せる
+        await ctx.set_user("suzuki")
+        await s.pick("SH-JP1-261125-0001")
+        btn = _find_key(s.root, "btn_tanka_0")
+        assert btn is not None
+        await btn.on_click(None)
+        dlg = shown[-1]
+        f = _find_key(dlg, "tanka_shuusei")
+        f.value = "96"
+        await f.on_change(None)
+        await _find_key(dlg, "dlg_ok").on_click(None)
+        assert _find_key(s.root, "tanka_0").value.startswith("@96")
+        # 締めた月に入った受入：赤で、押せない
+        await db.execute("UPDATE T_GETSUJI_SHIME SET shime_nengetsu = '2026-11', shime_nichiji = now() "
+                         "WHERE houjin_id = (SELECT houjin_id FROM M_HOUJIN WHERE houjin_cd = 'A')")
+        n = len(shown)
+        await _find_key(s.root, "btn_tanka_0").on_click(None)
+        assert len(shown) == n + 1
+        dlg = shown[-1]
+        assert any("月次締めに入っている" in t for t in _texts(dlg)) and _find_key(dlg, "dlg_ok").on_click is None
+    finally:
+        T.apply("standard")
+        set_clock(None)
+
+
 @pytest.mark.parametrize("theme", ["standard", "fiori"])
 async def test_ukeire_tanka_shuusei_gamen(db, theme):
     """倉庫の最近の受入：原価の権限があるときだけ行を押して単価を直せる。締めた月の受入は赤で断る（DESIGN_NOTES 99・119）。"""

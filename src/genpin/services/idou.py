@@ -430,7 +430,8 @@ async def _denpyou_rows(db: Database, *, houjin_cd: str | None, denpyou_no: str 
                i.itm_cd, i.sub1, i.hinmoku_mei,
                ul.genpinhyo_no AS u_genpinhyo_no, ui.itm_cd AS u_itm_cd, ui.sub1 AS u_sub1, ui.hinmoku_mei AS u_hinmoku_mei,
                ul.tani AS u_tani, x.suuryou AS u_suuryou, u.ukeire_no, u.ukeire_nichiji, uh.houjin_cd AS u_houjin_cd,
-               uk.kyoten_cd AS u_kyoten_cd, x.taiou_shubetsu_kbn
+               uk.kyoten_cd AS u_kyoten_cd, x.taiou_shubetsu_kbn, u.ukeire_tanka AS u_ukeire_tanka,
+               uj.kinou_tsuuka_cd AS u_tsuuka_cd
           FROM T_SHUKKA s
           JOIN M_HOUJIN h ON h.houjin_id = s.houjin_id
           JOIN M_KYOTEN k ON k.kyoten_id = s.kyoten_id
@@ -445,6 +446,7 @@ async def _denpyou_rows(db: Database, *, houjin_cd: str | None, denpyou_no: str 
           LEFT JOIN M_HINMOKU ui ON ui.hinmoku_id = ul.hinmoku_id
           LEFT JOIN M_HOUJIN uh ON uh.houjin_id = ul.shoyuu_houjin_id
           LEFT JOIN M_KYOTEN uk ON uk.kyoten_id = u.kyoten_id
+          LEFT JOIN M_HOUJIN uj ON uj.houjin_id = u.houjin_id
          WHERE s.sakujo_flg = 0 AND s.joutai_kbn <> 'CANCELLED'
            AND ($1::text IS NULL OR h.houjin_cd = $1 OR a.houjin_cd = $1) AND ($2::text IS NULL OR s.shukka_no = $2)
          ORDER BY s.shukka_no, m.shukka_meisai_id""", [houjin_cd, denpyou_no])
@@ -473,7 +475,8 @@ async def _denpyou_rows(db: Database, *, houjin_cd: str | None, denpyou_no: str 
             uke = {"genpinhyo_no": r["u_genpinhyo_no"], "itm_cd": r["u_itm_cd"], "sub1": r["u_sub1"],
                    "hinmoku_mei": r["u_hinmoku_mei"], "suuryou": r["u_suuryou"], "tani": r["u_tani"],
                    "ukeire_no": r["ukeire_no"], "ukeire_nichiji": r["ukeire_nichiji"], "houjin_cd": r["u_houjin_cd"],
-                   "kyoten_cd": r["u_kyoten_cd"], "taiou_shubetsu_kbn": r["taiou_shubetsu_kbn"]}
+                   "kyoten_cd": r["u_kyoten_cd"], "taiou_shubetsu_kbn": r["taiou_shubetsu_kbn"],
+                   "ukeire_tanka": r["u_ukeire_tanka"], "tsuuka_cd": r["u_tsuuka_cd"]}
             if d["touchaku_nichiji"] is None or (r["ukeire_nichiji"] or "") > d["touchaku_nichiji"]:
                 d["touchaku_nichiji"] = r["ukeire_nichiji"]
             d["saki_kyoten_cd"] = r["u_kyoten_cd"]
@@ -509,7 +512,8 @@ async def denpyou_ichiran(db: Database, *, houjin_cd: str | None = None, kubun: 
               'aite_denpyou_no'（出荷は外部伝票番号、移動伝票は便番号）,
               'lots': [{'genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani','butsuri_joutai_kbn','shukka_meisai_id',
                         'ukeire': None | {'genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani','ukeire_no',
-                                          'ukeire_nichiji','houjin_cd','kyoten_cd','taiou_shubetsu_kbn'}}]}]
+                                          'ukeire_nichiji','houjin_cd','kyoten_cd','taiou_shubetsu_kbn',
+                                          'ukeire_tanka'（Decimal。None＝未入力）,'tsuuka_cd'（受入法人の機能通貨）}}]}]
     """
     rows = await _denpyou_rows(db, houjin_cd=houjin_cd, denpyou_no=None)
     return [r for r in rows if (not kubun or r["kubun"] == kubun) and (not joutai or r["joutai"] == joutai)]

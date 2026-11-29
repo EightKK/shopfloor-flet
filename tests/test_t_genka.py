@@ -157,6 +157,26 @@ async def test_ukeire_tanka_shuusei(db):
     assert genka.nengetsu(jst(1, 8), "Asia/Tokyo") == "2026-11" and genka.nengetsu(jst(1, 8), "UTC") == "2026-10"
 
 
+async def test_ukeire_joho(db):
+    """訂正のダイアログに出す受入の内容（genka.ukeire_joho）と、移動・出荷・受入の一覧の受入済みの行の単価（DESIGN_NOTES 149）。"""
+    no = "RC-JP1-261116-0001"
+    set_clock(jst(28, 12))
+    j = await genka.ukeire_joho(db, no)
+    assert (j["ukeire_no"], j["houjin_cd"], j["tsuuka_cd"], j["itm_cd"], j["tani"]) == (no, "A", "JPY", "PL-MAT-11", "kg")
+    assert j["ukeire_tanka"] == D("1200") and j["suuryou"] == D("50") and j["shime_nengetsu"] is None
+    with pytest.raises(GyoumuError) as e:
+        await genka.ukeire_joho(db, "RC-XXX")
+    assert e.value.code == "MASTER_NASHI"
+    await _shime(db, "A", "2026-11", jst(28, 13))
+    assert (await genka.ukeire_joho(db, no))["shime_nengetsu"] == "2026-11"
+    # 一覧の受入済みの行：受入番号・単価・受入法人の通貨
+    d = await idou.denpyou_shousai(db, "SH-TH1-261126-0001")
+    uk = d["lots"][0]["ukeire"]
+    assert uk["ukeire_no"] == "RC-JP1-261127-0001" and uk["ukeire_tanka"] == D("820") and uk["tsuuka_cd"] == "JPY"
+    uk = (await idou.denpyou_shousai(db, "SH-JP2-261124-0001"))["lots"][0]["ukeire"]
+    assert uk["houjin_cd"] == "B" and uk["tsuuka_cd"] == "THB" and uk["ukeire_tanka"] == D("28.5")
+
+
 async def test_hoshu_genka(db):
     """マスタ保守のまとまり「原価」：登録・変更・削除と整合の確かめ。"""
     g = {x["group"]: x for x in hoshu.hoshu_tables()}

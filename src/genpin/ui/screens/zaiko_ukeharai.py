@@ -2,8 +2,9 @@
 
 上＝絞り込み（法人・拠点・品目・期間。金額のときは期間の代わりに月）、表のツールバー（数量／金額の切替・CSV）、
 金額のときは締めの帯（締めた月・試算・警告・「◯月を締める」）、中＝受払表（列は ukeharai.retsu_teigi() から作る。
-横に送れる）、下＝選んだ行の明細（時系列。分割・統合の行も）。SAP Fiori風は一覧と明細の2列（C.fcl）。
-金額・締め・CSV の金額は原価（GENKA）の権限がある利用者だけ（DESIGN_NOTES 118）。
+左の2列＝品目・拠点と工程を固定し、数の列だけ横に送る。C.FrozenTable）、下＝選んだ行の明細（時系列。分割・統合の行も）。SAP Fiori風は一覧と明細の2列（C.fcl）。
+金額・締め・CSV の金額は原価（GENKA）の権限がある利用者だけ（DESIGN_NOTES 118）。警告の「単価なし」からは受入単価の
+訂正を開ける（GENKA の登録。ukeire_tanka_dialog は倉庫・移動・出荷・受入の画面も使う。DESIGN_NOTES 149〜）。
 """
 from __future__ import annotations
 
@@ -13,7 +14,8 @@ from decimal import Decimal
 import flet as ft
 
 from genpin.db.base import to_local, utcnow
-from genpin.services import genka_keisan, ukeharai
+from genpin.services import genka, genka_keisan, ukeharai
+from genpin.services.errors import GyoumuError
 from genpin.services.kengen import kengen_ari
 
 from .. import components as C
@@ -22,6 +24,7 @@ from .. import theme as T
 KEY_W = (200, 170)    # 品目・拠点と工程の列の幅
 NUM_W = 92            # 数の列の幅
 TANKA_W = 120         # 平均単価の列の幅
+SHELL_W = 300         # 画面の幅のうち表の外（左ナビ・余白）の見込み（右端の影を最初から出すかの見積もり）
 KENGEN_SHOUKAI = [("GENKA", "READ")]    # 金額を見る
 KENGEN_SHIME = [("GENKA", "WRITE")]     # 月次締め・受入単価の訂正
 
@@ -29,6 +32,71 @@ KENGEN_SHIME = [("GENKA", "WRITE")]     # 月次締め・受入単価の訂正
 def genka_kengen(ctx, hitsuyou=None) -> bool:
     """原価の権限があるか（権限で画面を出し分ける設定に関わらず、利用者の権限で決める。DESIGN_NOTES 118）。"""
     return kengen_ari((ctx.user or {}).get("kengen"), hitsuyou or KENGEN_SHOUKAI)
+
+
+def tanka_text(v) -> str:
+    """単価の欄の値（桁区切りなし。無ければ空）。"""
+    return C.fmt_qty(v, blank="").replace(",", "") if v is not None else ""
+
+
+def ukeire_tanka_dialog(ctx, joho: dict, on_done=None) -> ft.AlertDialog | None:
+    """受入単価の訂正のダイアログ（倉庫の最近の受入・受払表の警告・移動・出荷・受入の受入済みの行が使う。DESIGN_NOTES 99・119・149）。
+
+    joho＝{'ukeire_no','genpinhyo_no','itm_cd','sub1','suuryou','tani','ukeire_tanka'[,'tsuuka_cd','shime_nengetsu']}
+    （genka.ukeire_joho の戻り値か、一覧の行）。原価の登録（GENKA WRITE）が無ければ開かず None。shime_nengetsu が
+    分かっていれば TANKA_SHIME_ZUMI を最初から赤で出して「単価を直す」を押せなくする（分からなければ押したときに赤）。
+    直したら閉じて on_done(結果) を呼ぶ（呼び出し側が一覧・表を読み直す）。空で登録すると未入力に戻す。"""
+    if not joho or not genka_kengen(ctx, KENGEN_SHIME):
+        return None
+    no = joho["ukeire_no"]
+    v = {"tanka": tanka_text(joho.get("ukeire_tanka"))}
+    shime = joho.get("shime_nengetsu")
+    err = ft.Container(C.error_to_panel(GyoumuError("TANKA_SHIME_ZUMI", ukeire_no=no, nengetsu=shime)) if shime else None,
+                       key="tanka_err")
+    field = C.text_input(v["tanka"], hint="単価（空で未入力）", width=200, keyboard=ft.KeyboardType.NUMBER,
+                         key="tanka_shuusei", on_change=lambda x: v.__setitem__("tanka", x))
+    hin = f"{joho.get('itm_cd') or ''} {joho.get('sub1') or ''}".strip()
+
+    async def ok():
+        async def on_err(ge):
+            err.content = C.error_to_panel(ge)
+            try:
+                err.update()
+            except Exception:  # noqa: BLE001
+                pass
+            ctx.log("tanka-shuusei-error", ge.code)
+
+        res = await C.run_guarded(ctx, lambda: genka.ukeire_tanka_shuusei(
+            ctx.db, ctx.user["user_cd"], no, v["tanka"].strip() or None), on_error=on_err)
+        if res:
+            C.close_dialog(ctx)
+            ctx.log("tanka-shuusei", {"ukeire_no": no, "tanka": str(res["ukeire_tanka"])})
+            ctx.notify(f"受入 {no} の単価を {C.fmt_qty(res['ukeire_tanka'], blank='未入力')} にしました")
+            if on_done:
+                await C.call(on_done, res)
+
+    tani = f"{joho.get('tsuuka_cd') or ''}/{joho.get('tani') or ''}" if joho.get("tsuuka_cd") else f"/{joho.get('tani') or ''}"
+    content = ft.Column([
+        C.txt(f"{no}　{joho.get('genpinhyo_no') or ''}　{hin}　{C.fmt_qty(joho.get('suuryou'))} {joho.get('tani') or ''}",
+              T.FS_BODY),
+        ft.Row([field, C.txt(tani, T.FS_BODY, color=T.SUB)], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        err], spacing=12, tight=True)
+    dlg = ft.AlertDialog(
+        modal=True, title=C.txt("受入単価の訂正", T.FS_H2, bold=True), content=ft.Container(content, width=560),
+        actions=[C.outline_button("やめる", lambda: C.close_dialog(ctx), width=140, key="dlg_cancel"),
+                 C.primary_button("単価を直す", ok, width=200, height=T.BTN_H, key="dlg_ok", disabled=bool(shime))],
+        actions_alignment=ft.MainAxisAlignment.END, shape=ft.RoundedRectangleBorder(radius=T.RADIUS_CARD),
+        bgcolor=T.SURFACE)
+    ctx.page.show_dialog(dlg)
+    return dlg
+
+
+async def open_ukeire_tanka(ctx, ukeire_no: str, on_done=None) -> ft.AlertDialog | None:
+    """受入番号から訂正のダイアログを開く（genka.ukeire_joho で今の単価と締めの状態を読んでから）。"""
+    if not genka_kengen(ctx, KENGEN_SHIME):
+        return None
+    joho = await C.run_guarded(ctx, lambda: genka.ukeire_joho(ctx.db, ukeire_no))
+    return ukeire_tanka_dialog(ctx, joho, on_done) if joho else None
 
 
 def _zero(v) -> bool:
@@ -68,12 +136,6 @@ def _koutei(r: dict) -> str:
     return f"{r.get('koutei_group_mei') or r.get('koutei_group_cd')}／{r.get('koutei_mei') or r.get('koutei_cd')}"
 
 
-def _wide(table: ft.Control, width: float) -> ft.Control:
-    """幅の決まった表を横に送れるようにする（列が多い受払表。縦は表の中で送る）。"""
-    return ft.Row([ft.Container(table, width=width)], scroll=ft.ScrollMode.AUTO, expand=True,
-                  vertical_alignment=ft.CrossAxisAlignment.STRETCH)
-
-
 class Ukeharai:
     def __init__(self, z, params: dict):
         self.z = z
@@ -91,6 +153,7 @@ class Ukeharai:
         self.err = None          # 読み込みの業務エラー（期間の誤りなど）
         self.shime_err = None    # 締めの業務エラー（赤）
         self.shime_last: dict | None = None
+        self.frozen: C.FrozenTable | None = None   # 最後に組んだ受払表（固定の列と横に送る列）
 
     # ---- 権限・前提 ----
     @property
@@ -339,17 +402,38 @@ class Ukeharai:
         return out
 
     def keikoku_panel(self) -> ft.Control | None:
+        """試算の警告（橙）。受入の単価なし（ukeire_no を持つ警告）は、原価の登録があれば「単価を入れる」で訂正を開く。"""
         ks = (self.hyou or {}).get("keikoku") or []
         if not (self.kingaku and ks):
             return None
+        tanka_ok = self.shime_ok
+
+        def tanka_btn(k: dict, i: int, close: bool = False) -> list[ft.Control]:
+            if not (tanka_ok and k.get("ukeire_no") and k.get("code") == "GENKA_TANKA_NASHI"):
+                return []
+
+            async def go(no=k["ukeire_no"]):
+                if close:
+                    C.close_dialog(self.ctx)
+                await self.open_tanka(no)
+
+            return [C.button("単価を入れる", go, height=44, width=150, size=T.FS_SUB, key=f"uh_tanka_{i}")]
 
         def show():
             C.info_dialog(self.ctx, f"試算の警告（{len(ks)}件）",
-                          ft.Column([C.status_line(k["message"], "warn", size=T.FS_SUB) for k in ks], spacing=8,
-                                    tight=True), width=680)
+                          ft.Column([ft.Row([ft.Container(C.status_line(k["message"], "warn", size=T.FS_SUB), expand=True)]
+                                            + tanka_btn(k, i, close=True), spacing=8,
+                                            vertical_alignment=ft.CrossAxisAlignment.CENTER)
+                                     for i, k in enumerate(ks)], spacing=8, tight=True), width=760)
 
         return C.message_panel(ks[0]["message"], "WARN", title=f"試算の警告 {len(ks)}件",
-                               actions=[C.button("一覧", show, height=44, width=100, size=T.FS_SUB, key="uh_keikoku")])
+                               actions=tanka_btn(ks[0], 0)
+                               + [C.button("一覧", show, height=44, width=100, size=T.FS_SUB, key="uh_keikoku")])
+
+    async def open_tanka(self, ukeire_no: str):
+        """警告の受入の単価の訂正を開く。直したら受払表（今の月）を開き直す。"""
+        self.ctx.log("ukeharai-tanka", ukeire_no)
+        return await open_ukeire_tanka(self.ctx, ukeire_no, on_done=lambda _res: self.reload())
 
     def shime_parts(self) -> tuple[list[ft.Control], ft.Control | None]:
         """締めの帯：(左に置く状態の表示, 「◯月を締める」ボタン)。権限が無ければ ([], None)。"""
@@ -398,27 +482,35 @@ class Ukeharai:
                          spacing=0, tight=True)
 
     def table(self) -> ft.Control:
+        """受払表。左の2列（品目・拠点と工程）を固定し、数の列だけを横に送る（C.FrozenTable。縦の送りは両側で1つ）。"""
         if self.err and self.hyou is None:
             return C.error_to_panel(self.err)
         retsu = self.retsu()
-        cols = [("品目", KEY_W[0]), ("拠点・工程", KEY_W[1])] + [(x["mei"], NUM_W, "right") for x in retsu]
+        fixed = [("品目", KEY_W[0]), ("拠点・工程", KEY_W[1])]
+        cols = [(x["mei"], NUM_W, "right") for x in retsu]
         if self.kingaku:
             cols.append(("平均単価", TANKA_W, "right"))
-        t = C.SelTable(cols, self.open_row, key="uh")
+        avail = max(0, (getattr(self.ctx.page, "width", None) or 1280) - SHELL_W - sum(w for _, w in fixed))
+        t = C.FrozenTable(fixed, cols, self.open_row, key="uh", avail_w=avail)
         rows = []
         for r in self.rows:
             cells: list = [self.hin_cell(r), self.basho_cell(r)] + [self.num_cell(r, x["cd"]) for x in retsu]
             if self.kingaku:
-                p = r.get("heikin_tanka")
-                cells.append(ft.Column([C.txt(C.fmt_qty(p, blank="—") if p is not None else "—", T.FS_SUB, no_wrap=True),
-                                        C.txt(r.get("tsuuka_cd") or "", T.FS_SMALL - 1, color=T.SUB)]
-                                       + ([C.txt("警告", T.FS_SMALL - 1, color=T.ORANGE, bold=True)] if r.get("keikoku")
-                                          else []),
-                                       spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.END))
+                cells.append(self.tanka_cell(r))
             rows.append(cells)
         t.set_rows(rows, list(range(len(rows))), self.sel, empty_text="この条件の受払はありません")
-        width = sum(c[1] for c in cols) + 12 * len(cols) + 24
-        return _wide(t.control, width)
+        self.frozen = t
+        return t.control
+
+    def tanka_cell(self, r: dict) -> ft.Control:
+        """平均単価（上）と通貨・警告（下）。行の高さをそろえるため2行に収める。"""
+        p = r.get("heikin_tanka")
+        below: list[ft.Control] = [C.txt(r.get("tsuuka_cd") or "", T.FS_SMALL - 1, color=T.SUB, no_wrap=True)]
+        if r.get("keikoku"):
+            below.append(C.txt("警告", T.FS_SMALL - 1, color=T.ORANGE, bold=True, no_wrap=True))
+        return ft.Column([C.txt(C.fmt_qty(p, blank="—") if p is not None else "—", T.FS_SUB, no_wrap=True),
+                          ft.Row(below, spacing=6, tight=True)],
+                         spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.END)
 
     def compact_table(self) -> ft.Control:
         """明細を開いているときの左の列（SAP Fiori風）：品目・拠点と工程・期末残だけ。"""
