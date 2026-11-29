@@ -10,13 +10,34 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from genpin.db.base import D, Database, one, to_local, update, utcnow
 from ._common import get_kyoten
 from .errors import GyoumuError
 
 S_UKEIRE_TANKA = "GENKA.UKEIRE_TANKA"
+
+# 通貨 → 金額の小数の桁（受払の1行ごとにこの桁で ROUND_HALF_UP。DESIGN_NOTES 110）。表に無い通貨は KETA_KITEI 桁
+TSUUKA_KETA = {"JPY": 0, "KRW": 0, "VND": 0, "IDR": 0}
+KETA_KITEI = 2
+# 平均単価の桁（NUMERIC(18,6)。計算に使う単価もこの桁に丸める）
+TANKA_KETA = 6
+
+
+def tsuuka_keta(tsuuka_cd: str | None) -> int:
+    """通貨の金額の桁（JPY 0、THB・USD など 2）。"""
+    return TSUUKA_KETA.get((tsuuka_cd or "").upper(), KETA_KITEI)
+
+
+def kingaku_marume(x, keta: int) -> Decimal:
+    """金額を通貨の桁で四捨五入する（ROUND_HALF_UP。負の数は絶対値で丸める）。"""
+    return D(x).quantize(Decimal(1).scaleb(-keta), rounding=ROUND_HALF_UP)
+
+
+def tanka_marume(x) -> Decimal:
+    """平均単価を小数6桁で四捨五入する（ROUND_HALF_UP）。"""
+    return D(x).quantize(Decimal(1).scaleb(-TANKA_KETA), rounding=ROUND_HALF_UP)
 
 
 def _hizuke(v: date | datetime | str | None, tz: str | None) -> str:

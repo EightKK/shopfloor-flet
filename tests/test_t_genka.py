@@ -29,7 +29,7 @@ async def _shime(db, houjin_cd, nengetsu, nichiji):
 
 
 async def test_seed_genka(db):
-    """サンプル：受入はすべて単価を持つ（マスタの値。旧仕様の光沢剤だけ手入力 2650）。賃率はすべての作業区にある。締めは無い。"""
+    """サンプル：受入はすべて単価を持つ（マスタの値。旧仕様の光沢剤だけ手入力 2650）。賃率はすべての作業区にある。締めは10月まで。"""
     rows = await db.query("""SELECT u.ukeire_no, u.ukeire_tanka, i.itm_cd FROM T_UKEIRE u JOIN T_LOT l ON l.lot_id = u.lot_id
                                JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id""")
     assert rows and all(r["ukeire_tanka"] is not None for r in rows)
@@ -39,7 +39,9 @@ async def test_seed_genka(db):
     nashi = await db.query("""SELECT s.sagyouku_cd FROM M_SAGYOUKU s WHERE NOT EXISTS
                                 (SELECT 1 FROM M_CHINRITSU c WHERE c.sagyouku_id = s.sagyouku_id AND c.kyoten_id = s.kyoten_id)""")
     assert nashi == []
-    assert await db.query("SELECT 1 FROM T_GETSUJI_SHIME") == []
+    # 月次締めは 2026-10 まで（10月は取引が無いので明細は無い。DESIGN_NOTES 117）
+    assert [r["shime_nengetsu"] for r in await db.query("SELECT shime_nengetsu FROM T_GETSUJI_SHIME")] == ["2026-10"] * 2
+    assert await db.query("SELECT 1 FROM T_GETSUJI_SHIME_MEISAI") == []
 
 
 async def test_shiire_tanka_hikiate(db):

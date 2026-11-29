@@ -107,6 +107,16 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | TANAOROSHI_TAISHOU_GAI |  | ERROR | {genpinhyo_no} はこの棚卸の拠点（{kyoten_cd}）のロットではありません。 |
 | TANKA_FUSEI |  | ERROR | 単価が正しくありません（{tanka}）。0以上の数を入れてください。 |
 | TANKA_SHIME_ZUMI |  | ERROR | 受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。 |
+| NENGETSU_FUSEI |  | ERROR | 月が正しくありません（{nengetsu}）。年-月（例 2026-11）で入れてください。 |
+| KINGAKU_KIKAN |  | ERROR | 金額は1か月ごとに出します（{kaishi}〜{shuuryou}）。期間を月の初日から末日にしてください。 |
+| SHIME_ZUMI |  | ERROR | 法人 {houjin_cd} の {nengetsu} は月次締めが済んでいます（締め戻しはできません）。 |
+| SHIME_JUNBAN |  | ERROR | {nengetsu} は締められません。先に {mae} を締めてください（古い月から順に締めます）。 |
+| SHIME_TOUGETSU |  | ERROR | {nengetsu} はまだ終わっていないため締められません（拠点 {kyoten_cd} の今日を含む月かその後）。 |
+| SHIME_KAKE |  | ERROR | {nengetsu} は単価・賃率が欠けているため締められません（{kensuu} 件：{naiyou}）。受入の単価か賃率のマスタを入れてから締めてください。 |
+| GENKA_TANKA_NASHI |  | WARN | 受入 {ukeire_no}（{genpinhyo_no}）の単価が入っていません。0円で試算しています。 |
+| GENKA_CHINRITSU_NASHI |  | WARN | 工程実績 {koutei_jisseki_no} の賃率がありません（{kyoten_cd}・作業区 {sagyouku_cd}・{hizuke}）。加工費を0円で試算しています。 |
+| GENKA_TANKA_KIMARAZU |  | WARN | 受の数量が無いため平均単価が決まりません。払出・棚卸調整を0円で評価しています。 |
+| GENKA_SHUUSOKU_SHINAI |  | WARN | 平均単価の計算が {kaisuu} 回で収束しませんでした。最後の値で試算しています。 |
 | KIKAN_FUSEI |  | ERROR | 期間が正しくありません（{kaishi}〜{shuuryou}）。開始日と終了日を年-月-日で、開始日が終了日と同じか前になるように入れてください。 |
 | CSV_SHURUI_FUSEI |  | ERROR | CSV の種類が正しくありません（{shurui}）。集計表（SHUUKEI）か明細（MEISAI）を選んでください。 |
 | FUTEKIGOU_KIHYOU_ZUMI |  | ERROR | このロットには処置が終わっていない不適合 {futekigou_no} があります。その不適合の処置を決めてください。 |
@@ -766,21 +776,25 @@ shochi_kbn:
 - 受払は T_LOT_UKEHARAI、工程の割り当てと工程間の振替は T_LOT_KOUTEI_RIREKI、拠点間の移動は T_IDOU_DENPYOU から
   再現する（_ukeharai_events）。日は拠点のタイムゾーンの暦日。集計は Python で行う。
 - 分割・統合は明細には出し、集計では相殺する（列 BUNKATSU は表示しない。正味は0）。数量0の受払は出さない。
-判断は docs/DESIGN_NOTES.md 102〜107。
+- kingaku=True で金額（総平均。services/genka_keisan.py）も出す。期間は1か月（初日〜末日）だけ。
+判断は docs/DESIGN_NOTES.md 102〜107（金額は 108〜117）。
 
-### `ukeharai.ukeharai_csv(db: Database, *, shurui: str = SHUUKEI, houjin_cd: str | None = None, kyoten_cd: str | None = None, itm_cd: str | None = None, kaishi: str, shuuryou: str) -> str`
+### `ukeharai.ukeharai_csv(db: Database, *, shurui: str = SHUUKEI, houjin_cd: str | None = None, kyoten_cd: str | None = None, itm_cd: str | None = None, kaishi: str, shuuryou: str, kingaku: bool = False) -> str`
 
 ```text
 受払表の CSV（Excel で開けるよう先頭に BOM、改行 CRLF）。条件は ukeharai_hyou と同じ。
 
-引数: shurui＝'SHUUKEI'（集計表：行のキーと名前＋retsu_teigi() の列。行に 'kingaku' があれば各列の金額の列も足す）／
+引数: shurui＝'SHUUKEI'（集計表：行のキーと名前＋retsu_teigi() の列）／
       'MEISAI'（明細：集計表の各行の期間内の受払を、行ごとに時系列で。行のキー＋日時・区分・発生元・番号・現品票番号・
       増減・残高。分割・統合も出す）
+      kingaku=True（原価の権限がある利用者だけに出すこと）: 期間は1か月。集計表は数量の列の後に金額の列
+      （retsu_teigi(kingaku=True) の各列「〇〇（金額）」）・平均単価・通貨・試算（○）、明細は 金額・金額の残高 を足す
+      （数量も取引の月で数える。genka_keisan.kingaku_hyou）
 戻り値: CSV の文字列
-例外: KIKAN_FUSEI、MASTER_NASHI、CSV_SHURUI_FUSEI
+例外: KIKAN_FUSEI、MASTER_NASHI、CSV_SHURUI_FUSEI、KINGAKU_KIKAN
 ```
 
-### `ukeharai.ukeharai_hyou(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None, itm_cd: str | None = None, kaishi: str, shuuryou: str) -> dict`
+### `ukeharai.ukeharai_hyou(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None, itm_cd: str | None = None, kaishi: str, shuuryou: str, kingaku: bool = False) -> dict`
 
 ```text
 数量の受払表（拠点×工程グループ×工程×品目×単位）。日は拠点のタイムゾーンの暦日。
@@ -797,10 +811,15 @@ shochi_kbn:
                    'koutei_group_cd','koutei_group_mei','koutei_cd','koutei_mei',
                    'suuryou': {列キー: Decimal}（RETSU の全列。表示しない BUNKATSU・KAKOUHI も入る）,
                    'kishu_zan','kimatsu_zan','yusouchuu': Decimal}]（法人・拠点・品目・工程なしを後に・工程の順）}
-例外: KIKAN_FUSEI（日付の形・開始＞終了）、MASTER_NASHI（法人）
+kingaku=True（金額も出す。原価の権限がある利用者だけに出すこと）: 期間は1か月（初日〜末日。違えば KINGAKU_KIKAN）。
+  数量も金額も「取引の月」で数える（締めた月は月次締めの保存値、締めていない月は試算。genka_keisan.kingaku_hyou）。
+  戻り値に 'kingaku': True,'nengetsu','kingaku_retsu': retsu_teigi(kingaku=True),'shisan': bool（どれかの法人が試算）,
+  'keikoku': [警告] が付き、各行に 'kingaku': {列キー: Decimal},'kishu_kingaku','kimatsu_kingaku','yusouchuu_kingaku',
+  'heikin_tanka','tsuuka_cd','shisan','keikoku' が付く（genka_keisan.kingaku_hyou の行と同じ）
+例外: KIKAN_FUSEI（日付の形・開始＞終了）、MASTER_NASHI（法人）、KINGAKU_KIKAN
 ```
 
-### `ukeharai.ukeharai_meisai(db: Database, *, kyoten_cd: str, itm_cd: str, sub1: str = , sub2: str = , sub3: str = , tani: str | None = None, koutei_group_cd: str = , koutei_cd: str = , houjin_cd: str | None = None, kaishi: str, shuuryou: str) -> dict`
+### `ukeharai.ukeharai_meisai(db: Database, *, kyoten_cd: str, itm_cd: str, sub1: str = , sub2: str = , sub3: str = , tani: str | None = None, koutei_group_cd: str = , koutei_cd: str = , houjin_cd: str | None = None, kaishi: str, shuuryou: str, kingaku: bool = False) -> dict`
 
 ```text
 受払表の1行の明細（期間内の受払を時系列で。分割・統合も出す）。行のキーは ukeharai_hyou の rows[].key をそのまま渡す。
@@ -813,7 +832,8 @@ shochi_kbn:
                      工程の移りは工程実績番号か事象名）,'koutei_jisseki_no','genpinhyo_no','zougen'（±）,
                      'zandaka'（期首残からの累計）,'bunkatsu_tougou','torikeshi','aite_kyoten_cd'（移動の相手）}],
          'yusou': [{'idou_denpyou_no','genpinhyo_no','suuryou','shuppatsu_nichiji'}]（終了日の終わりに輸送中のもの）}
-例外: KIKAN_FUSEI、MASTER_NASHI（拠点・法人・品目）
+kingaku=True: 期間は1か月（初日〜末日）。genka_keisan.kingaku_meisai の戻り値（取引の月の明細に金額・金額の残高）を返す
+例外: KIKAN_FUSEI、MASTER_NASHI（拠点・法人・品目）、KINGAKU_KIKAN
 ```
 
 ## idou.py
@@ -1186,6 +1206,84 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 
 戻り値: {'ukeire_no','ukeire_tanka': Decimal|None,'mae_tanka': 直す前の値}
 例外: MASTER_NASHI（受入が無い）、TANKA_FUSEI、TANKA_SHIME_ZUMI（締めた月に入っている）
+```
+
+## genka_keisan.py
+
+原価計算（総平均）と月次締め：受払表の金額（締めた月は保存値、締めていない月は試算）、締めの状態、締めの実行。
+
+- 平均単価は 法人×拠点×品目×単位×工程（受払表の行のキー）×月（拠点のタイムゾーンの暦月）。
+  単価＝（期首金額＋受の金額）÷（期首数量＋受の数量）。受＝受入・産出・前工程から・移動入・加工費（数量0）。
+  払（投入・出荷・廃棄・次工程へ・移動出）・棚卸調整・取消の打ち消しはその単価で評価する（単価の計算には入れない）。
+- 受の金額：受入＝受入単価×数量、産出＝そのロット変換の投入の金額＋加工費を産出数量（基準単位）の比で配る、
+  前工程から＝払い出した行の金額、移動入＝移動出の金額（元拠点の単価）、加工費＝工数（分）÷60×賃率。
+- 前工程の単価が後工程の受の金額になり、リワークで循環しうるので、月ごとに単価を反復して収束させる。
+- 金額は受払の1行ごとに通貨の桁（genka.tsuuka_keta）で丸め、期末＝期首＋受−払±調整（端数は期末に残る）。
+- 取引の月は genka.shime_zumi と同じ規則（締め日時より後に登録された取引は次の締めていない月）。
+- 締めは古い月から順。締めた月の金額は T_GETSUJI_SHIME_MEISAI から読み、後の取引で変わらない。
+判断は docs/DESIGN_NOTES.md 108〜117。
+
+### `genka_keisan.getsuji_shime(db: Database, user: str, houjin_cd: str, nengetsu: str) -> dict`
+
+```text
+月次締め（法人の全拠点をまとめて1か月）。総平均を計算して T_GETSUJI_SHIME と明細（行×区分の数量・金額・平均単価）を
+保存する。締め戻しは無い。権限（原価 GENKA）は画面で確かめる。
+
+明細の区分（RETSU_CD）は受払表の列（ukeharai.RETSU）：期首（KISHU）・期末（KIMATSU）は行ごとに必ず、ほかの列は
+数量か金額が0でないものだけ。数量・金額は受払表の列の値（払も正の数）。平均単価は同じ行に同じ値（決まらなければ空）。
+締め日時より前に登録された、その月までの取引（前の締めに入ったものを除く）が入る（DESIGN_NOTES 114）。
+戻り値: {'houjin_cd','nengetsu','getsuji_shime_id','shime_nichiji'（ISO）,'tsuuka_cd','gyou_suu'（行の数）,
+         'meisai_suu'（明細の行の数）,'kimatsu_kingaku'（期末金額の合計）,'keikoku'（止めない警告。平均単価が決まらない行）}
+例外: NENGETSU_FUSEI、MASTER_NASHI、SHIME_ZUMI（締めてある）、SHIME_JUNBAN（前の月が締まっていない／最初の締めより前の
+      月に取引がある）、SHIME_TOUGETSU（拠点の今日を含む月かその後）、SHIME_KAKE（単価・賃率の欠け、収束しない）
+```
+
+### `genka_keisan.kingaku_hyou(db: Database, *, houjin_cd: str, nengetsu: str, kyoten_cd: str | None = None, itm_cd: str | None = None) -> dict`
+
+```text
+月の受払表の金額（総平均）。締めた月は月次締めの保存値、締めていない月はその場の試算（shisan=True）と警告。
+
+行は受払表（ukeharai.ukeharai_hyou）と同じキー。数量も「取引の月」（締め日時より後に登録された取引を次の締めて
+いない月に入れたもの）で数えるので、日で数える受払表と違うことがある（DESIGN_NOTES 114）。
+引数: nengetsu＝'YYYY-MM'（拠点のタイムゾーンでの暦月）。kyoten_cd・itm_cd で絞る
+戻り値: {'houjin_cd','nengetsu','kaishi','shuuryou','tsuuka_cd'（締めた月は締めたときの通貨）,'keta'（金額の小数の桁）,
+         'shisan': bool（締めていない月）,'shime_nichiji'（ISO・締めていなければ None）,'shimesha',
+         'retsu': ukeharai.retsu_teigi(),'kingaku_retsu': ukeharai.retsu_teigi(kingaku=True),
+         'rows': [{ukeharai_hyou の行の項目 ＋ 'kingaku': {列キー: Decimal}（払は正の数）,'kishu_kingaku','kimatsu_kingaku',
+                   'yusouchuu_kingaku','heikin_tanka': Decimal|None（その月の総平均。決まらなければ None）,
+                   'tsuuka_cd','shisan','keikoku': [警告]}],
+         'keikoku': [{'code','level'='WARN','message','nengetsu','key'（行のキー or None）, 'ukeire_no' や
+                      'koutei_jisseki_no' など}]（試算だけ。締めた月は空）}
+  警告: GENKA_TANKA_NASHI（受入単価が無い→0円）、GENKA_CHINRITSU_NASHI（賃率が無い→加工費0円）、
+        GENKA_TANKA_KIMARAZU（受の数量が無く平均単価が決まらない→0円）、GENKA_SHUUSOKU_SHINAI（反復が収束しない）
+例外: NENGETSU_FUSEI、MASTER_NASHI（法人）
+```
+
+### `genka_keisan.kingaku_meisai(db: Database, *, kyoten_cd: str, itm_cd: str, sub1: str = , sub2: str = , sub3: str = , tani: str | None = None, koutei_group_cd: str = , koutei_cd: str = , houjin_cd: str | None = None, nengetsu: str) -> dict`
+
+```text
+受払表の1行の月の明細（数量と金額）。行のキーは kingaku_hyou の rows[].key をそのまま渡す。
+
+取引の月（DESIGN_NOTES 114）で月 nengetsu に入る受払を時系列で出す。加工費（数量0・金額だけ）と、
+部材だけを使った加工の産出（数量0・投入した部材の金額）も行として出す。
+締めた月は保存した平均単価で1行ごとの金額を再現する（期首・期末・列の合計は保存値。締めた後に賃率のマスタを
+直していると、加工費・産出の行の和が保存値と違うことがある）。
+戻り値: {'key','nengetsu','shisan','tsuuka_cd','heikin_tanka','kishu_zan','kimatsu_zan','yusouchuu',
+         'kishu_kingaku','kimatsu_kingaku','yusouchuu_kingaku','keikoku',
+         'meisai': [ukeharai.ukeharai_meisai の meisai の項目 ＋ 'kingaku'（±）,'kingaku_zandaka','kingaku_nomi'（数量0の行）]}
+例外: NENGETSU_FUSEI、MASTER_NASHI（拠点・法人・品目）
+```
+
+### `genka_keisan.shime_joutai(db: Database, houjin_cd: str | None = None) -> list[dict]`
+
+```text
+月次締めの状態（法人ごと）。
+
+次に締められる月＝最後に締めた月の次。まだ締めていなければ、取引のある最も古い月（取引が無ければ拠点の今日の前の月）。
+最初の締めは、取引のある最も古い月かそれより前の月から始められる（DESIGN_NOTES 115）。
+戻り値: [{'houjin_cd','houjin_mei','tsuuka_cd','shime': [{'nengetsu','shime_nichiji'（ISO）,'shimesha'}]（古い順）,
+          'saigo_nengetsu'（最後に締めた月 or None）,'tsugi_nengetsu','tsugi_kanou': bool,
+          'tsugi_fuka_riyuu'（締められない理由。拠点の今日を含む月など）}]
 ```
 
 ## hoshu.py

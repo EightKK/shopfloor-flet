@@ -6,7 +6,8 @@
 - 受払は T_LOT_UKEHARAI、工程の割り当てと工程間の振替は T_LOT_KOUTEI_RIREKI、拠点間の移動は T_IDOU_DENPYOU から
   再現する（_ukeharai_events）。日は拠点のタイムゾーンの暦日。集計は Python で行う。
 - 分割・統合は明細には出し、集計では相殺する（列 BUNKATSU は表示しない。正味は0）。数量0の受払は出さない。
-判断は docs/DESIGN_NOTES.md 102〜107。
+- kingaku=True で金額（総平均。services/genka_keisan.py）も出す。期間は1か月（初日〜末日）だけ。
+判断は docs/DESIGN_NOTES.md 102〜107（金額は 108〜117）。
 """
 from __future__ import annotations
 
@@ -76,7 +77,7 @@ KBN_RETSU = {r["kbn"]: r["cd"] for r in RETSU if r["kbn"]}   # 実の受払区�
 # 受払・残高の計算に入る列（期首・期末・輸送中を除く）
 DOUKI_RETSU = [r["cd"] for r in RETSU if r["fugou"]]
 # 発生元の種別（実の HASSEIMOTO_SHUBETSU_KBN に、擬似の受払の発生元を足したもの）
-HASSEIMOTO_GIJI = {"KOUTEI_RIREKI": "工程の移り", "IDOU": "移動伝票"}
+HASSEIMOTO_GIJI = {"KOUTEI_RIREKI": "工程の移り", "IDOU": "移動伝票", "KOUTEI_JISSEKI": "工程実績"}
 
 
 def retsu_teigi(*, kingaku: bool = False) -> list[dict]:
@@ -480,7 +481,7 @@ async def _hyou(db: Database, *, houjin_cd, kyoten_cd, itm_cd, kaishi, shuuryou)
 
 
 async def ukeharai_hyou(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None,
-                        itm_cd: str | None = None, kaishi: str, shuuryou: str) -> dict:
+                        itm_cd: str | None = None, kaishi: str, shuuryou: str, kingaku: bool = False) -> dict:
     """数量の受払表（拠点×工程グループ×工程×品目×単位）。日は拠点のタイムゾーンの暦日。
 
     引数: kaishi・shuuryou＝'YYYY-MM-DD'（両端を含む）。houjin_cd（ロットの所有法人）・kyoten_cd・itm_cd（SUB は問わない）で絞る
@@ -495,8 +496,20 @@ async def ukeharai_hyou(db: Database, *, houjin_cd: str | None = None, kyoten_cd
                        'koutei_group_cd','koutei_group_mei','koutei_cd','koutei_mei',
                        'suuryou': {列キー: Decimal}（RETSU の全列。表示しない BUNKATSU・KAKOUHI も入る）,
                        'kishu_zan','kimatsu_zan','yusouchuu': Decimal}]（法人・拠点・品目・工程なしを後に・工程の順）}
-    例外: KIKAN_FUSEI（日付の形・開始＞終了）、MASTER_NASHI（法人）
+    kingaku=True（金額も出す。原価の権限がある利用者だけに出すこと）: 期間は1か月（初日〜末日。違えば KINGAKU_KIKAN）。
+      数量も金額も「取引の月」で数える（締めた月は月次締めの保存値、締めていない月は試算。genka_keisan.kingaku_hyou）。
+      戻り値に 'kingaku': True,'nengetsu','kingaku_retsu': retsu_teigi(kingaku=True),'shisan': bool（どれかの法人が試算）,
+      'keikoku': [警告] が付き、各行に 'kingaku': {列キー: Decimal},'kishu_kingaku','kimatsu_kingaku','yusouchuu_kingaku',
+      'heikin_tanka','tsuuka_cd','shisan','keikoku' が付く（genka_keisan.kingaku_hyou の行と同じ）
+    例外: KIKAN_FUSEI（日付の形・開始＞終了）、MASTER_NASHI（法人）、KINGAKU_KIKAN
     """
+    if kingaku:
+        from . import genka_keisan
+        h = await genka_keisan._hyou_kingaku(db, houjin_cd=houjin_cd, kyoten_cd=kyoten_cd, itm_cd=itm_cd,
+                                             nengetsu=genka_keisan.kikan_nengetsu(kaishi, shuuryou))
+        return {"kaishi": h["kaishi"], "shuuryou": h["shuuryou"], "retsu": h["retsu"], "kingaku": True,
+                "nengetsu": h["nengetsu"], "kingaku_retsu": h["kingaku_retsu"], "shisan": h["shisan"],
+                "keikoku": h["keikoku"], "rows": [{k: v for k, v in r.items() if k != "_key"} for r in h["rows"]]}
     h = await _hyou(db, houjin_cd=houjin_cd, kyoten_cd=kyoten_cd, itm_cd=itm_cd, kaishi=kaishi, shuuryou=shuuryou)
     rows = [{k: v for k, v in r.items() if k != "_key"} for r in h["rows"]]
     return {"kaishi": h["kaishi"], "shuuryou": h["shuuryou"], "retsu": retsu_teigi(), "rows": rows}
@@ -520,9 +533,25 @@ def _meisai_row(e: dict, zandaka: Decimal, m: dict, tz: str | None) -> dict:
             "aite_kyoten_cd": aite.get("kyoten_cd")}
 
 
+async def _meisai_key(db: Database, *, kyoten_cd: str, itm_cd: str, sub1: str = "", sub2: str = "", sub3: str = "",
+                      tani: str | None = None, koutei_group_cd: str = "", koutei_cd: str = "",
+                      houjin_cd: str | None = None) -> tuple[tuple, dict]:
+    """明細の行のキー（内部の tuple）と拠点の行。"""
+    k = await one(db, "SELECT kyoten_id, houjin_id, timezone FROM M_KYOTEN WHERE kyoten_cd = $1 AND sakujo_flg = 0",
+                  [kyoten_cd])
+    if not k:
+        raise GyoumuError("MASTER_NASHI", taishou="拠点", cd=kyoten_cd)
+    hj = await _houjin_id(db, houjin_cd) or k["houjin_id"]
+    i = await one(db, "SELECT hinmoku_id, kijun_tani FROM M_HINMOKU WHERE houjin_id = $1 AND itm_cd = $2 AND sub1 = $3 "
+                      "AND sub2 = $4 AND sub3 = $5", [hj, itm_cd, sub1 or "", sub2 or "", sub3 or ""])
+    if not i:
+        raise GyoumuError("MASTER_NASHI", taishou="品目", cd=f"{itm_cd} {sub1 or ''}".strip())
+    return (hj, k["kyoten_id"], i["hinmoku_id"], tani or i["kijun_tani"], koutei_group_cd or "", koutei_cd or ""), k
+
+
 async def ukeharai_meisai(db: Database, *, kyoten_cd: str, itm_cd: str, sub1: str = "", sub2: str = "", sub3: str = "",
                           tani: str | None = None, koutei_group_cd: str = "", koutei_cd: str = "",
-                          houjin_cd: str | None = None, kaishi: str, shuuryou: str) -> dict:
+                          houjin_cd: str | None = None, kaishi: str, shuuryou: str, kingaku: bool = False) -> dict:
     """受払表の1行の明細（期間内の受払を時系列で。分割・統合も出す）。行のキーは ukeharai_hyou の rows[].key をそのまま渡す。
 
     引数: houjin_cd 省略時は拠点の管理元法人（品目の法人）、tani 省略時は品目の基準単位、工程なしは koutei_group_cd・koutei_cd＝''
@@ -533,19 +562,17 @@ async def ukeharai_meisai(db: Database, *, kyoten_cd: str, itm_cd: str, sub1: st
                          工程の移りは工程実績番号か事象名）,'koutei_jisseki_no','genpinhyo_no','zougen'（±）,
                          'zandaka'（期首残からの累計）,'bunkatsu_tougou','torikeshi','aite_kyoten_cd'（移動の相手）}],
              'yusou': [{'idou_denpyou_no','genpinhyo_no','suuryou','shuppatsu_nichiji'}]（終了日の終わりに輸送中のもの）}
-    例外: KIKAN_FUSEI、MASTER_NASHI（拠点・法人・品目）
+    kingaku=True: 期間は1か月（初日〜末日）。genka_keisan.kingaku_meisai の戻り値（取引の月の明細に金額・金額の残高）を返す
+    例外: KIKAN_FUSEI、MASTER_NASHI（拠点・法人・品目）、KINGAKU_KIKAN
     """
+    kw = {"kyoten_cd": kyoten_cd, "itm_cd": itm_cd, "sub1": sub1, "sub2": sub2, "sub3": sub3, "tani": tani,
+          "koutei_group_cd": koutei_group_cd, "koutei_cd": koutei_cd, "houjin_cd": houjin_cd}
+    if kingaku:
+        from . import genka_keisan
+        return await genka_keisan.kingaku_meisai(db, **kw, nengetsu=genka_keisan.kikan_nengetsu(kaishi, shuuryou))
     a, b = _kikan(kaishi, shuuryou)
-    k = await one(db, "SELECT kyoten_id, houjin_id, timezone FROM M_KYOTEN WHERE kyoten_cd = $1 AND sakujo_flg = 0",
-                  [kyoten_cd])
-    if not k:
-        raise GyoumuError("MASTER_NASHI", taishou="拠点", cd=kyoten_cd)
-    hj = await _houjin_id(db, houjin_cd) or k["houjin_id"]
-    i = await one(db, "SELECT hinmoku_id, kijun_tani FROM M_HINMOKU WHERE houjin_id = $1 AND itm_cd = $2 AND sub1 = $3 "
-                      "AND sub2 = $4 AND sub3 = $5", [hj, itm_cd, sub1 or "", sub2 or "", sub3 or ""])
-    if not i:
-        raise GyoumuError("MASTER_NASHI", taishou="品目", cd=f"{itm_cd} {sub1 or ''}".strip())
-    key = (hj, k["kyoten_id"], i["hinmoku_id"], tani or i["kijun_tani"], koutei_group_cd or "", koutei_cd or "")
+    key, k = await _meisai_key(db, **kw)
+    hj = key[0]
     events = await _ukeharai_events(db, houjin_id=hj)
     m = await _meishou(db)
     tz = {kid: v["timezone"] for kid, v in m["kyoten"].items()}
@@ -588,26 +615,54 @@ def _csv_text(header: list[str], rows: list[list]) -> str:
 
 
 async def ukeharai_csv(db: Database, *, shurui: str = "SHUUKEI", houjin_cd: str | None = None,
-                       kyoten_cd: str | None = None, itm_cd: str | None = None, kaishi: str, shuuryou: str) -> str:
+                       kyoten_cd: str | None = None, itm_cd: str | None = None, kaishi: str, shuuryou: str,
+                       kingaku: bool = False) -> str:
     """受払表の CSV（Excel で開けるよう先頭に BOM、改行 CRLF）。条件は ukeharai_hyou と同じ。
 
-    引数: shurui＝'SHUUKEI'（集計表：行のキーと名前＋retsu_teigi() の列。行に 'kingaku' があれば各列の金額の列も足す）／
+    引数: shurui＝'SHUUKEI'（集計表：行のキーと名前＋retsu_teigi() の列）／
           'MEISAI'（明細：集計表の各行の期間内の受払を、行ごとに時系列で。行のキー＋日時・区分・発生元・番号・現品票番号・
           増減・残高。分割・統合も出す）
+          kingaku=True（原価の権限がある利用者だけに出すこと）: 期間は1か月。集計表は数量の列の後に金額の列
+          （retsu_teigi(kingaku=True) の各列「〇〇（金額）」）・平均単価・通貨・試算（○）、明細は 金額・金額の残高 を足す
+          （数量も取引の月で数える。genka_keisan.kingaku_hyou）
     戻り値: CSV の文字列
-    例外: KIKAN_FUSEI、MASTER_NASHI、CSV_SHURUI_FUSEI
+    例外: KIKAN_FUSEI、MASTER_NASHI、CSV_SHURUI_FUSEI、KINGAKU_KIKAN
     """
     if shurui not in ("SHUUKEI", "MEISAI"):
         raise GyoumuError("CSV_SHURUI_FUSEI", shurui=shurui)
-    h = await _hyou(db, houjin_cd=houjin_cd, kyoten_cd=kyoten_cd, itm_cd=itm_cd, kaishi=kaishi, shuuryou=shuuryou)
     head = [x for _c, x in _KEY_HEADER]
+    if kingaku:
+        from . import genka_keisan
+        h = await genka_keisan._hyou_kingaku(db, houjin_cd=houjin_cd, kyoten_cd=kyoten_cd, itm_cd=itm_cd,
+                                             nengetsu=genka_keisan.kikan_nengetsu(kaishi, shuuryou))
+        if shurui == "SHUUKEI":
+            retsu, kretsu = h["retsu"], h["kingaku_retsu"]
+            header = (head + [r["mei"] for r in retsu] + [r["mei"] + "（金額）" for r in kretsu]
+                      + ["平均単価", "通貨", "試算"])
+            out = [[r[c] for c, _x in _KEY_HEADER] + [r["suuryou"].get(x["cd"]) for x in retsu]
+                   + [r["kingaku"].get(x["cd"]) for x in kretsu]
+                   + [r["heikin_tanka"], r["tsuuka_cd"], "○" if r["shisan"] else ""] for r in h["rows"]]
+            return _csv_text(header, out)
+        header = head + ["日時", "区分", "発生元", "発生元の番号", "工程実績番号", "現品票番号", "増減", "残高", "金額",
+                         "金額の残高", "分割・統合"]
+        out = []
+        for r in h["rows"]:
+            ktz = h["m"]["kyoten"].get(r["_key"][1], {}).get("timezone")
+            res = h["res"][r["_key"][0]]
+            zan = r["kishu_zan"]
+            for e, a, za in genka_keisan._meisai_kingaku(res, r["_key"], r["kishu_kingaku"]):
+                zan += e["suuryou"]
+                x = _meisai_row(e, zan, h["m"], ktz)
+                out.append([r[c] for c, _x in _KEY_HEADER] + [x["nichiji"], x["retsu_mei"], x["hasseimoto_mei"],
+                                                               x["hasseimoto_no"], x["koutei_jisseki_no"],
+                                                               x["genpinhyo_no"], x["zougen"], x["zandaka"], a, za,
+                                                               "○" if x["bunkatsu_tougou"] else ""])
+        return _csv_text(header, out)
+    h = await _hyou(db, houjin_cd=houjin_cd, kyoten_cd=kyoten_cd, itm_cd=itm_cd, kaishi=kaishi, shuuryou=shuuryou)
     if shurui == "SHUUKEI":
         retsu = retsu_teigi()
-        kingaku = any("kingaku" in r for r in h["rows"])
-        kretsu = retsu_teigi(kingaku=True) if kingaku else []
-        header = head + [r["mei"] for r in retsu] + [r["mei"] + "（金額）" for r in kretsu]
-        out = [[r[c] for c, _x in _KEY_HEADER] + [r["suuryou"].get(x["cd"]) for x in retsu]
-               + [(r.get("kingaku") or {}).get(x["cd"]) for x in kretsu] for r in h["rows"]]
+        header = head + [r["mei"] for r in retsu]
+        out = [[r[c] for c, _x in _KEY_HEADER] + [r["suuryou"].get(x["cd"]) for x in retsu] for r in h["rows"]]
         return _csv_text(header, out)
     a, b, m, tz = h["kaishi"], h["shuuryou"], h["m"], h["tz"]
     by_key: dict[tuple, list] = {}

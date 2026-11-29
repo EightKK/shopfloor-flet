@@ -163,6 +163,22 @@ MESSAGES: dict[str, dict] = {
     # ---- 原価：単価・賃率・月次締め（services/genka.py） ----
     "TANKA_FUSEI": {"text": "単価が正しくありません（{tanka}）。0以上の数を入れてください。"},
     "TANKA_SHIME_ZUMI": {"text": "受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。"},
+    "NENGETSU_FUSEI": {"text": "月が正しくありません（{nengetsu}）。年-月（例 2026-11）で入れてください。"},
+    "KINGAKU_KIKAN": {"text": "金額は1か月ごとに出します（{kaishi}〜{shuuryou}）。期間を月の初日から末日にしてください。"},
+    "SHIME_ZUMI": {"text": "法人 {houjin_cd} の {nengetsu} は月次締めが済んでいます（締め戻しはできません）。"},
+    "SHIME_JUNBAN": {"text": "{nengetsu} は締められません。先に {mae} を締めてください（古い月から順に締めます）。"},
+    "SHIME_TOUGETSU": {"text": "{nengetsu} はまだ終わっていないため締められません（拠点 {kyoten_cd} の今日を含む月かその後）。"},
+    "SHIME_KAKE": {"text": "{nengetsu} は単価・賃率が欠けているため締められません（{kensuu} 件：{naiyou}）。"
+                           "受入の単価か賃率のマスタを入れてから締めてください。"},
+    # 試算の警告（行に付ける。level は WARN。月次締めでは SHIME_KAKE で止める）
+    "GENKA_TANKA_NASHI": {"text": "受入 {ukeire_no}（{genpinhyo_no}）の単価が入っていません。0円で試算しています。",
+                          "level": "WARN"},
+    "GENKA_CHINRITSU_NASHI": {"text": "工程実績 {koutei_jisseki_no} の賃率がありません（{kyoten_cd}・作業区 {sagyouku_cd}・"
+                                      "{hizuke}）。加工費を0円で試算しています。", "level": "WARN"},
+    "GENKA_TANKA_KIMARAZU": {"text": "受の数量が無いため平均単価が決まりません。払出・棚卸調整を0円で評価しています。",
+                             "level": "WARN"},
+    "GENKA_SHUUSOKU_SHINAI": {"text": "平均単価の計算が {kaisuu} 回で収束しませんでした。最後の値で試算しています。",
+                              "level": "WARN"},
     # ---- 受払表（services/ukeharai.py） ----
     "KIKAN_FUSEI": {"text": "期間が正しくありません（{kaishi}〜{shuuryou}）。開始日と終了日を年-月-日で、開始日が終了日と同じか前になるように入れてください。"},
     "CSV_SHURUI_FUSEI": {"text": "CSV の種類が正しくありません（{shurui}）。集計表（SHUUKEI）か明細（MEISAI）を選んでください。"},

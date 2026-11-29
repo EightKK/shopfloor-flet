@@ -16,7 +16,8 @@
 - 連携の送信（販売管理の分は失敗）と受信の例、アラート条件（滞留・保留・棚卸差異・連携エラー）、ここからの監査ログ
 原価（seed_genka）
 - 仕入単価（仕入先・グループ法人・外注先×品目×単位）、全作業区の賃率（1時間あたり）、ロール「原価」と利用者 鈴木（suzuki）
-- 受入は単価を省いて流し、仕入単価マスタの値が入る（光沢剤（旧仕様）だけ手入力の例）。月次締めは入れない
+- 受入は単価を省いて流し、仕入単価マスタの値が入る（光沢剤（旧仕様）だけ手入力の例）
+- 月次締め：法人A・B とも 2026-10 まで締めた（10月は取引が無い）。11月は試算（12月になれば締められる）
 """
 from __future__ import annotations
 
@@ -330,6 +331,8 @@ CHINRITSU = [
     ("JP1", "PL2", "2026-04-01", "4200"), ("JP2", "KK1", "2026-04-01", "3000"), ("KSHA", "LD1", "2026-04-01", "3300"),
     ("TH1", "AS1", "2026-04-01", "220"),
 ]
+# 月次締め：(法人, 締めた利用者, 締めた日時)。どちらも 2026-10 を締めた
+SHIME = [("A", "suzuki", jst(2, 10)), ("B", "admin", ict(2, 10))]
 # ロール「原価」と権限、原価の担当（法人A）
 GENKA_ROLE = ("GENKA", "原価")
 GENKA_KENGEN = [("GENKA", "APPROVE"), ("ZAIKO", "READ"), ("TRACE", "READ")]
@@ -475,6 +478,12 @@ async def _history(db: Database, I: _Ids) -> None:
 
     async def at(t):
         set_clock(t)
+
+    # ---- 月次締め：サンプルの時計の前月（2026-10）まで締めた状態にする（10月は取引が無いので空の締め。DESIGN_NOTES 117） ----
+    from genpin.services import genka_keisan
+    for hj, user, t in SHIME:
+        await at(t)
+        await genka_keisan.getsuji_shime(db, user, hj, "2026-10")
 
     # ---- 部材の受入（仕入先から） ----
     async def recv(no, item, qty, t, kyoten="JP1", lotno=None, sup="T-SUP01", tanka=None):
@@ -673,14 +682,15 @@ async def _demo_hikitsugi(db: Database, I: _Ids, at, step) -> None:
         await genpinhyo.hakkou(db, "nakamura", seihin_bop_id=I["bop:MID-111:v1"], hinmoku_id=I["i:A:MID-111:"], suuryou=qty,
                                kyoten_cd="JP1", genpinhyo_no=no)
     for no, qty, d, h in [("JP1-0004790913", 120, 23, 9), ("JP1-0004790911", 200, 24, 9), ("JP1-0004790912", 150, 24, 10)]:
-        await step(no, "JP1", "S1006", jst(d, h), jst(d, h, 50), ryouhin=qty)
-        await step(no, "JP1", "S1006", jst(d, h + 4), jst(d, h + 4, 50), ryouhin=qty)
+        await step(no, "JP1", "S1006", jst(d, h), jst(d, h, 50), ryouhin=qty, sagyouku="SM1")
+        await step(no, "JP1", "S1006", jst(d, h + 4), jst(d, h + 4, 50), ryouhin=qty, sagyouku="SM1")
         if no == "JP1-0004790913":
             await at(jst(23, 15))
             await kj.hikitsugi(db, "nakamura", no, I["bop:FG-111Y:v1"])
-            r = await step(no, "JP1", "S1003", jst(23, 16), jst(23, 17), ryouhin=118, furyou={"SONOTA": 2})
+            r = await step(no, "JP1", "S1003", jst(23, 16), jst(23, 17), ryouhin=118, furyou={"SONOTA": 2},
+                           sagyouku="SM1")
             y = next(x["genpinhyo_no"] for x in r["lots"] if x["shutsuryoku_kbn"] == "GOOD")
-            await step(y, "JP1", "S1003", jst(23, 17, 30), jst(23, 18, 30), ryouhin=118)
+            await step(y, "JP1", "S1003", jst(23, 17, 30), jst(23, 18, 30), ryouhin=118, sagyouku="SM1")
     await at(jst(25, 9))
     await kj.hikitsugi(db, "nakamura", "JP1-0004790912", I["bop:FG-111X:v1"])
     await _set_tsugi(db, I, "JP1", mae)
