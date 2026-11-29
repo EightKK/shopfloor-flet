@@ -12,7 +12,7 @@ import flet as ft  # noqa: E402
 CASES = [
     ("/", {}),
     ("/zaiko", {}), ("/zaiko", {"view": "1"}), ("/zaiko", {"view": "2"}), ("/zaiko", {"view": "3"}),
-    ("/zaiko", {"view": "4"}),
+    ("/zaiko", {"view": "4"}), ("/zaiko", {"view": "5"}), ("/zaiko", {"view": "5", "uh": "kingaku"}),
     ("/hinshitsu", {}), ("/hinshitsu", {"no": "JP1-0004821771"}), ("/hinshitsu", {"tab": "1"}), ("/hinshitsu", {"tab": "2"}),
     ("/souko", {}), ("/souko", {"tab": "1"}), ("/souko", {"tab": "2"}),
     ("/idou", {}), ("/idou", {"no": "MV-JP1-261127-0001"}), ("/idou", {"tsumu": "JP1-0004821808"}),
@@ -319,3 +319,119 @@ async def test_ukeire_tanka_gamen(db, theme):
     finally:
         T.apply("standard")
         set_clock(None)
+
+
+@pytest.mark.parametrize("theme", ["standard", "smarthr", "fiori", "smartcraft"])
+async def test_ukeharai_tab(db, theme):
+    """在庫照会の受払：数量の表・明細・CSV は全員、金額・締めのボタンは原価の権限（GENKA）があるときだけ（DESIGN_NOTES 118）。"""
+    from datetime import datetime, timedelta, timezone
+
+    from genpin.db.base import set_clock
+    from genpin.services import ukeharai
+    from genpin.ui import theme as T
+    from genpin.ui.context import AppContext
+    from genpin.ui.screens import zaiko_shoukai as SZ
+    from conftest import jst
+
+    ctx = AppContext(FakePage())
+    ctx.db = db
+    set_clock(jst(28, 9))
+    try:
+        T.apply(theme)
+        # 作業者（原価の権限なし）：数量だけ。金額を求めても数量になる
+        await ctx.set_user("takahashi", "PL1")
+        z = SZ.Zaiko(ctx, {"view": "5", "uh": "kingaku"})
+        await z.load_master()
+        await z.load()
+        z.draw()
+        tx = _texts(z.root)
+        assert z.uh.mode == "suuryou" and not z.uh.kingaku and z.uh.rows
+        assert _find_key(z.root, "uh_mode_kingaku") is None and _find_key(z.root, "uh_shime") is None
+        assert _find_key(z.root, "uh_csv_shuukei") is not None
+        for x in ukeharai.retsu_teigi():   # 列は対応表から
+            assert x["mei"] in tx
+        assert "加工費" not in tx and "工程なし" in tx and any("11/1〜28" in t for t in tx)
+        i = next(i for i, r in enumerate(z.uh.rows) if r["koutei_cd"] == "YOUSETSU")
+        await z.uh.open_row(i)
+        assert z.uh.meisai["meisai"] and "受払明細" in _texts(z.root) and "産出" in _texts(z.root)
+        name, data = await z.uh.csv_data("SHUUKEI")
+        assert name.endswith(".csv") and "（金額）" not in data.decode("utf-8")
+        ctx.page.width = 1000            # 狭い画面（Fiori は明細を全幅に）
+        z.draw()
+        await z.uh.close_meisai()
+        ctx.page.width = 1280
+        # 原価の担当：金額（試算・取引の月）と締めのボタン（今月なので押せず理由を出す）
+        await ctx.set_user("suzuki")
+        await z.uh.set_mode("kingaku")
+        tx = _texts(z.root)
+        assert z.uh.kingaku and z.uh.hyou["kingaku"] and "法人A 試算" in tx and "加工費" in tx and "平均単価" in tx
+        assert any("取引の月" in t for t in tx) and "11月を締める" in tx
+        btn = _find_key(z.root, "uh_shime")
+        assert btn is not None and btn.on_click is None and _find_key(z.root, "uh_shime_riyuu") is not None
+        await z.uh.open_row(i)
+        assert any("kingaku" in x for x in z.uh.meisai["meisai"]) and "期末金額" in _texts(z.root)
+        name, data = await z.uh.csv_data("SHUUKEI")
+        assert "_kingaku" in name and "（金額）" in data.decode("utf-8")
+        # 12月になれば締められる。単価の欠けは赤で止め、直せば締まる
+        set_clock(datetime(2026, 12, 1, 12, tzinfo=timezone(timedelta(hours=9))))
+        await db.execute("UPDATE T_UKEIRE SET ukeire_tanka = NULL WHERE ukeire_id = (SELECT min(u.ukeire_id) FROM T_UKEIRE u "
+                         "JOIN M_KYOTEN k ON k.kyoten_id = u.kyoten_id JOIN M_HOUJIN h ON h.houjin_id = k.houjin_id "
+                         "WHERE h.houjin_cd = 'A' AND u.ukeire_nichiji >= '2026-11-01')")
+        await z.uh.reload()
+        assert _find_key(z.root, "uh_shime").on_click is not None and z.uh.hyou["keikoku"]
+        assert any("試算の警告" in t for t in _texts(z.root))
+        await z.uh.shime("A", "2026-11")
+        assert z.uh.shime_err.code == "SHIME_KAKE" and any("単価・賃率が欠けている" in t for t in _texts(z.root))
+        await db.execute("UPDATE T_UKEIRE SET ukeire_tanka = 100 WHERE ukeire_tanka IS NULL")
+        await z.uh.shime("A", "2026-11")
+        assert z.uh.shime_err is None and z.uh.shime_last["nengetsu"] == "2026-11"
+        tx = _texts(z.root)
+        assert any(t.startswith("法人A 締め済み") for t in tx) and "12月を締める" in tx
+    finally:
+        T.apply("standard")
+        set_clock(None)
+
+
+@pytest.mark.parametrize("theme", ["standard", "fiori"])
+async def test_ukeire_tanka_shuusei_gamen(db, theme):
+    """倉庫の最近の受入：原価の権限があるときだけ行を押して単価を直せる。締めた月の受入は赤で断る（DESIGN_NOTES 99・119）。"""
+    from genpin.ui import theme as T
+    from genpin.ui.context import AppContext
+    from genpin.ui.screens import souko as SS
+
+    page = FakePage()
+    shown = []
+    page.show_dialog = lambda d, *a, **k: shown.append(d)
+    ctx = AppContext(page)
+    ctx.db = db
+    try:
+        T.apply(theme)
+        await ctx.set_user("ito", "PL1")      # 物流：単価は見えるが直せない
+        s = SS.Souko(ctx, {"tab": "1"})
+        await s.load()
+        s.draw()
+        no = s.uk_rows[0]["ukeire_no"]
+        assert s.uk_rows and _find_key(s.root, f"row_{no}").on_click is None
+        assert s.tanka_dialog(no) is None
+        await ctx.set_user("admin", "PL1")    # 管理者（全権）：直せる
+        s.draw()
+        assert _find_key(s.root, f"row_{no}").on_click is not None
+        dlg = s.tanka_dialog(no)
+        # 欄の値を変えて直す
+        f = _find_key(dlg, "tanka_shuusei")
+        f.value = "1234.5"
+        await f.on_change(None)
+        await _find_key(dlg, "dlg_ok").on_click(None)
+        r = next(x for x in s.uk_rows if x["ukeire_no"] == no)
+        assert str(r["ukeire_tanka"]).startswith("1234.5")
+        # 締めた月に入った受入は直せない（赤）
+        await db.execute("UPDATE T_GETSUJI_SHIME SET shime_nengetsu = '2026-11', shime_nichiji = now() "
+                         "WHERE houjin_id = (SELECT houjin_id FROM M_HOUJIN WHERE houjin_cd = 'A')")
+        dlg = s.tanka_dialog(no)
+        f = _find_key(dlg, "tanka_shuusei")
+        f.value = "1"
+        await f.on_change(None)
+        await _find_key(dlg, "dlg_ok").on_click(None)
+        assert any("月次締めに入っている" in t for t in _texts(dlg))
+    finally:
+        T.apply("standard")

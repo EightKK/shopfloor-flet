@@ -1,7 +1,8 @@
 """在庫照会（Web 画面）。画面設計 06章 画面5。
 
-上＝絞り込み（所有法人・所在拠点・品目・状態）と見方の切替タブ（一覧／工程別仕掛／外注先預け／輸送中／経過期間別・滞留）、
+上＝絞り込み（所有法人・所在拠点・品目・状態）と見方の切替タブ（一覧／工程別仕掛／外注先預け／輸送中／経過期間別・滞留／受払）、
 中＝集計またはロットの表、下＝選んだ行のロット（現品票）明細。明細の行を選ぶと「トレース照会」「分割・統合」へ移れる。
+タブ「受払」（受払表の数量・金額・明細・CSV・月次締め）は zaiko_ukeharai.Ukeharai が組み立てる。
 滞留（使用箇所に入ってからの稼働日数が標準LTを超えた仕掛）は橙の記号と「滞留 3.6日／標準2日」の文言で示す。
 """
 from __future__ import annotations
@@ -15,6 +16,7 @@ from genpin.services import master, zaiko
 
 from .. import components as C
 from .. import theme as T
+from .zaiko_ukeharai import Ukeharai
 
 ROUTE = "/zaiko"
 TITLE = "在庫照会"
@@ -24,7 +26,8 @@ ICON = ft.Icons.INVENTORY_2_OUTLINED
 KENGEN = [("ZAIKO", "READ")]   # 権限で出し分けるときに必要な権限（どれか1つ。services/kengen.py）
 FIORI_SURFACE = True   # SAP Fiori風では自分で面を持つ（List report＋明細の列。Zaiko.draw_fiori）
 
-VIEWS = ["一覧", "工程別仕掛", "外注先預け", "輸送中", "経過期間別・滞留"]
+VIEWS = ["一覧", "工程別仕掛", "外注先預け", "輸送中", "経過期間別・滞留", "受払"]
+V_UKEHARAI = 5
 JOUTAI = [("WIP", "仕掛中"), ("STOCK", "在庫"), ("TRANSIT", "輸送中")]
 
 
@@ -69,7 +72,9 @@ class Zaiko:
         self.ctx = ctx
         self.db = ctx.db
         self.root = ft.Container(expand=True)
-        self.view = int(params["view"]) if str(params.get("view", "")).isdigit() else 0
+        self.view = int(params["view"]) if str(params.get("view", "")).isdigit() and int(params["view"]) < len(VIEWS) else 0
+        self.params = params
+        self.uh: Ukeharai | None = None   # タブ「受払」（開いたときに作る）
         self.f = {"houjin": params.get("houjin"), "kyoten": params.get("kyoten"), "itm": params.get("itm"),
                   "joutai": params.get("joutai")}
         self.rows: list[dict] = []
@@ -107,6 +112,13 @@ class Zaiko:
         f = self.f
         db = self.db
         self.rows2 = []
+        if self.view == V_UKEHARAI:
+            if self.uh is None:
+                self.uh = Ukeharai(self, self.params)
+            await self.uh.load()
+            self.rows = self.uh.rows
+            self.ctx.log("r2a-zaiko", {"view": self.view, "rows": len(self.rows), "rows2": 0, "f": self.f})
+            return
         if self.view == 0:
             self.rows = await zaiko.zaiko_shoukai(db, houjin_cd=f["houjin"], kyoten_cd=f["kyoten"], itm_cd=f["itm"],
                                                   butsuri_joutai_kbn=f["joutai"])
@@ -139,6 +151,9 @@ class Zaiko:
         await self.reload()
 
     def pick_filter(self, name: str):
+        if name == "kikan":
+            self.uh.pick_kikan()
+            return
         if name == "houjin":
             items = [{"value": h["houjin_cd"], "label": f"{h['houjin_cd']} {h['houjin_mei']}"} for h in self.houjins]
             title = "所有法人"
@@ -172,6 +187,8 @@ class Zaiko:
 
     async def clear_filter(self):
         self.f = {k: None for k in self.f}
+        if self.uh is not None:
+            self.uh = Ukeharai(self, {"uh": self.uh.mode})   # 期間・月も今月に戻す
         await self.reload()
 
     async def open_row(self, k):
@@ -239,6 +256,17 @@ class Zaiko:
 
     # ---- 描画 ----
     def draw(self):
+        if self.view == V_UKEHARAI and self.uh is not None:
+            tabs = C.tabs([(v, None) for v in VIEWS], self.view, self.set_view)
+            if C.is_fiori():
+                self.root.content = self.uh.draw_fiori(ft.Column([self.filter_bar(), tabs], spacing=4))
+            else:
+                self.root.content = self.uh.body(self.filter_bar(), tabs)
+            try:
+                self.root.update()
+            except Exception:  # noqa: BLE001
+                pass
+            return
         if C.is_fiori():
             self.root.content = self.draw_fiori()
             try:
@@ -256,10 +284,15 @@ class Zaiko:
 
     def filter_bar(self) -> ft.Control:
         names = {"houjin": "所有法人", "kyoten": "所在拠点", "itm": "品目", "joutai": "状態"}
+        uh = self.view == V_UKEHARAI and self.uh is not None
+        if uh:   # 受払：状態の代わりに期間（金額は月）
+            names = {"houjin": "法人", "kyoten": "拠点", "itm": "品目"}
         jl = dict(JOUTAI)
         fields = [{"key": k, "label": n, "value": (jl.get(self.f[k], self.f[k]) if k == "joutai" else self.f[k]),
                    "active": bool(self.f[k]), "on_click": lambda kk=k: self.pick_filter(kk)} for k, n in names.items()]
-        return C.filter_bar(fields, on_clear=self.clear_filter, clear_disabled=not any(self.f.values()))
+        if uh:
+            fields.append(self.uh.filter_field())
+        return C.filter_bar(fields, on_clear=self.clear_filter, clear_disabled=not any(self.f.values()) and not uh)
 
     def main_table(self) -> ft.Control:
         v = self.view

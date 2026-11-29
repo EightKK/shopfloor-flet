@@ -233,6 +233,19 @@ EN: dict[str, str] = {
     "現場で作業・品質・移動を記録する": "Record work, quality and moves",
     "どこに何がどれだけあるかを見る": "See what is where",
     "ロットの来歴と行き先を辿る": "Trace lot history",
+    # 受払表・原価（在庫照会の「受払」、倉庫の受入単価の訂正）
+    "受払表": "Stock ledger", "受払明細": "Ledger details", "金額": "Amount", "期間": "Period", "月": "Month",
+    "CSV 集計": "CSV summary", "CSV 明細": "CSV details", "期首残": "Opening", "期末残": "Closing",
+    "前工程から": "From prev. process", "移動入": "Transfer in", "次工程へ": "To next process", "移動出": "Transfer out",
+    "棚卸調整": "Count adjustment", "加工費": "Processing cost", "平均単価": "Average cost", "工程なし": "No process",
+    "品目・拠点・工程": "Item / site / process", "拠点・工程": "Site / process", "残高": "Balance",
+    "期首金額": "Opening amount", "期末金額": "Closing amount", "試算": "Provisional", "この期間で出す": "Show this period",
+    "今月": "This month", "先月": "Last month", "直近7日": "Last 7 days", "受入単価の訂正": "Correct receipt price",
+    "単価を直す": "Correct price", "数量・単価": "Qty / price", "単価なし": "No price", "月次締め": "Month-end close",
+    "締める": "Close", "単価": "Unit price", "日時・区分": "Time / type", "発生元・現品票": "Source / lot tag",
+    "この条件の受払はありません": "No transactions for these filters", "この期間の受払はありません": "No transactions in this period",
+    "行を押すと、その行の受払の明細が出ます": "Select a row to see its transactions",
+    "上：金額　下：数量（取引の月）": "Top: amount / bottom: qty (by posting month)", "警告": "Warning", "取消": "Reversal",
 }
 
 

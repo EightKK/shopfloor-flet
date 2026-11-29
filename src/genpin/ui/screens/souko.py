@@ -3,7 +3,7 @@
 タブ1「出荷準備」：左＝準備中の出荷の一覧と「新しい出荷」、右＝新規の配分の入力（出荷先・参照番号・品目と数量）か、
   選んだ出荷のピッキング（配分したロットをスキャンして出荷場へ。一部だけのロットはその場で分割）と確定・取消。
 タブ2「仕入先受入」：仕入先・品目・数量・単価（初期値は仕入単価マスタ）・仕入先ロット番号・納品書番号を入れて受入
-  （新しい現品票）。右は最近の受入。
+  （新しい現品票）。右は最近の受入（原価の権限があれば、行を押して締めていない受入の単価を直せる。DESIGN_NOTES 99・119）。
 タブ3「棚卸」：拠点の棚卸を始め、ロットをスキャンして実棚数量を入れ、確定で差異を棚卸調整にする。
 """
 from __future__ import annotations
@@ -17,6 +17,7 @@ from genpin.services import genka, idou, master, souko
 
 from .. import components as C
 from .. import theme as T
+from .zaiko_ukeharai import KENGEN_SHIME, genka_kengen
 
 ROUTE = "/souko"
 TITLE = "倉庫"
@@ -504,12 +505,20 @@ class Souko:
                                    disabled=not (u["tori"] and u["hin"]))
         if not fiori:
             form.append(ft.Row([ft.Container(expand=True), touroku]))
-        t = C.Table([("受入", 4), ("現品票", 128), ("品目", 2), ("数量", 72, "right")], scroll=True)
+        shuusei = genka_kengen(self.ctx, KENGEN_SHIME)   # 原価の権限があれば行を押して単価を直せる
+        t = C.Table([("受入", 4), ("現品票", 128), ("品目", 2), ("数量・単価", 92, "right")], scroll=True,
+                    on_row_click=self.tanka_dialog if shuusei else None)
         t.set_rows([[ft.Column([C.txt(r["ukeire_no"], T.FS_SMALL, bold=True, no_wrap=True),
                                 C.txt(f"{C.fmt_dt(r['ukeire_nichiji'], fmt='%m/%d %H:%M')}　{r['torihikisaki_mei'] or ''}",
                                       T.FS_SMALL, color=T.SUB, max_lines=1)], spacing=0, tight=True),
                      C.txt(r["genpinhyo_no"], T.FS_SMALL, no_wrap=True), C.txt(_hin(r), T.FS_SMALL, max_lines=1),
-                     f"{C.fmt_qty(r['suuryou'])} {r['tani']}"] for r in self.uk_rows], empty_text="受入はまだありません")
+                     ft.Column([C.txt(f"{C.fmt_qty(r['suuryou'])} {r['tani']}", T.FS_SMALL, no_wrap=True),
+                                C.txt(f"@{C.fmt_qty(r['ukeire_tanka'])}" if r.get("ukeire_tanka") is not None else "単価なし",
+                                      T.FS_SMALL - 1, no_wrap=True,
+                                      color=T.SUB if r.get("ukeire_tanka") is not None else T.ORANGE)],
+                               spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.END)]
+                    for r in self.uk_rows], keys=[r["ukeire_no"] for r in self.uk_rows],
+                   empty_text="受入はまだありません")
         if fiori:
             # 左の列＝入力のページ（受入の内容のセクション、受入を登録はフッター）、右の列＝最近の受入の一覧
             begin = C.column_page(
@@ -522,6 +531,48 @@ class Souko:
                        ft.Container(width=1, bgcolor=T.LINE),
                        ft.Column([C.txt("最近の受入", T.FS_SUB, color=T.SUB, bold=True), t.control], spacing=6, expand=58)],
                       spacing=16, vertical_alignment=ft.CrossAxisAlignment.STRETCH, expand=True)
+
+    def tanka_dialog(self, ukeire_no: str):
+        """受入単価の訂正（原価の権限があるとき。締めた月の受入は TANKA_SHIME_ZUMI を赤で出す）。"""
+        r = next((x for x in self.uk_rows if x["ukeire_no"] == ukeire_no), None)
+        if not r or not genka_kengen(self.ctx, KENGEN_SHIME):
+            return
+        v = {"tanka": C.fmt_qty(r["ukeire_tanka"], blank="").replace(",", "") if r["ukeire_tanka"] is not None else ""}
+        err = ft.Container()
+        field = C.text_input(v["tanka"], hint="単価（空で未入力）", width=200, keyboard=ft.KeyboardType.NUMBER,
+                             key="tanka_shuusei", on_change=lambda s: v.__setitem__("tanka", s))
+
+        async def ok():
+            async def on_err(ge):
+                err.content = C.error_to_panel(ge)
+                try:
+                    err.update()
+                except Exception:  # noqa: BLE001
+                    pass
+                self.ctx.log("tanka-shuusei-error", ge.code)
+
+            res = await C.run_guarded(self.ctx, lambda: genka.ukeire_tanka_shuusei(
+                self.db, self.u["user_cd"], ukeire_no, v["tanka"].strip() or None), on_error=on_err)
+            if res:
+                C.close_dialog(self.ctx)
+                self.ctx.log("tanka-shuusei", {"ukeire_no": ukeire_no, "tanka": str(res["ukeire_tanka"])})
+                self.ctx.notify(f"受入 {ukeire_no} の単価を {C.fmt_qty(res['ukeire_tanka'], blank='未入力')} にしました")
+                self.uk_rows = await souko.shiire_ukeire_ichiran(self.db, self.kyoten)
+                self.draw()
+
+        content = ft.Column([
+            C.txt(f"{r['ukeire_no']}　{r['genpinhyo_no']}　{_hin(r)}　{C.fmt_qty(r['suuryou'])} {r['tani']}", T.FS_BODY),
+            ft.Row([field, C.txt(f"/{r['tani']}", T.FS_BODY, color=T.SUB)], spacing=8,
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            err], spacing=12, tight=True)
+        dlg = ft.AlertDialog(
+            modal=True, title=C.txt("受入単価の訂正", T.FS_H2, bold=True), content=ft.Container(content, width=560),
+            actions=[C.outline_button("やめる", lambda: C.close_dialog(self.ctx), width=140, key="dlg_cancel"),
+                     C.primary_button("単価を直す", ok, width=200, height=T.BTN_H, key="dlg_ok")],
+            actions_alignment=ft.MainAxisAlignment.END, shape=ft.RoundedRectangleBorder(radius=T.RADIUS_CARD),
+            bgcolor=T.SURFACE)
+        self.ctx.page.show_dialog(dlg)
+        return dlg
 
     # ================================================================ 棚卸
     async def tana_kaishi(self):

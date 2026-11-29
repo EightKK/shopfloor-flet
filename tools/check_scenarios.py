@@ -493,7 +493,7 @@ def shots_a(ui: UI):
     ui.scan("JP1-0004821816", "[GENPIN] r2a-tougou-add")
     ui.click_text("出荷単位調整", exact=True, wait=600)
     ui.shot("tougou")
-    for v, name in [(0, "zaiko_ichiran"), (1, "zaiko_koutei_betsu"), (4, "zaiko_keika_tairyuu")]:
+    for v, name in [(0, "zaiko_ichiran"), (1, "zaiko_koutei_betsu"), (4, "zaiko_keika_tairyuu"), (5, "zaiko_ukeharai")]:
         ui.go(f"/zaiko?view={v}", needle="[GENPIN] r2a-zaiko")
         ui.shot(name)
     ui.go("/idou", needle="[GENPIN] idou-list")
@@ -575,7 +575,7 @@ def narrow(ui: UI):
     ui.shot("tougou")
     ui.go("/genpinhyo-hakkou")
     ui.shot("hakkou")
-    for v in (0, 4):
+    for v in (0, 4, 5):
         ui.go(f"/zaiko?view={v}", needle="[GENPIN] r2a-zaiko")
         ui.shot(f"zaiko_{v}")
     ui.go("/idou", needle="[GENPIN] idou-list")
@@ -590,6 +590,38 @@ def narrow(ui: UI):
     ui.shot("sekkei")
     ui.go("/settei")
     ui.shot("settei")
+
+
+def ukeharai(ui: UI):
+    """在庫照会の受払：数量（作業者）→ 行の明細 → 原価の担当（鈴木）で金額・締めの帯 → 金額の明細 → SAP Fiori風。
+    --width 960 --height 768 でも撮る（表は横に送れ、画面は崩れないこと）。"""
+    open_app(ui, "/zaiko?view=5")
+    ui.wait_log("[GENPIN] ukeharai", 0)
+    ui.wait(1500)
+    ui.semantics()
+    ui.facts["ukeharai_suuryou"] = last_json(ui, "[GENPIN] ukeharai {")
+    ui.facts["ukeharai_kingaku_toggle_operator"] = ui.has("金額", exact=True)
+    ui.shot("ukeharai_suuryou")
+    ui.act("[GENPIN] ukeharai-meisai", lambda: ui.click_text("溶接", pick="top"))
+    ui.shot("ukeharai_meisai")
+    switch_user(ui, "suzuki", "PL1")
+    ui.go("/zaiko?view=5", needle="[GENPIN] ukeharai")
+    ui.act("[GENPIN] ukeharai {", lambda: ui.click_text("金額", exact=True, pick="top"), settle=1500)
+    ui.facts["ukeharai_kingaku"] = last_json(ui, "[GENPIN] ukeharai {")
+    ui.facts["ukeharai_shime_button"] = ui.has("11月を締める") or ui.has("12月を締める")
+    ui.shot("ukeharai_kingaku")
+    ui.act("[GENPIN] ukeharai-meisai", lambda: ui.click_text("溶接", pick="top"))
+    ui.shot("ukeharai_kingaku_meisai")
+    ui.go("/settei")
+    ui.act("[GENPIN] screen", lambda: ui.click_text("SAP Fiori風", exact=True), settle=2000)
+    ui.go("/zaiko?view=5&uh=kingaku", needle="[GENPIN] ukeharai", settle=1500)
+    ui.shot("ukeharai_fiori")
+    ui.act("[GENPIN] ukeharai-meisai", lambda: ui.click_text("溶接", pick="top"))
+    ui.shot("ukeharai_fiori_meisai")
+    ui.go("/settei")
+    ui.act("[GENPIN] screen", lambda: ui.click_text("SmartCraft風", exact=True), settle=2000)
+    ui.go("/zaiko?view=5&uh=kingaku", needle="[GENPIN] ukeharai", settle=1500)
+    ui.shot("ukeharai_smartcraft")
 
 
 # ---------------------------------------------------------------------------
