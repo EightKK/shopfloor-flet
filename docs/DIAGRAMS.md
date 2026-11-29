@@ -445,14 +445,17 @@ M_KYOTEN*       T_TANAOROSHI_MEISAI  V_ZAIKO_ZANDAKA
 
 ### dm_er_s3 月次締め（stock）
 
-在庫・系譜（月次締め）。締めは法人×月の見出しと、拠点・品目・単位・工程・区分ごとの数量・金額の行で持つ。工程はコードで持つので工程の表への線は無い。
+在庫・系譜（月次締め）。締めは法人×月の見出しと、拠点・品目・単位・工程・区分ごとの数量・金額の行、月末のロットの状態（所在・工程・数量・輸送中）の行で持つ。工程はコードで持つので工程の表への線は無い（月次締めロットの拠点・移動元拠点への線は省略）。
 
 ```grid
 M_HOUJIN*  T_GETSUJI_SHIME         .
 M_KYOTEN*  T_GETSUJI_SHIME_MEISAI  M_HINMOKU*
+T_LOT*     T_GETSUJI_SHIME_LOT     T_IDOU_DENPYOU*
 ```
 
 - 線を引く T_GETSUJI_SHIME.HOUJIN_ID
+- 線を引かない T_GETSUJI_SHIME_LOT.IDOU_MOTO_KYOTEN_ID
+- 線を引かない T_GETSUJI_SHIME_LOT.KYOTEN_ID
 
 ### dm_er_c 共通（common）
 

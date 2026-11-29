@@ -126,6 +126,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | JUCHU_JIDOU_KAIJO |  | WARN | {genpinhyo_no} の引当 {suuryou} を自動で外しました（{riyuu}）。再引当してください。 |
 | TANKA_FUSEI |  | ERROR | 単価が正しくありません（{tanka}）。0以上の数を入れてください。 |
 | TANKA_SHIME_ZUMI |  | ERROR | 受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。 |
+| TANKA_MASTER_SHIME_ZUMI |  | ERROR | {taishou}の有効開始日 {tekiyou_kaishi_bi} は月次締めが済んだ {nengetsu} 以前のため、登録・変更・削除できません。有効開始日を {tsugi} 以後にした行を足してください。 |
 | NENGETSU_FUSEI |  | ERROR | 月が正しくありません（{nengetsu}）。年-月（例 2026-11）で入れてください。 |
 | KINGAKU_KIKAN |  | ERROR | 金額は1か月ごとに出します（{kaishi}〜{shuuryou}）。期間を月の初日から末日にしてください。 |
 | SHIME_ZUMI |  | ERROR | 法人 {houjin_cd} の {nengetsu} は月次締めが済んでいます（締め戻しはできません）。 |
@@ -811,7 +812,9 @@ shochi_kbn:
   再現する（_ukeharai_events）。日は拠点のタイムゾーンの暦日。集計は Python で行う。
 - 分割・統合は明細には出し、集計では相殺する（列 BUNKATSU は表示しない。正味は0）。数量0の受払は出さない。
 - kingaku=True で金額（総平均。services/genka_keisan.py）も出す。期間は1か月（初日〜末日）だけ。
-判断は docs/DESIGN_NOTES.md 102〜107（金額は 108〜117）。
+- 開始日より前に締めた月があれば、その締めのロットの状態（T_GETSUJI_SHIME_LOT）を起点にし、起点より後の受払・遷移・移動
+  だけを読む（_kiten・_shori。結果は全期間から作ったものと同じ）。
+判断は docs/DESIGN_NOTES.md 102〜107（金額は 108〜117、起点は 143〜147）。
 
 ### `ukeharai.ukeharai_csv(db: Database, *, shurui: str = SHUUKEI, houjin_cd: str | None = None, kyoten_cd: str | None = None, itm_cd: str | None = None, kaishi: str, shuuryou: str, kingaku: bool = False) -> str`
 
@@ -1390,7 +1393,9 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
 - マスタの一覧・登録・変更・論理削除はマスタ保守（services/hoshu.py の表「原価」）で行う。
 - 受入単価（T_UKEIRE.UKEIRE_TANKA）は受入のとき（idou.ukeire）に入れる。省略時は仕入単価マスタの値、それも無ければ NULL。
 - 締めた月（T_GETSUJI_SHIME）に入った受入の単価は直せない。締めの表が空なら常に直せる。
-判断は docs/DESIGN_NOTES.md 97〜101。
+- 仕入単価・賃率のマスタは、有効開始日がその法人の最後に締めた月の末日以前になる登録・変更・削除を止める
+  （tanka_master_kakunin。マスタ保守の保存・削除・一括取込が呼ぶ）。
+判断は docs/DESIGN_NOTES.md 97〜101・148。
 
 ### `genka.chinritsu(db: Database, *, sagyouku_id: int, kyoten_id: int | None = None, hizuke: date | datetime | str | None = None, tz: str | None = None) -> dict | None`
 
@@ -1398,6 +1403,12 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
 指定日に有効な賃率（拠点×作業区。1時間あたり）。kyoten_id 省略時は作業区の拠点。
 
 戻り値: {'chinritsu': Decimal（1時間あたり）,'tekiyou_kaishi_bi','chinritsu_id'} か None（無い）
+```
+
+### `genka.saigo_shime(db: Database, houjin_id: int) -> dict | None`
+
+```text
+法人の最後に締めた月。{'nengetsu','matsubi'（その月の末日 'YYYY-MM-DD'。拠点の暦）,'tsugi_shonichi'（次の月の1日）} か None。
 ```
 
 ### `genka.shiire_tanka(db: Database, *, torihikisaki_id: int, hinmoku_id: int, tani: str, hizuke: date | datetime | str | None = None, tz: str | None = None) -> dict | None`
@@ -1426,6 +1437,16 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
 
 ```text
 受入単価の初期値（仕入単価マスタ。取引先が無い・単価が無いときは None）。idou.ukeire が使う。
+```
+
+### `genka.tanka_master_kakunin(db: Database, table: str, mae: dict | None, ato: dict | None) -> None`
+
+```text
+仕入単価（M_SHIIRE_TANKA）・賃率（M_CHINRITSU）の登録・変更・論理削除の前に呼ぶ。変更前の行（mae。登録は None）か
+変更後の行（ato。削除は None）の有効開始日が、その行の法人の最後に締めた月の末日以前なら止める。締めた月の単価・賃率が
+変わると、締めた月の明細（kingaku_meisai。保存した単価と今のマスタで作り直す）が保存値と合わなくなるため。
+ほかの表は何もしない。
+例外: TANKA_MASTER_SHIME_ZUMI（ERROR。有効開始日を次の月の1日以後にした行を足すよう案内する）
 ```
 
 ### `genka.ukeire_tanka_shokichi(db: Database, *, kyoten_cd: str, hinmoku_id: int, torihikisaki_cd: str | None = None, shukka_meisai_id: int | None = None, hizuke: date | datetime | str | None = None) -> dict`
@@ -1460,19 +1481,23 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
 - 金額は受払の1行ごとに通貨の桁（genka.tsuuka_keta）で丸め、期末＝期首＋受−払±調整（端数は期末に残る）。
 - 取引の月は genka.shime_zumi と同じ規則（締め日時より後に登録された取引は次の締めていない月）。
 - 締めは古い月から順。締めた月の金額は T_GETSUJI_SHIME_MEISAI から読み、後の取引で変わらない。
-判断は docs/DESIGN_NOTES.md 108〜117。
+- 締めのときにロットの状態（T_GETSUJI_SHIME_LOT）も保存し、締めより後の月はそれと締めの明細を起点に、起点より後の
+  受払・遷移・移動だけを読んで計算する（結果は全期間から計算したものと同じ）。
+判断は docs/DESIGN_NOTES.md 108〜117・143〜147。
 
 ### `genka_keisan.getsuji_shime(db: Database, user: str, houjin_cd: str, nengetsu: str) -> dict`
 
 ```text
-月次締め（法人の全拠点をまとめて1か月）。総平均を計算して T_GETSUJI_SHIME と明細（行×区分の数量・金額・平均単価）を
-保存する。締め戻しは無い。権限（原価 GENKA）は画面で確かめる。
+月次締め（法人の全拠点をまとめて1か月）。総平均を計算して T_GETSUJI_SHIME と明細（行×区分の数量・金額・平均単価）、
+月の終わり（起点の日時）のロットの状態（T_GETSUJI_SHIME_LOT。次の月からの計算の起点）を保存する。締め戻しは無い。
+権限（原価 GENKA）は画面で確かめる。
 
 明細の区分（RETSU_CD）は受払表の列（ukeharai.RETSU）：期首（KISHU）・期末（KIMATSU）は行ごとに必ず、ほかの列は
 数量か金額が0でないものだけ。数量・金額は受払表の列の値（払も正の数）。平均単価は同じ行に同じ値（決まらなければ空）。
 締め日時より前に登録された、その月までの取引（前の締めに入ったものを除く）が入る（DESIGN_NOTES 114）。
 戻り値: {'houjin_cd','nengetsu','getsuji_shime_id','shime_nichiji'（ISO）,'tsuuka_cd','gyou_suu'（行の数）,
-         'meisai_suu'（明細の行の数）,'kimatsu_kingaku'（期末金額の合計）,'keikoku'（止めない警告。平均単価が決まらない行）}
+         'meisai_suu'（明細の行の数）,'lot_suu'（月次締めロットの行の数）,'kimatsu_kingaku'（期末金額の合計）,
+         'keikoku'（止めない警告。平均単価が決まらない行）}
 例外: NENGETSU_FUSEI、MASTER_NASHI、SHIME_ZUMI（締めてある）、SHIME_JUNBAN（前の月が締まっていない／最初の締めより前の
       月に取引がある）、SHIME_TOUGETSU（拠点の今日を含む月かその後）、SHIME_KAKE（単価・賃率の欠け、収束しない）
 ```
@@ -1505,8 +1530,8 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
 
 取引の月（DESIGN_NOTES 114）で月 nengetsu に入る受払を時系列で出す。加工費（数量0・金額だけ）と、
 部材だけを使った加工の産出（数量0・投入した部材の金額）も行として出す。
-締めた月は保存した平均単価で1行ごとの金額を再現する（期首・期末・列の合計は保存値。締めた後に賃率のマスタを
-直していると、加工費・産出の行の和が保存値と違うことがある）。
+締めた月は保存した平均単価で1行ごとの金額を再現する（期首・期末・列の合計は保存値。締めた期間に効く単価・賃率は
+変えられないので（genka.tanka_master_kakunin）、明細の和は保存値と一致する。SQL で直接マスタを直したときは除く）。
 戻り値: {'key','nengetsu','shisan','tsuuka_cd','heikin_tanka','kishu_zan','kimatsu_zan','yusouchuu',
          'kishu_kingaku','kimatsu_kingaku','yusouchuu_kingaku','keikoku',
          'meisai': [ukeharai.ukeharai_meisai の meisai の項目 ＋ 'kingaku'（±）,'kingaku_zandaka','kingaku_nomi'（数量0の行）]}
@@ -1523,6 +1548,16 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
 戻り値: [{'houjin_cd','houjin_mei','tsuuka_cd','shime': [{'nengetsu','shime_nichiji'（ISO）,'shimesha'}]（古い順）,
           'saigo_nengetsu'（最後に締めた月 or None）,'tsugi_nengetsu','tsugi_kanou': bool,
           'tsugi_fuka_riyuu'（締められない理由。拠点の今日を含む月など）}]
+```
+
+### `genka_keisan.shime_lot_saisakusei(db: Database, user: str = SYSTEM) -> int`
+
+```text
+月次締めロット（起点のロットの状態）を、締めてある月ごとに全期間から作り直す。月次締めロットの表が無かった版で
+締めた DB の移行（migrate.UPGRADES）に使う。今ある月次締めロットは論理削除して作り直す。入れた行数を返す。
+
+作り直した状態はその時点のデータから作る。締め日時より後に登録・変更された、起点より前の日時の取引があるロットは、
+使うときに全期間から再現されるので（DESIGN_NOTES 145）、結果は全期間から作ったものと同じ。
 ```
 
 ## hoshu.py

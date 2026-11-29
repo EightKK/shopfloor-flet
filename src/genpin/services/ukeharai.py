@@ -7,17 +7,21 @@
   再現する（_ukeharai_events）。日は拠点のタイムゾーンの暦日。集計は Python で行う。
 - 分割・統合は明細には出し、集計では相殺する（列 BUNKATSU は表示しない。正味は0）。数量0の受払は出さない。
 - kingaku=True で金額（総平均。services/genka_keisan.py）も出す。期間は1か月（初日〜末日）だけ。
-判断は docs/DESIGN_NOTES.md 102〜107（金額は 108〜117）。
+- 開始日より前に締めた月があれば、その締めのロットの状態（T_GETSUJI_SHIME_LOT）を起点にし、起点より後の受払・遷移・移動
+  だけを読む（_kiten・_shori。結果は全期間から作ったものと同じ）。
+判断は docs/DESIGN_NOTES.md 102〜107（金額は 108〜117、起点は 143〜147）。
 """
 from __future__ import annotations
 
 import csv
 import io
-from datetime import date, datetime
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from genpin.db.base import D, Database, norm, one, parse_ts, to_local
 from genpin.schema.codes import label
+from ._common import int_array
 from .errors import GyoumuError
 
 # ---------------------------------------------------------------------------
@@ -96,12 +100,25 @@ def kimatsu_keisan(kishu: Decimal, retsu: dict) -> Decimal:
 
 
 # ---------------------------------------------------------------------------
-# 受払イベント列（段階3の総平均でもそのまま使う）
+# 起点（月次締めロット T_GETSUJI_SHIME_LOT。DESIGN_NOTES 143〜）
 # ---------------------------------------------------------------------------
+_KITEN = True                      # 起点を使う（False＝いつも全期間から。テストで全期間からの計算と比べるときに切る）
+KITEN_HABA = timedelta(hours=14)   # 起点の日時＝締めた月の翌月1日 0:00 を UTC+14 で見た時刻（どの拠点の暦でも翌月の前）
+_KENSUU: Counter = Counter()       # 内部の計数：読んだ受払（ukeharai）・遷移履歴（rireki）・移動伝票（idou）の件数
+_UTC_MIN = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def kiten_nichiji(nengetsu: str) -> datetime:
+    """締めた月 nengetsu（'YYYY-MM'）の起点の日時（UTC）。この時刻より前の受払・遷移・移動が締めの状態に入っている。"""
+    y, m = int(nengetsu[:4]), int(nengetsu[5:7])
+    y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return datetime(y, m, 1, tzinfo=timezone.utc) - KITEN_HABA
+
+
 class _St:
     """ロットの再現中の状態。step＝今のステップ（工程グループ内ステップID）、done＝そのステップを終えて工程を離れた
-    （在庫になった）。kyoten＝所在拠点（出発で移動先になる）。bal＝受払の累計。"""
-    __slots__ = ("kyoten", "step", "done", "bal", "born", "transit")
+    （在庫になった）。kyoten＝所在拠点（出発で移動先になる）。bal＝受払の累計。transit＝輸送中の数量、de＝その移動出。"""
+    __slots__ = ("kyoten", "step", "done", "bal", "born", "transit", "de")
 
     def __init__(self):
         self.kyoten = None
@@ -110,11 +127,30 @@ class _St:
         self.bal = Decimal(0)
         self.born = False
         self.transit = None
+        self.de = None
 
 
-async def _load(db: Database, houjin_id: int | None) -> dict:
-    p = [houjin_id]
-    uke = await db.query("""
+async def _kiten(db: Database, houjin_id: int | None, made: str) -> dict | None:
+    """法人の締めのうち、月が made（'YYYY-MM'）以前で最も新しいものの起点。締めが無い・起点を使わないときは None。
+
+    戻り値: {'getsuji_shime_id','nengetsu','snap'（締め日時。この後に登録・変更された起点より前の取引は全期間から再現）,
+             't'（起点の日時）,'lots': {ロットID: T_GETSUJI_SHIME_LOT の行}}
+    """
+    if not _KITEN or houjin_id is None:
+        return None
+    s = await one(db, """SELECT getsuji_shime_id, shime_nengetsu, shime_nichiji FROM T_GETSUJI_SHIME
+                          WHERE houjin_id = $1 AND shime_nengetsu <= $2 AND sakujo_flg = 0
+                          ORDER BY shime_nengetsu DESC LIMIT 1""", [houjin_id, made])
+    if not s:
+        return None
+    lots = {r["lot_id"]: r for r in await db.query(
+        "SELECT * FROM T_GETSUJI_SHIME_LOT WHERE getsuji_shime_id = $1 AND sakujo_flg = 0 ORDER BY getsuji_shime_lot_id",
+        [s["getsuji_shime_id"]])}
+    return {"getsuji_shime_id": s["getsuji_shime_id"], "nengetsu": s["shime_nengetsu"], "snap": parse_ts(s["shime_nichiji"]),
+            "t": kiten_nichiji(s["shime_nengetsu"]), "lots": lots}
+
+
+_UKE_SQL = """
         SELECT u.lot_ukeharai_id, u.shoyuu_houjin_id, u.lot_id, u.hinmoku_id, u.kyoten_id, u.ukeharai_kbn, u.zougen_suuryou,
                u.hasseimoto_shubetsu_kbn, u.hasseimoto_id, u.hassei_nichiji, u.touroku_nichiji, l.genpinhyo_no, l.tani,
                h.lot_henkan_id, h.lot_henkan_no, h.henkan_shubetsu_kbn, h.koutei_jisseki_id,
@@ -130,47 +166,203 @@ async def _load(db: Database, houjin_id: int | None) -> dict:
           LEFT JOIN T_SHUKKA s ON u.hasseimoto_shubetsu_kbn = 'SHUKKA' AND s.shukka_id = u.hasseimoto_id
           LEFT JOIN T_FUTEKIGOU f ON u.hasseimoto_shubetsu_kbn = 'FUTEKIGOU' AND f.futekigou_id = u.hasseimoto_id
           LEFT JOIN T_TANAOROSHI t ON u.hasseimoto_shubetsu_kbn = 'TANAOROSHI' AND t.tanaoroshi_id = u.hasseimoto_id
-         WHERE u.sakujo_flg = 0 AND ($1::bigint IS NULL OR u.shoyuu_houjin_id = $1)
-         ORDER BY u.hassei_nichiji, u.lot_ukeharai_id""", p)
-    rireki = await db.query("""
+         WHERE u.sakujo_flg = 0 AND ($1::bigint IS NULL OR u.shoyuu_houjin_id = $1) {w}
+         ORDER BY u.hassei_nichiji, u.lot_ukeharai_id"""
+_RIREKI_SQL = """
         SELECT r.lot_koutei_rireki_id, r.lot_id, r.koutei_group_step_id, r.jishou_kbn, r.koutei_jisseki_id, r.kyoten_id,
                r.hassei_nichiji, r.touroku_nichiji, j.koutei_jisseki_no, j.koutei_group_step_id AS j_step_id
           FROM T_LOT_KOUTEI_RIREKI r LEFT JOIN T_KOUTEI_JISSEKI j ON j.koutei_jisseki_id = r.koutei_jisseki_id
-         WHERE r.sakujo_flg = 0 AND ($1::bigint IS NULL OR r.houjin_id = $1)
-         ORDER BY r.hassei_nichiji, r.lot_koutei_rireki_id""", p)
-    idou = await db.query("""
+         WHERE r.sakujo_flg = 0 AND ($1::bigint IS NULL OR r.houjin_id = $1) {w}
+         ORDER BY r.hassei_nichiji, r.lot_koutei_rireki_id"""
+_IDOU_SQL = """
         SELECT d.idou_denpyou_id, d.idou_denpyou_no, d.lot_id, d.idou_moto_kyoten_id, d.idou_saki_kyoten_id,
                d.shuppatsu_nichiji, d.touchaku_nichiji, d.joutai_kbn, d.touroku_nichiji, d.koushin_nichiji
           FROM T_IDOU_DENPYOU d
          WHERE d.sakujo_flg = 0 AND d.joutai_kbn <> 'CANCELLED' AND d.shuppatsu_nichiji IS NOT NULL
-           AND ($1::bigint IS NULL OR d.houjin_id = $1)
-         ORDER BY d.shuppatsu_nichiji, d.idou_denpyou_id""", p)
+           AND ($1::bigint IS NULL OR d.houjin_id = $1) {w}
+         ORDER BY d.shuppatsu_nichiji, d.idou_denpyou_id"""
+
+
+async def _tsunagari(db: Database, lots: set) -> set:
+    """分割・統合（入力の位置を出力が引き継ぐ）でつながるロットをすべて足す。"""
+    out, new = set(lots), set(lots)
+    while new:
+        rows = await db.query("""
+            SELECT DISTINCT x.lot_id FROM (SELECT lot_henkan_id, lot_id FROM T_LOT_HENKAN_NYUURYOKU
+                                           UNION ALL SELECT lot_henkan_id, lot_id FROM T_LOT_HENKAN_SHUTSURYOKU) x
+              JOIN T_LOT_HENKAN h ON h.lot_henkan_id = x.lot_henkan_id AND h.henkan_shubetsu_kbn IN ('SPLIT', 'MERGE')
+             WHERE x.lot_henkan_id IN (SELECT lot_henkan_id FROM T_LOT_HENKAN_NYUURYOKU WHERE lot_id = ANY($1::bigint[])
+                                       UNION SELECT lot_henkan_id FROM T_LOT_HENKAN_SHUTSURYOKU WHERE lot_id = ANY($1::bigint[]))""",
+                              [int_array(sorted(new))])
+        new = {r["lot_id"] for r in rows} - out
+        out |= new
+    return out
+
+
+async def _saigen_lot(db: Database, houjin_id: int, kiten: dict, uke: list, rireki: list, idou: list,
+                      idou_by: dict) -> set:
+    """起点の状態を使えず、全期間の受払から再現するロット（DESIGN_NOTES 145）。
+    ①起点の状態で全期間と指定したもの ②起点より前の日時の受払・遷移履歴が締めの後に登録・変更された
+    ③起点より前に出発・到着した移動伝票が締めの後に登録・変更された（起点で輸送中の伝票が起点の後に着いたのは除く）
+    ④起点で輸送中の伝票が見つからない ⑤起点に無い（数量0で外した）のに起点より前の取引がある、と
+    ①〜⑤と分割・統合でつながるロット。"""
+    T, snap, lots = kiten["t"], kiten["snap"], kiten["lots"]
+    R = {lid for lid, r in lots.items() if r["zenkikan_flg"]}
+    for r in await db.query("""SELECT lot_id FROM T_LOT_UKEHARAI WHERE shoyuu_houjin_id = $1 AND hassei_nichiji < $2
+                                  AND GREATEST(touroku_nichiji, koushin_nichiji) > $3
+                               UNION SELECT lot_id FROM T_LOT_KOUTEI_RIREKI WHERE houjin_id = $1 AND hassei_nichiji < $2
+                                  AND GREATEST(touroku_nichiji, koushin_nichiji) > $3""", [houjin_id, T, snap]):
+        R.add(r["lot_id"])
+    for r in await db.query("""SELECT idou_denpyou_id, lot_id, touchaku_nichiji, joutai_kbn, touroku_nichiji, sakujo_flg
+                                 FROM T_IDOU_DENPYOU WHERE houjin_id = $1 AND GREATEST(touroku_nichiji, koushin_nichiji) > $3
+                                  AND (shuppatsu_nichiji < $2 OR touchaku_nichiji < $2)""", [houjin_id, T, snap]):
+        k = lots.get(r["lot_id"])
+        ok = (k is not None and k["yusou_suuryou"] is not None and k["idou_denpyou_id"] == r["idou_denpyou_id"]
+              and r["sakujo_flg"] == 0 and r["joutai_kbn"] != "CANCELLED" and parse_ts(r["touroku_nichiji"]) <= snap
+              and (r["touchaku_nichiji"] is None or parse_ts(r["touchaku_nichiji"]) >= T))
+        if not ok:
+            R.add(r["lot_id"])
+    for lid, k in lots.items():
+        if k["yusou_suuryou"] is not None and k["idou_denpyou_id"] not in idou_by:
+            R.add(lid)
+    cand = ({r["lot_id"] for r in uke} | {r["lot_id"] for r in rireki} | {r["lot_id"] for r in idou}) - set(lots) - R
+    if cand:
+        for r in await db.query("""SELECT lot_id FROM T_LOT_UKEHARAI WHERE lot_id = ANY($1::bigint[]) AND hassei_nichiji < $2
+                                      AND sakujo_flg = 0
+                                   UNION SELECT lot_id FROM T_LOT_KOUTEI_RIREKI WHERE lot_id = ANY($1::bigint[])
+                                      AND hassei_nichiji < $2 AND sakujo_flg = 0
+                                   UNION SELECT lot_id FROM T_IDOU_DENPYOU WHERE lot_id = ANY($1::bigint[])
+                                      AND shuppatsu_nichiji < $2 AND sakujo_flg = 0""", [int_array(sorted(cand)), T]):
+            R.add(r["lot_id"])
+    return await _tsunagari(db, R) if R else R
+
+
+def _ev(key, retsu, q, t, touroku, lot_id, genpinhyo_no, seq, **kw) -> dict:
+    """受払イベントの dict（_ukeharai_events の項目）。"""
+    e = {"key": key, "houjin_id": key[0], "kyoten_id": key[1], "hinmoku_id": key[2], "tani": key[3],
+         "koutei_group_cd": key[4], "koutei_cd": key[5], "koutei_group_step_id": None, "retsu_cd": retsu,
+         "suuryou": q, "hassei_nichiji": t, "touroku_nichiji": touroku, "lot_id": lot_id,
+         "genpinhyo_no": genpinhyo_no, "hasseimoto_shubetsu_kbn": None, "hasseimoto_id": None,
+         "hasseimoto_no": None, "ukeharai_kbn": None, "lot_ukeharai_id": None, "lot_henkan_id": None,
+         "henkan_shubetsu_kbn": None, "torikeshi": False, "koutei_jisseki_id": None, "koutei_jisseki_no": None,
+         "jishou_kbn": None, "idou_denpyou_id": None, "aite_kyoten_id": None, "shuppatsu_nichiji": None,
+         "touchaku_nichiji": None, "saki_key": None, "bunkatsu_tougou": False, "seq": seq}
+    e.update(kw)
+    return e
+
+
+async def _load(db: Database, houjin_id: int | None, kiten: dict | None = None) -> dict:
+    """再現の材料。kiten（_kiten の戻り値）があれば、起点より後の受払・遷移履歴・移動伝票と、全期間から再現するロットの
+    起点より前のものだけを読み、ほかのロットは起点の状態（kiten_st・kiten_zan・kiten_de）から始める。"""
+    p = [houjin_id]
+    out = {"kiten_st": {}, "kiten_zan": {}, "kiten_contrib": {}, "kiten_de": [], "kiten_idou": [], "saigen": set()}
+    if kiten is None:
+        uke = await db.query(_UKE_SQL.format(w=""), p)
+        rireki = await db.query(_RIREKI_SQL.format(w=""), p)
+        idou = await db.query(_IDOU_SQL.format(w=""), p)
+    else:
+        T = kiten["t"]
+        uke = await db.query(_UKE_SQL.format(w="AND u.hassei_nichiji >= $2"), [houjin_id, T])
+        rireki = await db.query(_RIREKI_SQL.format(w="AND r.hassei_nichiji >= $2"), [houjin_id, T])
+        idou = await db.query(_IDOU_SQL.format(w="AND d.shuppatsu_nichiji >= $2"), [houjin_id, T])
+        tr = sorted({r["idou_denpyou_id"] for r in kiten["lots"].values()
+                     if r["yusou_suuryou"] is not None and r["idou_denpyou_id"]})
+        idou_by = {r["idou_denpyou_id"]: r for r in await db.query(
+            _IDOU_SQL.format(w="AND d.idou_denpyou_id = ANY($2::bigint[])"), [houjin_id, int_array(tr)])} if tr else {}
+        R = await _saigen_lot(db, houjin_id, kiten, uke, rireki, idou, idou_by)
+        out["saigen"] = R
+        if R:
+            ids = int_array(sorted(R))
+            w = "AND {c}.hassei_nichiji < $2 AND {c}.lot_id = ANY($3::bigint[])"
+            uke = sorted(uke + await db.query(_UKE_SQL.format(w=w.format(c="u")), [houjin_id, T, ids]),
+                         key=lambda r: (parse_ts(r["hassei_nichiji"]), r["lot_ukeharai_id"]))
+            rireki = sorted(rireki + await db.query(_RIREKI_SQL.format(w=w.format(c="r")), [houjin_id, T, ids]),
+                            key=lambda r: (parse_ts(r["hassei_nichiji"]), r["lot_koutei_rireki_id"]))
+            idou = sorted(idou + await db.query(_IDOU_SQL.format(w="AND d.shuppatsu_nichiji < $2 AND d.lot_id = ANY($3::bigint[])"),
+                                                [houjin_id, T, ids]),
+                          key=lambda r: (parse_ts(r["shuppatsu_nichiji"]), r["idou_denpyou_id"]))
+        tsukau = {k["idou_denpyou_id"] for lid, k in kiten["lots"].items() if lid not in R and k["yusou_suuryou"] is not None}
+        out["kiten_idou"] = [x for i, x in idou_by.items() if i in tsukau]
+        _KENSUU["idou"] += len(out["kiten_idou"])
+    _KENSUU["ukeharai"] += len(uke)
+    _KENSUU["rireki"] += len(rireki)
+    _KENSUU["idou"] += len(idou)
     lots = {r["lot_id"]: r for r in await db.query(
         "SELECT lot_id, shoyuu_houjin_id, hinmoku_id, tani, genpinhyo_no FROM T_LOT "
         "WHERE ($1::bigint IS NULL OR shoyuu_houjin_id = $1)", p)}
+    jids = sorted({r["koutei_jisseki_id"] for r in uke if r["koutei_jisseki_id"]})
     targets = {(r["koutei_jisseki_id"], r["lot_id"]) for r in await db.query(
         "SELECT koutei_jisseki_id, lot_id FROM T_KOUTEI_JISSEKI_LOT WHERE yakuwari_kbn = 'TARGET' "
-        "UNION SELECT koutei_jisseki_id, lot_id FROM T_KOUTEI_JISSEKI")}
+        "AND koutei_jisseki_id = ANY($1::bigint[]) "
+        "UNION SELECT koutei_jisseki_id, lot_id FROM T_KOUTEI_JISSEKI WHERE koutei_jisseki_id = ANY($1::bigint[])",
+        [int_array(jids)])} if jids else set()
+    rl = sorted({r["lot_id"] for r in rireki})
     ng = {r["lot_id"] for r in await db.query(
-        "SELECT DISTINCT lot_id FROM T_LOT_HENKAN_SHUTSURYOKU WHERE shutsuryoku_kbn = 'NG' AND sakujo_flg = 0")}
+        "SELECT DISTINCT lot_id FROM T_LOT_HENKAN_SHUTSURYOKU WHERE shutsuryoku_kbn = 'NG' AND sakujo_flg = 0 "
+        "AND lot_id = ANY($1::bigint[])", [int_array(rl)])} if rl else set()
+    hids = sorted({r["lot_henkan_id"] for r in uke if r["lot_henkan_id"] and r["henkan_shubetsu_kbn"] in ("SPLIT", "MERGE")})
     oya: dict[int, int] = {}
-    for r in await db.query("""SELECT i.lot_henkan_id, i.lot_id FROM T_LOT_HENKAN_NYUURYOKU i
-                                 JOIN T_LOT_HENKAN h ON h.lot_henkan_id = i.lot_henkan_id
-                                WHERE h.henkan_shubetsu_kbn IN ('SPLIT','MERGE') AND i.sakujo_flg = 0
-                                ORDER BY i.lot_henkan_nyuuryoku_id"""):
-        oya.setdefault(r["lot_henkan_id"], r["lot_id"])
+    if hids:
+        for r in await db.query("""SELECT i.lot_henkan_id, i.lot_id FROM T_LOT_HENKAN_NYUURYOKU i
+                                     JOIN T_LOT_HENKAN h ON h.lot_henkan_id = i.lot_henkan_id
+                                    WHERE h.henkan_shubetsu_kbn IN ('SPLIT','MERGE') AND i.sakujo_flg = 0
+                                      AND i.lot_henkan_id = ANY($1::bigint[])
+                                    ORDER BY i.lot_henkan_nyuuryoku_id""", [int_array(hids)]):
+            oya.setdefault(r["lot_henkan_id"], r["lot_id"])
     steps = {r["koutei_group_step_id"]: r for r in await db.query(
         """SELECT s.koutei_group_step_id, s.step_no, g.koutei_group_cd, p.koutei_cd
              FROM M_KOUTEI_GROUP_STEP s JOIN M_KOUTEI_GROUP g ON g.koutei_group_id = s.koutei_group_id
              JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id""")}
+    if kiten is not None:   # 起点の状態（全期間から再現するロットを除く）
+        idou_k = {x["idou_denpyou_id"]: x for x in out["kiten_idou"]}
+        for lid, r in kiten["lots"].items():
+            if lid in out["saigen"]:
+                continue
+            s = _St()
+            s.kyoten, s.step, s.done = r["kyoten_id"], r["koutei_group_step_id"], bool(r["koutei_shuuryou_flg"])
+            s.bal, s.born = D(r["suuryou"]), bool(r["ukeharai_ari_flg"])
+            s.transit = D(r["yusou_suuryou"]) if r["yusou_suuryou"] is not None else None
+            key = (r["houjin_id"], r["kyoten_id"], r["hinmoku_id"], r["tani"], r["koutei_group_cd"], r["koutei_cd"])
+            q = s.bal - (s.transit if s.transit is not None else Decimal(0))
+            out["kiten_contrib"][lid] = {key: q} if q != 0 else {}
+            if q != 0:
+                out["kiten_zan"][key] = out["kiten_zan"].get(key, Decimal(0)) + q
+            if s.transit is not None:
+                x = idou_k[r["idou_denpyou_id"]]
+                moto = (r["houjin_id"], r["idou_moto_kyoten_id"], r["hinmoku_id"], r["tani"],
+                        r["idou_moto_koutei_group_cd"] or "", r["idou_moto_koutei_cd"] or "")
+                t0 = parse_ts(x["shuppatsu_nichiji"])
+                s.de = _ev(moto, "IDOU_DE", -s.transit, t0, parse_ts(x["touroku_nichiji"]), lid,
+                           (lots.get(lid) or {}).get("genpinhyo_no"), -1 - len(out["kiten_de"]),
+                           hasseimoto_shubetsu_kbn="IDOU", hasseimoto_id=x["idou_denpyou_id"],
+                           hasseimoto_no=x["idou_denpyou_no"], idou_denpyou_id=x["idou_denpyou_id"],
+                           shuppatsu_nichiji=t0, touchaku_nichiji=parse_ts(x["touchaku_nichiji"]),
+                           aite_kyoten_id=x["idou_saki_kyoten_id"], saki_key=(moto[0], x["idou_saki_kyoten_id"]) + moto[2:],
+                           koutei_group_step_id=None if s.done else s.step, kiten=True,
+                           yusou_nengetsu=r["yusou_nengetsu"])
+                out["kiten_de"].append(s.de)
+            out["kiten_st"][lid] = s
     return {"uke": uke, "rireki": rireki, "idou": idou, "lots": lots, "targets": targets, "ng": ng, "oya": oya,
-            "steps": steps}
+            "steps": steps, **out}
 
 
 async def _ukeharai_events(db: Database, *, houjin_id: int | None = None) -> list[dict]:
+    """受払イベント列（全期間から。発生順）。内容と規則は _shori。"""
+    return (await _shori(db, houjin_id=houjin_id))["events"]
+
+
+async def _shori(db: Database, *, houjin_id: int | None = None, kiten: dict | None = None,
+                 toraeru: tuple | list = ()) -> dict:
     """受払イベント列（発生順）。実の受払（T_LOT_UKEHARAI）に、遷移履歴から再現した工程間の振替（前工程から／次工程へ）と
     移動伝票の移動出／移動入を足したもの。数量0は出さない。houjin_id＝ロットの所有法人で絞る（省略は全部）。
 
+    kiten（_kiten の戻り値）：起点（締めた月の終わりのロットの状態）から始め、起点より後のイベントだけを作る（起点の状態を
+      使えないロットは全期間から。DESIGN_NOTES 143〜146）。起点より前の分は戻り値の kiten_zan（行ごとの数量）と
+      kiten_de（起点で輸送中のロットの移動出。期首にはもう入っている）。どちらの作り方でも起点より後のイベントは同じ。
+    toraeru＝[日時]：その日時（より前のイベントまで）のロットの状態を取る（月次締めで保存する。toraeta に入る）。
+
+    戻り値: {'events': [イベント],'kiten_zan': {行のキー: Decimal},'kiten_de': [イベント],
+             'toraeta': {日時: {ロットID: 状態の dict}}}
     イベント（dict）: 'key'＝行のキー (houjin_id, kyoten_id, hinmoku_id, tani, koutei_group_cd, koutei_cd)、
       'houjin_id','kyoten_id','hinmoku_id','tani','koutei_group_cd','koutei_cd'（工程なしは ''）,'koutei_group_step_id'（なしは None）,
       'retsu_cd'（RETSU の列キー）,'suuryou'（Decimal ±。残高への増減）,'hassei_nichiji'・'touroku_nichiji'（UTC の datetime）,
@@ -191,14 +383,14 @@ async def _ukeharai_events(db: Database, *, houjin_id: int | None = None) -> lis
       - 移動：出発で元拠点の行に移動出（その時点の数量）、到着で移動先の行に移動入（同じ数量）。出発から到着までは移動先の行の
         輸送中（期末残には入れない）。取消の移動伝票・出発していない伝票は出さない。
     """
-    d = await _load(db, houjin_id)
+    d = await _load(db, houjin_id, kiten)
     steps, lots, targets, ng, oya = d["steps"], d["lots"], d["targets"], d["ng"], d["oya"]
-    st: dict[int, _St] = {}
-    first: dict[int, datetime] = {}
-    for r in d["uke"]:
-        t = parse_ts(r["hassei_nichiji"])
-        first[r["lot_id"]] = min(first.get(r["lot_id"], t), t)
-    for r in d["rireki"]:
+    st: dict[int, _St] = dict(d["kiten_st"])
+    contrib: dict[int, dict] = {lid: dict(v) for lid, v in d["kiten_contrib"].items()}
+    first: dict[int, datetime] = {lid: _UTC_MIN for lid in st}
+    for r in d["uke"] + d["rireki"]:
+        if r["lot_id"] in d["kiten_st"]:
+            continue
         t = parse_ts(r["hassei_nichiji"])
         first[r["lot_id"]] = min(first.get(r["lot_id"], t), t)
 
@@ -218,6 +410,9 @@ async def _ukeharai_events(db: Database, *, houjin_id: int | None = None) -> lis
         items.append((t, phase, r["lot_ukeharai_id"], kind, r))
     for r in d["idou"]:
         items.append((parse_ts(r["shuppatsu_nichiji"]), 2, r["idou_denpyou_id"], "shuppatsu", r))
+        if r["touchaku_nichiji"]:
+            items.append((parse_ts(r["touchaku_nichiji"]), 2, r["idou_denpyou_id"], "touchaku", r))
+    for r in d["kiten_idou"]:     # 起点で輸送中のロットの到着
         if r["touchaku_nichiji"]:
             items.append((parse_ts(r["touchaku_nichiji"]), 2, r["idou_denpyou_id"], "touchaku", r))
     batch: dict[tuple, list] = {}
@@ -245,17 +440,10 @@ async def _ukeharai_events(db: Database, *, houjin_id: int | None = None) -> lis
     def emit(key, retsu, q, t, touroku, lot_id, **kw):
         if q == 0:
             return None
-        lot = lots.get(lot_id) or {}
-        e = {"key": key, "houjin_id": key[0], "kyoten_id": key[1], "hinmoku_id": key[2], "tani": key[3],
-             "koutei_group_cd": key[4], "koutei_cd": key[5], "koutei_group_step_id": None, "retsu_cd": retsu,
-             "suuryou": q, "hassei_nichiji": t, "touroku_nichiji": touroku, "lot_id": lot_id,
-             "genpinhyo_no": lot.get("genpinhyo_no"), "hasseimoto_shubetsu_kbn": None, "hasseimoto_id": None,
-             "hasseimoto_no": None, "ukeharai_kbn": None, "lot_ukeharai_id": None, "lot_henkan_id": None,
-             "henkan_shubetsu_kbn": None, "torikeshi": False, "koutei_jisseki_id": None, "koutei_jisseki_no": None,
-             "jishou_kbn": None, "idou_denpyou_id": None, "aite_kyoten_id": None, "shuppatsu_nichiji": None,
-             "touchaku_nichiji": None, "saki_key": None, "bunkatsu_tougou": False, "seq": len(events)}
-        e.update(kw)
+        e = _ev(key, retsu, q, t, touroku, lot_id, (lots.get(lot_id) or {}).get("genpinhyo_no"), len(events), **kw)
         events.append(e)
+        c = contrib.setdefault(lot_id, {})
+        c[key] = c.get(key, Decimal(0)) + q
         return e
 
     def furikae(lot_id, mae, ato, q, t, touroku, step_mae, step_ato, **src):
@@ -272,7 +460,31 @@ async def _ukeharai_events(db: Database, *, houjin_id: int | None = None) -> lis
                 "torikeshi": r["torikeshi_taishou_lot_henkan_id"] is not None,
                 "koutei_jisseki_id": r["koutei_jisseki_id"], "koutei_jisseki_no": r["koutei_jisseki_no"]}
 
+    def joutai(T: datetime) -> dict:
+        """日時 T（より前のイベントまで）のロットの状態。数量0で輸送中でなく行の数量も無いロットは持たない。
+        行ごとの数量が状態（今の行に 数量−輸送中）と合わないロットは zenkikan（起点から始めず全期間から再現する）。"""
+        out = {}
+        for lid in sorted(set(st) | {x for x, f in first.items() if f < T}):
+            s = st.get(lid) or _St()
+            act = {k: v for k, v in contrib.get(lid, {}).items() if v != 0}
+            if s.bal == 0 and s.transit is None and not act:
+                continue
+            lot = lots.get(lid) or {}
+            key = row(lid, s)
+            q = s.bal - (s.transit if s.transit is not None else Decimal(0))
+            zen = act != ({key: q} if q != 0 else {}) or (s.transit is not None and s.de is None) or not lot
+            out[lid] = {"lot_id": lid, "houjin_id": lot.get("shoyuu_houjin_id"), "kyoten_id": s.kyoten,
+                        "hinmoku_id": lot.get("hinmoku_id"), "tani": lot.get("tani"), "koutei_group_cd": key[4],
+                        "koutei_cd": key[5], "koutei_group_step_id": s.step, "done": s.done, "born": s.born,
+                        "bal": s.bal, "transit": s.transit, "de": s.de, "zenkikan": zen}
+        return out
+
+    pending = sorted(toraeru)
+    toraeta: dict[datetime, dict] = {}
     for t, _phase, _n, kind, r in items:
+        while pending and t >= pending[0]:
+            T = pending.pop(0)
+            toraeta[T] = joutai(T)
         if kind in ("jisseki", "oya", "uke"):
             lid = r["lot_id"]
             s = s_of(lid)
@@ -309,13 +521,15 @@ async def _ukeharai_events(db: Database, *, houjin_id: int | None = None) -> lis
             mae = row(lid, s)
             s.kyoten = r["idou_saki_kyoten_id"]
             s.transit = q
-            emit(mae, "IDOU_DE", -q, t, parse_ts(r["touroku_nichiji"]), lid, aite_kyoten_id=r["idou_saki_kyoten_id"],
-                 saki_key=row(lid, s), koutei_group_step_id=None if s.done else s.step, **src)
+            s.de = emit(mae, "IDOU_DE", -q, t, parse_ts(r["touroku_nichiji"]), lid,
+                        aite_kyoten_id=r["idou_saki_kyoten_id"], saki_key=row(lid, s),
+                        koutei_group_step_id=None if s.done else s.step, **src)
         elif kind == "touchaku":
             lid = r["lot_id"]
             s = s_of(lid)
             q = s.transit if s.transit is not None else Decimal(0)
             s.transit = None
+            s.de = None
             s.kyoten = r["idou_saki_kyoten_id"]
             emit(row(lid, s), "IDOU_IRI", q, t, parse_ts(r["koushin_nichiji"] or r["touroku_nichiji"]), lid,
                  aite_kyoten_id=r["idou_moto_kyoten_id"], koutei_group_step_id=None if s.done else s.step,
@@ -338,7 +552,9 @@ async def _ukeharai_events(db: Database, *, houjin_id: int | None = None) -> lis
                         hasseimoto_no=last["koutei_jisseki_no"] or label("JISHOU_KBN", last["jishou_kbn"]),
                         koutei_jisseki_id=last["koutei_jisseki_id"], koutei_jisseki_no=last["koutei_jisseki_no"],
                         jishou_kbn=last["jishou_kbn"])
-    return events
+    for T in pending:
+        toraeta[T] = joutai(T)
+    return {"events": events, "kiten_zan": d["kiten_zan"], "kiten_de": d["kiten_de"], "toraeta": toraeta}
 
 
 def _seni(s: _St, r: dict, is_ng: bool) -> None:
@@ -378,11 +594,13 @@ def _kikan(kaishi, shuuryou) -> tuple[str, str]:
     return a, b
 
 
-def _shuukei(events: list[dict], kaishi: str, shuuryou: str, tz: dict) -> dict[tuple, dict]:
+def _shuukei(events: list[dict], kaishi: str, shuuryou: str, tz: dict, kiten_zan: dict | None = None,
+             kiten_de: list | tuple = ()) -> dict[tuple, dict]:
     """イベントを行×列に集計する（期首＝開始日より前の累計、受払＝期間内、輸送中＝終了日の終わりに輸送中の数量）。
 
-    tz＝{拠点ID: タイムゾーン}。戻り値: {行のキー: {'KISHU': Decimal, 列キー: Decimal（払は正の数）, …, 'KIMATSU',
-    'YUSOUCHUU', 'ugoki': bool（期間内のイベントがある）}}
+    tz＝{拠点ID: タイムゾーン}。kiten_zan・kiten_de＝起点から作ったイベントのとき、起点の行ごとの数量（期首に足す）と
+    起点で輸送中のロットの移動出（輸送中だけに使う）。戻り値: {行のキー: {'KISHU': Decimal, 列キー: Decimal（払は正の数）, …,
+    'KIMATSU', 'YUSOUCHUU', 'ugoki': bool（期間内のイベントがある）}}
     """
     out: dict[tuple, dict] = {}
 
@@ -392,6 +610,12 @@ def _shuukei(events: list[dict], kaishi: str, shuuryou: str, tz: dict) -> dict[t
             out[key]["ugoki"] = False
         return out[key]
 
+    for k, q in (kiten_zan or {}).items():
+        acc(k)["KISHU"] += q
+    for e in kiten_de:
+        t1 = e["touchaku_nichiji"]
+        if t1 is None or _hizuke(t1, tz.get(e["aite_kyoten_id"])) > shuuryou:
+            acc(e["saki_key"])["YUSOUCHUU"] += -e["suuryou"]
     for e in events:
         h = _hizuke(e["hassei_nichiji"], tz.get(e["kyoten_id"]))
         if h > shuuryou:
@@ -457,13 +681,38 @@ async def _houjin_id(db: Database, houjin_cd: str | None) -> int | None:
 _KEY_COLS = ("houjin_cd", "kyoten_cd", "itm_cd", "sub1", "sub2", "sub3", "tani", "koutei_group_cd", "koutei_cd")
 
 
+def _mae_tsuki(nengetsu: str) -> str:
+    y, m = int(nengetsu[:4]), int(nengetsu[5:7]) - 1
+    return f"{y - (m < 1):04d}-{(m - 1) % 12 + 1:02d}"
+
+
+async def _events_kikan(db: Database, houjin_id: int | None, kaishi: str) -> dict:
+    """開始日 kaishi より前を起点（その前の月までに締めた最も新しい締めの状態）でまとめられる法人は起点から、ほかは
+    全期間からイベントを作る（DESIGN_NOTES 144）。houjin_id＝None は全法人（起点を使える法人があれば法人ごとに作って足す）。
+    戻り値: _shori と同じ（events・kiten_zan・kiten_de）"""
+    made = _mae_tsuki(kaishi[:7])
+    hs = [houjin_id] if houjin_id is not None else (
+        [r["houjin_id"] for r in await db.query("SELECT houjin_id FROM M_HOUJIN ORDER BY houjin_id")] if _KITEN else [])
+    kitens = {h: await _kiten(db, h, made) for h in hs}
+    if houjin_id is None and not any(kitens.values()):
+        return await _shori(db)
+    out = {"events": [], "kiten_zan": {}, "kiten_de": []}
+    for h in hs:
+        r = await _shori(db, houjin_id=h, kiten=kitens[h])
+        out["events"] += r["events"]
+        out["kiten_zan"].update(r["kiten_zan"])
+        out["kiten_de"] += r["kiten_de"]
+    return out
+
+
 async def _hyou(db: Database, *, houjin_cd, kyoten_cd, itm_cd, kaishi, shuuryou) -> dict:
     """ukeharai_hyou・ukeharai_csv の共通部分。rows の各行に内部の行のキー（'_key'）も持たせる。"""
     a, b = _kikan(kaishi, shuuryou)
-    events = await _ukeharai_events(db, houjin_id=await _houjin_id(db, houjin_cd))
+    r = await _events_kikan(db, await _houjin_id(db, houjin_cd), a)
+    events = r["events"]
     m = await _meishou(db)
     tz = {k: v["timezone"] for k, v in m["kyoten"].items()}
-    agg = _shuukei(events, a, b, tz)
+    agg = _shuukei(events, a, b, tz, r["kiten_zan"], r["kiten_de"])
     rows = []
     for key, v in agg.items():
         if not (v["ugoki"] or v["KISHU"] != 0 or v["YUSOUCHUU"] != 0):
@@ -573,19 +822,22 @@ async def ukeharai_meisai(db: Database, *, kyoten_cd: str, itm_cd: str, sub1: st
     a, b = _kikan(kaishi, shuuryou)
     key, k = await _meisai_key(db, **kw)
     hj = key[0]
-    events = await _ukeharai_events(db, houjin_id=hj)
+    ev = await _events_kikan(db, hj, a)
+    events = ev["events"]
     m = await _meishou(db)
     tz = {kid: v["timezone"] for kid, v in m["kyoten"].items()}
-    v = _shuukei(events, a, b, tz).get(key) or {"KISHU": Decimal(0), "KIMATSU": Decimal(0), "YUSOUCHUU": Decimal(0)}
+    v = _shuukei(events, a, b, tz, ev["kiten_zan"], ev["kiten_de"]).get(key) or {
+        "KISHU": Decimal(0), "KIMATSU": Decimal(0), "YUSOUCHUU": Decimal(0)}
     zan = v["KISHU"]
     meisai, yusou = [], []
+    for e in sorted((x for x in list(ev["kiten_de"]) + events if x["retsu_cd"] == "IDOU_DE" and x["saki_key"] == key),
+                    key=lambda x: (x["hassei_nichiji"], x["idou_denpyou_id"])):
+        t1 = e["touchaku_nichiji"]
+        if _hizuke(e["hassei_nichiji"], tz.get(e["kyoten_id"])) <= b and (
+                t1 is None or _hizuke(t1, tz.get(key[1])) > b):
+            yusou.append({"idou_denpyou_no": e["hasseimoto_no"], "genpinhyo_no": e["genpinhyo_no"],
+                          "suuryou": -e["suuryou"], "shuppatsu_nichiji": e["hassei_nichiji"].isoformat()})
     for e in events:
-        if e["retsu_cd"] == "IDOU_DE" and e["saki_key"] == key:
-            t1 = e["touchaku_nichiji"]
-            if _hizuke(e["hassei_nichiji"], tz.get(e["kyoten_id"])) <= b and (
-                    t1 is None or _hizuke(t1, tz.get(key[1])) > b):
-                yusou.append({"idou_denpyou_no": e["hasseimoto_no"], "genpinhyo_no": e["genpinhyo_no"],
-                              "suuryou": -e["suuryou"], "shuppatsu_nichiji": e["hassei_nichiji"].isoformat()})
         if e["key"] != key:
             continue
         h = _hizuke(e["hassei_nichiji"], k["timezone"])

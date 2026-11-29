@@ -189,6 +189,8 @@ MESSAGES: dict[str, dict] = {
     # ---- 原価：単価・賃率・月次締め（services/genka.py） ----
     "TANKA_FUSEI": {"text": "単価が正しくありません（{tanka}）。0以上の数を入れてください。"},
     "TANKA_SHIME_ZUMI": {"text": "受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。"},
+    "TANKA_MASTER_SHIME_ZUMI": {"text": "{taishou}の有効開始日 {tekiyou_kaishi_bi} は月次締めが済んだ {nengetsu} 以前のため、"
+                                        "登録・変更・削除できません。有効開始日を {tsugi} 以後にした行を足してください。"},
     "NENGETSU_FUSEI": {"text": "月が正しくありません（{nengetsu}）。年-月（例 2026-11）で入れてください。"},
     "KINGAKU_KIKAN": {"text": "金額は1か月ごとに出します（{kaishi}〜{shuuryou}）。期間を月の初日から末日にしてください。"},
     "SHIME_ZUMI": {"text": "法人 {houjin_cd} の {nengetsu} は月次締めが済んでいます（締め戻しはできません）。"},

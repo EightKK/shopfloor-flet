@@ -410,7 +410,10 @@ async def test_shime_kake(db):
     await genka.ukeire_tanka_shuusei(db, "suzuki", u, None)
     cid = (await db.query("SELECT chinritsu_id FROM M_CHINRITSU c JOIN M_SAGYOUKU s ON s.sagyouku_id = c.sagyouku_id "
                           "WHERE s.sagyouku_cd = 'AS1'"))[0]["chinritsu_id"]
-    await hoshu.hoshu_sakujo(db, "suzuki", "M_CHINRITSU", cid)
+    with pytest.raises(GyoumuError) as e:     # 有効開始日 4/1 は締めた 10月以前なのでマスタ保守では消せない
+        await hoshu.hoshu_sakujo(db, "suzuki", "M_CHINRITSU", cid)
+    assert e.value.code == "TANKA_MASTER_SHIME_ZUMI"
+    await db.execute("UPDATE M_CHINRITSU SET sakujo_flg = 1 WHERE chinritsu_id = $1", [cid])
     h = await _hyou(db, "B")
     codes = [w["code"] for w in h["keikoku"]]
     assert "GENKA_TANKA_NASHI" in codes and "GENKA_CHINRITSU_NASHI" in codes

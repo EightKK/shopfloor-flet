@@ -18,6 +18,7 @@ from decimal import Decimal, InvalidOperation
 
 from genpin.db.base import D, Database, DatabaseError, insert, one, pk_column, update
 from genpin.docs_data.tables import TABLES as _TABLES
+from . import genka
 from .errors import GyoumuError
 from .torikomi import write_csv
 
@@ -377,6 +378,7 @@ async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int 
             raise GyoumuError("HOSHU_HISSU", koumoku=c["jp"])
     await _han_kenshou(db, table, vals, row)
     await _genka_kenshou(db, table, meta, merged)
+    await genka.tanka_master_kakunin(db, table, row, merged)
     if row is not None:
         old = await _han_oya(db, table, {}, row)
         new = await _han_oya(db, table, vals, None)
@@ -414,6 +416,7 @@ async def hoshu_sakujo(db: Database, user: str, table: str, row_id: int) -> dict
         if not row:
             raise GyoumuError("MASTER_NASHI", taishou=meta["jp"], cd=row_id)
         await _han_kenshou(db, table, {}, row)
+        await genka.tanka_master_kakunin(db, table, row, None)
         ref = f"{table}.{meta['pk'].upper()}"
         found = []
         for t in _T.values():

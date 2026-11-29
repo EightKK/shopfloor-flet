@@ -58,7 +58,7 @@ async def test_shiire_tanka_hikiate(db):
     assert (await t(hinmoku_id=mat31, tani="m", hizuke="2026-11-20"))["tanka"] == D("45")
     # m の行を消すと、巻（1巻＝100m）の単価から換算する
     m_id = await _id(db, "SELECT shiire_tanka_id AS id FROM M_SHIIRE_TANKA WHERE hinmoku_id = $1 AND tani = 'm'", [mat31])
-    await hoshu.hoshu_sakujo(db, "suzuki", "M_SHIIRE_TANKA", m_id)
+    await db.execute("UPDATE M_SHIIRE_TANKA SET sakujo_flg = 1 WHERE shiire_tanka_id = $1", [m_id])   # 締めた月に効くので SQL で
     r = await t(hinmoku_id=mat31, tani="m", hizuke="2026-11-20")
     assert r["tanka"] == D("42") and r["kansan"] and r["moto_tani"] == "巻"
     assert await t(hinmoku_id=mat31, tani="kg", hizuke="2026-11-20") is None   # 換算の無い単位
@@ -222,10 +222,12 @@ async def test_upgrade_adds_genka(db):
     ix = """SELECT indexname, indexdef FROM pg_indexes
              WHERE tablename IN ('m_shiire_tanka', 'm_chinritsu', 't_getsuji_shime', 't_getsuji_shime_meisai') ORDER BY 1"""
     before = (await db.query(sql), await db.query(ck), await db.query(ix))
-    await db.exec_script("""DROP TABLE T_GETSUJI_SHIME_MEISAI; DROP TABLE T_GETSUJI_SHIME; DROP TABLE M_CHINRITSU;
+    await db.exec_script("""DROP TABLE T_GETSUJI_SHIME_LOT; DROP TABLE T_GETSUJI_SHIME_MEISAI; DROP TABLE T_GETSUJI_SHIME;
+                            DROP TABLE M_CHINRITSU;
                             DROP TABLE M_SHIIRE_TANKA; ALTER TABLE T_UKEIRE DROP COLUMN UKEIRE_TANKA;""")
     done = await migrate.upgrade(db)
-    assert {"t_ukeire.ukeire_tanka", "m_shiire_tanka.shiire_tanka_id", "t_getsuji_shime.getsuji_shime_id"} <= set(done)
+    assert {"t_ukeire.ukeire_tanka", "m_shiire_tanka.shiire_tanka_id", "t_getsuji_shime.getsuji_shime_id",
+            "t_getsuji_shime_lot.getsuji_shime_lot_id"} <= set(done)
     assert (await db.query(sql), await db.query(ck), await db.query(ix)) == before
     assert len(await db.query("SELECT 1 FROM M_SHIIRE_TANKA")) == len(SHIIRE_TANKA)
     assert len(await db.query("SELECT 1 FROM M_CHINRITSU")) == len(CHINRITSU)

@@ -5,10 +5,13 @@
 - マスタの一覧・登録・変更・論理削除はマスタ保守（services/hoshu.py の表「原価」）で行う。
 - 受入単価（T_UKEIRE.UKEIRE_TANKA）は受入のとき（idou.ukeire）に入れる。省略時は仕入単価マスタの値、それも無ければ NULL。
 - 締めた月（T_GETSUJI_SHIME）に入った受入の単価は直せない。締めの表が空なら常に直せる。
-判断は docs/DESIGN_NOTES.md 97〜101。
+- 仕入単価・賃率のマスタは、有効開始日がその法人の最後に締めた月の末日以前になる登録・変更・削除を止める
+  （tanka_master_kakunin。マスタ保守の保存・削除・一括取込が呼ぶ）。
+判断は docs/DESIGN_NOTES.md 97〜101・148。
 """
 from __future__ import annotations
 
+import calendar
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -215,3 +218,40 @@ async def ukeire_tanka_shuusei(db: Database, user: str, ukeire_no: str, tanka) -
             raise GyoumuError("TANKA_SHIME_ZUMI", ukeire_no=ukeire_no, nengetsu=s["shime_nengetsu"])
         await update(db, "T_UKEIRE", u["ukeire_id"], {"ukeire_tanka": t}, user, S_UKEIRE_TANKA)
     return {"ukeire_no": ukeire_no, "ukeire_tanka": t, "mae_tanka": u["ukeire_tanka"]}
+
+
+# ---------------------------------------------------------------------------
+# 締めた期間に効くマスタの変更を止める（DESIGN_NOTES 148）
+# ---------------------------------------------------------------------------
+TANKA_MASTER = {"M_SHIIRE_TANKA": "仕入単価", "M_CHINRITSU": "賃率"}
+
+
+async def saigo_shime(db: Database, houjin_id: int) -> dict | None:
+    """法人の最後に締めた月。{'nengetsu','matsubi'（その月の末日 'YYYY-MM-DD'。拠点の暦）,'tsugi_shonichi'（次の月の1日）} か None。"""
+    r = await one(db, """SELECT shime_nengetsu FROM T_GETSUJI_SHIME WHERE houjin_id = $1 AND sakujo_flg = 0
+                          ORDER BY shime_nengetsu DESC LIMIT 1""", [houjin_id])
+    if not r:
+        return None
+    m = r["shime_nengetsu"]
+    y, mo = int(m[:4]), int(m[5:7])
+    ny, nm = (y + 1, 1) if mo == 12 else (y, mo + 1)
+    return {"nengetsu": m, "matsubi": f"{m}-{calendar.monthrange(y, mo)[1]:02d}", "tsugi_shonichi": f"{ny:04d}-{nm:02d}-01"}
+
+
+async def tanka_master_kakunin(db: Database, table: str, mae: dict | None, ato: dict | None) -> None:
+    """仕入単価（M_SHIIRE_TANKA）・賃率（M_CHINRITSU）の登録・変更・論理削除の前に呼ぶ。変更前の行（mae。登録は None）か
+    変更後の行（ato。削除は None）の有効開始日が、その行の法人の最後に締めた月の末日以前なら止める。締めた月の単価・賃率が
+    変わると、締めた月の明細（kingaku_meisai。保存した単価と今のマスタで作り直す）が保存値と合わなくなるため。
+    ほかの表は何もしない。
+    例外: TANKA_MASTER_SHIME_ZUMI（ERROR。有効開始日を次の月の1日以後にした行を足すよう案内する）
+    """
+    if table not in TANKA_MASTER:
+        return
+    for v in (mae, ato):
+        if not v or not v.get("houjin_id") or v.get("tekiyou_kaishi_bi") in (None, ""):
+            continue
+        s = await saigo_shime(db, int(v["houjin_id"]))
+        bi = _hizuke(v["tekiyou_kaishi_bi"], None)
+        if s and bi <= s["matsubi"]:
+            raise GyoumuError("TANKA_MASTER_SHIME_ZUMI", taishou=TANKA_MASTER[table], tekiyou_kaishi_bi=bi,
+                              nengetsu=s["nengetsu"], tsugi=s["tsugi_shonichi"])

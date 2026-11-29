@@ -133,6 +133,12 @@ async def _seed_juchu(db: Database) -> None:
     await seed_juchu_master(db)
 
 
+async def _shime_lot(db: Database) -> None:
+    """月次締めロットの表を足した DB に、締めてある月ごとの起点（ロットの状態）を作る（DESIGN_NOTES 147）。"""
+    from genpin.services.genka_keisan import shime_lot_saisakusei
+    await shime_lot_saisakusei(db)
+
+
 def code_sql(*shubetsu: str) -> str:
     """codes.py のコード種別の M_CODE の行を足す SQL（すでにある行は足さない）。区分を足した表・制約の移行に使う。"""
     from genpin.schema.codes import CODES
@@ -242,6 +248,8 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
     ("t_juchu", "juchu_id", schema_ddl("M_HANBAI_TANKA", "T_JUCHU", "T_JUCHU_MEISAI", "T_JUCHU_HIKIATE")
      + code_sql("JUCHUSAKI_KBN", "T_JUCHU.JOUTAI_KBN", "T_JUCHU_MEISAI.JOUTAI_KBN", "T_JUCHU_HIKIATE.JOUTAI_KBN",
                 "JUCHU_SHINCHOKU"), _seed_juchu),
+    # 月次締めロット（締めの起点のロットの状態。DESIGN_NOTES 143〜）。締めてある月の分は作り直す
+    ("t_getsuji_shime_lot", "getsuji_shime_lot_id", schema_ddl("T_GETSUJI_SHIME_LOT"), _shime_lot),
 ]
 
 

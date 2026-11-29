@@ -9,7 +9,9 @@
 - 金額は受払の1行ごとに通貨の桁（genka.tsuuka_keta）で丸め、期末＝期首＋受−払±調整（端数は期末に残る）。
 - 取引の月は genka.shime_zumi と同じ規則（締め日時より後に登録された取引は次の締めていない月）。
 - 締めは古い月から順。締めた月の金額は T_GETSUJI_SHIME_MEISAI から読み、後の取引で変わらない。
-判断は docs/DESIGN_NOTES.md 108〜117。
+- 締めのときにロットの状態（T_GETSUJI_SHIME_LOT）も保存し、締めより後の月はそれと締めの明細を起点に、起点より後の
+  受払・遷移・移動だけを読んで計算する（結果は全期間から計算したものと同じ）。
+判断は docs/DESIGN_NOTES.md 108〜117・143〜147。
 """
 from __future__ import annotations
 
@@ -131,8 +133,12 @@ def _wariate_month(ctx: _Ctx, e: dict) -> str:
     return m0
 
 
-async def _ctx(db: Database, houjin_id: int, kari_shime: tuple | None = None) -> _Ctx:
-    """kari_shime＝(月, 締め日時)：締めの実行中に、その締めがあるものとして取引の月を決める。"""
+async def _ctx(db: Database, houjin_id: int, kari_shime: tuple | None = None, nengetsu: str | None = None,
+               toraeru: tuple | list = ()) -> _Ctx:
+    """kari_shime＝(月, 締め日時)：締めの実行中に、その締めがあるものとして取引の月を決める。
+    nengetsu＝求める月：その前の月までに締めがあれば、最も新しい締めの起点（月次締めロット）から、それより後の受払・
+    遷移・移動だけを読んで作る（DESIGN_NOTES 144。nengetsu の月と、その後の月の結果は全期間から作ったものと同じ）。
+    toraeru＝[日時]：その日時のロットの状態も取る（ctx.toraeta。月次締めで保存する）。"""
     c = _Ctx()
     c.houjin = await one(db, "SELECT houjin_id, houjin_cd, houjin_mei, kinou_tsuuka_cd FROM M_HOUJIN WHERE houjin_id = $1",
                          [houjin_id])
@@ -148,7 +154,12 @@ async def _ctx(db: Database, houjin_id: int, kari_shime: tuple | None = None) ->
     c.wariate = [(x["shime_nengetsu"], x["shime_nichiji"]) for x in c.closes]
     if kari_shime:
         c.wariate.append(kari_shime)
-    events = await U._ukeharai_events(db, houjin_id=houjin_id)
+    mae = [x["shime_nengetsu"] for x in c.closes if nengetsu and x["shime_nengetsu"] < nengetsu]
+    kiten = await U._kiten(db, houjin_id, mae[-1]) if mae else None
+    c.kiten = kiten
+    sh = await U._shori(db, houjin_id=houjin_id, kiten=kiten, toraeru=toraeru)
+    events = sh["events"]
+    c.toraeta = sh["toraeta"]
     lots = {r["lot_id"]: r for r in await db.query(
         "SELECT lot_id, hinmoku_id, tani, genpinhyo_no, shoyuu_houjin_id FROM T_LOT WHERE shoyuu_houjin_id = $1", [houjin_id])}
     steps = {r["koutei_group_step_id"]: r for r in await db.query(
@@ -171,6 +182,14 @@ async def _ctx(db: Database, houjin_id: int, kari_shime: tuple | None = None) ->
     for e in events:
         if e["lot_henkan_id"] and e["retsu_cd"] in ("TOUNYUU", "SANSHUTSU", "BUNKATSU"):
             groups.setdefault(e["lot_henkan_id"], []).append(e)
+    # 工程実績（加工費）。起点から作るときは、起点より後に完了・取消したもの、締めの後に登録・変更したもの、イベントに出るもの
+    ev_j = U.int_array(sorted({e["koutei_jisseki_id"] for e in events if e["koutei_jisseki_id"]}))
+    shibori = "" if kiten is None else """
+              AND (j.kanryou_nichiji >= $2 OR GREATEST(j.touroku_nichiji, j.koushin_nichiji) > $3
+                   OR j.koutei_jisseki_id = ANY($4::bigint[])
+                   OR EXISTS (SELECT 1 FROM T_LOT_KOUTEI_RIREKI r WHERE r.koutei_jisseki_id = j.koutei_jisseki_id
+                                 AND r.jishou_kbn IN ('COMPLETE', 'CANCEL') AND r.sakujo_flg = 0
+                                 AND (r.hassei_nichiji >= $2 OR GREATEST(r.touroku_nichiji, r.koushin_nichiji) > $3)))"""
     jisseki = {r["koutei_jisseki_id"]: r for r in await db.query(
         """SELECT j.koutei_jisseki_id, j.koutei_jisseki_no, j.lot_id, j.koutei_group_step_id, j.jisshi_kyoten_id,
                   j.sagyouku_id, s.sagyouku_cd, j.kanryou_nichiji, j.joutai_kbn, j.koushin_nichiji,
@@ -178,19 +197,35 @@ async def _ctx(db: Database, houjin_id: int, kari_shime: tuple | None = None) ->
                              WHERE w.koutei_jisseki_id = j.koutei_jisseki_id AND w.sakujo_flg = 0), 0) AS fun
              FROM T_KOUTEI_JISSEKI j LEFT JOIN M_SAGYOUKU s ON s.sagyouku_id = j.sagyouku_id
             WHERE j.houjin_id = $1 AND j.kanryou_nichiji IS NOT NULL AND j.joutai_kbn IN ('DONE', 'CANCELLED')
-              AND j.sakujo_flg = 0 ORDER BY j.kanryou_nichiji, j.koutei_jisseki_id""", [houjin_id])}
+              AND j.sakujo_flg = 0""" + shibori + " ORDER BY j.kanryou_nichiji, j.koutei_jisseki_id",
+        [houjin_id] + ([] if kiten is None else [kiten["t"], kiten["snap"], ev_j]))}
+    jids = U.int_array(sorted(jisseki))
     targets: dict[int, list] = {}
     for r in await db.query("""SELECT x.koutei_jisseki_id, x.lot_id, x.suuryou FROM T_KOUTEI_JISSEKI_LOT x
-                                 JOIN T_KOUTEI_JISSEKI j ON j.koutei_jisseki_id = x.koutei_jisseki_id
-                                WHERE j.houjin_id = $1 AND x.yakuwari_kbn = 'TARGET' AND x.sakujo_flg = 0
-                                ORDER BY x.koutei_jisseki_lot_id""", [houjin_id]):
+                                WHERE x.koutei_jisseki_id = ANY($1::bigint[]) AND x.yakuwari_kbn = 'TARGET'
+                                  AND x.sakujo_flg = 0
+                                ORDER BY x.koutei_jisseki_lot_id""", [jids]):
         targets.setdefault(r["koutei_jisseki_id"], []).append(r)
     rireki: dict[tuple, dict] = {}
     for r in await db.query("""SELECT koutei_jisseki_id, jishou_kbn, max(hassei_nichiji) AS t, max(touroku_nichiji) AS tr
-                                 FROM T_LOT_KOUTEI_RIREKI WHERE houjin_id = $1 AND koutei_jisseki_id IS NOT NULL
+                                 FROM T_LOT_KOUTEI_RIREKI WHERE koutei_jisseki_id = ANY($1::bigint[])
                                   AND jishou_kbn IN ('COMPLETE', 'CANCEL') AND sakujo_flg = 0
-                                GROUP BY koutei_jisseki_id, jishou_kbn""", [houjin_id]):
+                                GROUP BY koutei_jisseki_id, jishou_kbn""", [jids]):
         rireki[(r["koutei_jisseki_id"], r["jishou_kbn"])] = r
+    if kiten is not None:
+        # 品目が変わった工程実績は、起点より前の変換（イベントに無い）も見る（全期間から作ったときと同じ判定。最初の変換）
+        for r in await db.query("""SELECT h.koutei_jisseki_id, h.lot_henkan_id FROM T_LOT_HENKAN h
+                                     JOIN T_LOT_UKEHARAI u ON u.hasseimoto_shubetsu_kbn = 'LOT_HENKAN'
+                                      AND u.hasseimoto_id = h.lot_henkan_id AND u.sakujo_flg = 0
+                                    WHERE h.koutei_jisseki_id = ANY($1::bigint[]) AND u.shoyuu_houjin_id = $2
+                                      AND h.henkan_shubetsu_kbn NOT IN ('SPLIT', 'MERGE')
+                                      AND h.torikeshi_taishou_lot_henkan_id IS NULL
+                                      AND u.ukeharai_kbn = 'OUTPUT' AND u.zougen_suuryou <> 0
+                                    GROUP BY h.koutei_jisseki_id, h.lot_henkan_id
+                                    ORDER BY min(u.hassei_nichiji), min(u.lot_ukeharai_id)""",
+                                 [U.int_array(sorted(set(jisseki) | {e["koutei_jisseki_id"] for e in events
+                                                                     if e["koutei_jisseki_id"]})), houjin_id]):
+            c.henka_j.setdefault(r["koutei_jisseki_id"], r["lot_henkan_id"])
 
     def step_key(j: dict, lot_id: int) -> tuple:
         lot = lots.get(lot_id) or {}
@@ -272,6 +307,9 @@ async def _ctx(db: Database, houjin_id: int, kari_shime: tuple | None = None) ->
         e.setdefault("keikoku", None)
     c.events = sorted(events + gen, key=lambda e: (e["hassei_nichiji"], e["seq"]))
     c.by_seq = {e["seq"]: e for e in c.events}
+    for e in sh["kiten_de"]:     # 起点で輸送中のロットの移動出（取引の月は締めたときに決めた月）
+        c.idou_de[e["idou_denpyou_id"]] = e
+        c.month[e["seq"]] = e["yusou_nengetsu"] or _wariate_month(c, e)
     for e in c.events:
         if e["retsu_cd"] == "IDOU_DE":
             c.idou_de[e["idou_denpyou_id"]] = e
@@ -631,7 +669,7 @@ def _gyou(key: tuple, r: dict, m: dict, tsuuka: str, shisan: bool) -> dict:
 
 async def _kingaku(db: Database, houjin_id: int, nengetsu: str, m: dict | None = None) -> dict:
     """kingaku_hyou・ukeharai の金額の共通部分。rows（内部の行のキー '_key' つき、全行）と res（_kekka）を返す。"""
-    ctx = await _ctx(db, houjin_id)
+    ctx = await _ctx(db, houjin_id, nengetsu=nengetsu)
     res = _kekka(ctx, nengetsu)
     m = m or await U._meishou(db)
     tsuuka = res["shime"]["tsuuka_cd"] if res["shime"] else ctx.houjin["kinou_tsuuka_cd"]
@@ -719,8 +757,8 @@ async def kingaku_meisai(db: Database, *, kyoten_cd: str, itm_cd: str, sub1: str
 
     取引の月（DESIGN_NOTES 114）で月 nengetsu に入る受払を時系列で出す。加工費（数量0・金額だけ）と、
     部材だけを使った加工の産出（数量0・投入した部材の金額）も行として出す。
-    締めた月は保存した平均単価で1行ごとの金額を再現する（期首・期末・列の合計は保存値。締めた後に賃率のマスタを
-    直していると、加工費・産出の行の和が保存値と違うことがある）。
+    締めた月は保存した平均単価で1行ごとの金額を再現する（期首・期末・列の合計は保存値。締めた期間に効く単価・賃率は
+    変えられないので（genka.tanka_master_kakunin）、明細の和は保存値と一致する。SQL で直接マスタを直したときは除く）。
     戻り値: {'key','nengetsu','shisan','tsuuka_cd','heikin_tanka','kishu_zan','kimatsu_zan','yusouchuu',
              'kishu_kingaku','kimatsu_kingaku','yusouchuu_kingaku','keikoku',
              'meisai': [ukeharai.ukeharai_meisai の meisai の項目 ＋ 'kingaku'（±）,'kingaku_zandaka','kingaku_nomi'（数量0の行）]}
@@ -806,14 +844,16 @@ async def shime_joutai(db: Database, houjin_cd: str | None = None) -> list[dict]
 
 
 async def getsuji_shime(db: Database, user: str, houjin_cd: str, nengetsu: str) -> dict:
-    """月次締め（法人の全拠点をまとめて1か月）。総平均を計算して T_GETSUJI_SHIME と明細（行×区分の数量・金額・平均単価）を
-    保存する。締め戻しは無い。権限（原価 GENKA）は画面で確かめる。
+    """月次締め（法人の全拠点をまとめて1か月）。総平均を計算して T_GETSUJI_SHIME と明細（行×区分の数量・金額・平均単価）、
+    月の終わり（起点の日時）のロットの状態（T_GETSUJI_SHIME_LOT。次の月からの計算の起点）を保存する。締め戻しは無い。
+    権限（原価 GENKA）は画面で確かめる。
 
     明細の区分（RETSU_CD）は受払表の列（ukeharai.RETSU）：期首（KISHU）・期末（KIMATSU）は行ごとに必ず、ほかの列は
     数量か金額が0でないものだけ。数量・金額は受払表の列の値（払も正の数）。平均単価は同じ行に同じ値（決まらなければ空）。
     締め日時より前に登録された、その月までの取引（前の締めに入ったものを除く）が入る（DESIGN_NOTES 114）。
     戻り値: {'houjin_cd','nengetsu','getsuji_shime_id','shime_nichiji'（ISO）,'tsuuka_cd','gyou_suu'（行の数）,
-             'meisai_suu'（明細の行の数）,'kimatsu_kingaku'（期末金額の合計）,'keikoku'（止めない警告。平均単価が決まらない行）}
+             'meisai_suu'（明細の行の数）,'lot_suu'（月次締めロットの行の数）,'kimatsu_kingaku'（期末金額の合計）,
+             'keikoku'（止めない警告。平均単価が決まらない行）}
     例外: NENGETSU_FUSEI、MASTER_NASHI、SHIME_ZUMI（締めてある）、SHIME_JUNBAN（前の月が締まっていない／最初の締めより前の
           月に取引がある）、SHIME_TOUGETSU（拠点の今日を含む月かその後）、SHIME_KAKE（単価・賃率の欠け、収束しない）
     """
@@ -837,7 +877,8 @@ async def getsuji_shime(db: Database, user: str, houjin_cd: str, nengetsu: str) 
             kcd = next(k for k, m in await _kyou_nengetsu(db, hid) if nengetsu >= m)
             raise GyoumuError("SHIME_TOUGETSU", nengetsu=nengetsu, kyoten_cd=kcd)
         now = utcnow()
-        ctx = await _ctx(db, hid, kari_shime=(nengetsu, now))
+        T = U.kiten_nichiji(nengetsu)
+        ctx = await _ctx(db, hid, kari_shime=(nengetsu, now), nengetsu=nengetsu, toraeru=[T])
         res = _kekka(ctx, nengetsu)
         tomeru = [w for w in res["keikoku"] if w["code"] in SHIME_TOMERU]
         if tomeru:
@@ -858,21 +899,79 @@ async def getsuji_shime(db: Database, user: str, houjin_cd: str, nengetsu: str) 
             for cd in U.RETSU_BY_CD:
                 if cd in ("KISHU", "KIMATSU") or r["q"][cd] != 0 or r["a"][cd] != 0:
                     vals.append([sid, key[1], key[2], key[3], key[4], key[5], cd, r["q"][cd], r["a"][cd], r["p"]])
-        com = common_insert_values(user, S_SHIME, now)
         cols = ["getsuji_shime_id", "kyoten_id", "hinmoku_id", "tani", "koutei_group_cd", "koutei_cd", "retsu_cd",
-                "suuryou", "kingaku", "heikin_tanka"] + list(com)
-        for i in range(0, len(vals), 100):
-            chunk = vals[i:i + 100]
-            ph, params = [], []
-            for v in chunk:
-                row = v + list(com.values())
-                ph.append("(" + ", ".join(f"${len(params) + j + 1}" for j in range(len(row))) + ")")
-                params += row
-            await db.execute(f"INSERT INTO T_GETSUJI_SHIME_MEISAI ({', '.join(cols)}) VALUES {', '.join(ph)}", params)
+                "suuryou", "kingaku", "heikin_tanka"]
+        await _matome_insert(db, "T_GETSUJI_SHIME_MEISAI", cols, vals, user, S_SHIME, now)
+        lot_suu = await _shime_lot_hozon(db, ctx, sid, ctx.toraeta[T], user, S_SHIME, now)
     m = await U._meishou(db)
     return {"houjin_cd": houjin_cd, "nengetsu": nengetsu, "getsuji_shime_id": sid, "shime_nichiji": iso_utc(now),
-            "tsuuka_cd": h["kinou_tsuuka_cd"], "gyou_suu": gyou, "meisai_suu": len(vals), "kimatsu_kingaku": total,
-            "keikoku": [_out_keikoku(w, m) for w in res["keikoku"]]}
+            "tsuuka_cd": h["kinou_tsuuka_cd"], "gyou_suu": gyou, "meisai_suu": len(vals), "lot_suu": lot_suu,
+            "kimatsu_kingaku": total, "keikoku": [_out_keikoku(w, m) for w in res["keikoku"]]}
+
+
+async def _matome_insert(db: Database, table: str, cols: list[str], vals: list[list], user: str, shori: str,
+                         now: datetime) -> None:
+    """100行ずつまとめて INSERT する（共通列は同じ値）。"""
+    com = common_insert_values(user, shori, now)
+    cols = cols + list(com)
+    for i in range(0, len(vals), 100):
+        ph, params = [], []
+        for v in vals[i:i + 100]:
+            row = v + list(com.values())
+            ph.append("(" + ", ".join(f"${len(params) + j + 1}" for j in range(len(row))) + ")")
+            params += row
+        await db.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES {', '.join(ph)}", params)
+
+
+async def _shime_lot_hozon(db: Database, ctx: _Ctx, sid: int, joutai: dict, user: str, shori: str,
+                           now: datetime) -> int:
+    """締めの起点のロットの状態（ukeharai._shori の toraeta の1つ）を T_GETSUJI_SHIME_LOT に入れる。行の数を返す。
+    輸送中のロットは移動出の行のキー（移動元の拠点・工程）と取引の月（輸送中の金額の評価に使う）も持つ。"""
+    cols = ["getsuji_shime_id", "houjin_id", "lot_id", "kyoten_id", "hinmoku_id", "tani", "koutei_group_cd", "koutei_cd",
+            "koutei_group_step_id", "koutei_shuuryou_flg", "ukeharai_ari_flg", "suuryou", "yusou_suuryou",
+            "idou_denpyou_id", "idou_moto_kyoten_id", "idou_moto_koutei_group_cd", "idou_moto_koutei_cd", "yusou_nengetsu",
+            "zenkikan_flg"]
+    vals = []
+    for lid, x in joutai.items():
+        de = x["de"]
+        zen = x["zenkikan"] or x["hinmoku_id"] is None
+        dm = None
+        if de is not None:
+            dm = de.get("yusou_nengetsu") if de.get("kiten") else ctx.month.get(de["seq"])
+            zen = zen or dm is None
+        vals.append([sid, x["houjin_id"] or ctx.houjin["houjin_id"], lid, x["kyoten_id"], x["hinmoku_id"], x["tani"] or "",
+                     x["koutei_group_cd"], x["koutei_cd"], x["koutei_group_step_id"], int(x["done"]), int(x["born"]),
+                     x["bal"], x["transit"], de["idou_denpyou_id"] if de else None, de["kyoten_id"] if de else None,
+                     de["koutei_group_cd"] if de else None, de["koutei_cd"] if de else None, dm, int(zen)])
+    if any(v[4] is None for v in vals):     # 品目の分からないロットは状態を持たない（全期間から再現される）
+        vals = [v for v in vals if v[4] is not None]
+    await _matome_insert(db, "T_GETSUJI_SHIME_LOT", cols, vals, user, shori, now)
+    return len(vals)
+
+
+S_SHIME_LOT = "MIGRATE.GETSUJI_SHIME_LOT"
+
+
+async def shime_lot_saisakusei(db: Database, user: str = "SYSTEM") -> int:
+    """月次締めロット（起点のロットの状態）を、締めてある月ごとに全期間から作り直す。月次締めロットの表が無かった版で
+    締めた DB の移行（migrate.UPGRADES）に使う。今ある月次締めロットは論理削除して作り直す。入れた行数を返す。
+
+    作り直した状態はその時点のデータから作る。締め日時より後に登録・変更された、起点より前の日時の取引があるロットは、
+    使うときに全期間から再現されるので（DESIGN_NOTES 145）、結果は全期間から作ったものと同じ。"""
+    n = 0
+    now = utcnow()
+    for h in await db.query("SELECT DISTINCT houjin_id FROM T_GETSUJI_SHIME WHERE sakujo_flg = 0 ORDER BY houjin_id"):
+        hid = h["houjin_id"]
+        closes = await db.query("SELECT getsuji_shime_id, shime_nengetsu FROM T_GETSUJI_SHIME WHERE houjin_id = $1 "
+                                "AND sakujo_flg = 0 ORDER BY shime_nengetsu", [hid])
+        ts = {c["getsuji_shime_id"]: U.kiten_nichiji(c["shime_nengetsu"]) for c in closes}
+        ctx = await _ctx(db, hid, toraeru=list(ts.values()))
+        for sid, t in ts.items():
+            await db.execute("UPDATE T_GETSUJI_SHIME_LOT SET sakujo_flg = 1, koushinsha = $2, koushin_shori = $3, "
+                             "koushin_nichiji = $4 WHERE getsuji_shime_id = $1 AND sakujo_flg = 0",
+                             [sid, user, S_SHIME_LOT, now])
+            n += await _shime_lot_hozon(db, ctx, sid, ctx.toraeta[t], user, S_SHIME_LOT, now)
+    return n
 
 
 def _kake_mei(w: dict) -> str:
