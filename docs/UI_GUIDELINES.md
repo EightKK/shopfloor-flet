@@ -19,7 +19,7 @@ Flet の API は記憶に頼らず、インストール済みの flet 1.1.4 の�
 ```python
 ROUTE = "/koutei-jisseki"          # ハッシュルート
 TITLE = "工程実績入力"
-GROUP = "実行"                      # 左ナビの見出し：実行／在庫・系譜／マスタ／設計／設定（None ならナビに出さない）
+GROUP = "実行"                      # 左ナビの見出し：実行／在庫・系譜／販売／マスタ／設計／設定（None ならナビに出さない）
 ORDER = 20                          # 見出し内の並び順
 ICON = ft.Icons.XXX
 TERMINAL = True                     # 任意：現場端末の画面（本文領域いっぱいに表示）

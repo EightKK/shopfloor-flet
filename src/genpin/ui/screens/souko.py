@@ -51,7 +51,7 @@ class Souko:
         self.tab = int(params["tab"]) if str(params.get("tab", "")).isdigit() and int(params["tab"]) < 3 else 0
         # 出荷準備
         self.junbi: list[dict] = []
-        self.sel: str | None = None
+        self.sel: str | None = params.get("no") if self.tab == 0 else None   # 受注の出荷準備から開く（DESIGN_NOTES 135）
         self.detail: dict | None = None
         self.new: dict | None = None
         self.err = None
@@ -238,7 +238,7 @@ class Souko:
             r = await self.guarded(lambda: souko.haibun_torikeshi(self.db, self.u["user_cd"], no))
             if r:
                 self.ctx.log("haibun-torikeshi", no)
-                self.ctx.notify(f"出荷 {no} の配分を取り消しました", "warn")
+                self.ctx.notify(f"出荷 {no} の配分を取り消しました" + C.jidou_kaijo_bun(r.get("jidou_kaijo")), "warn")
                 self.sel, self.detail, self.last = None, None, None
                 self.junbi = await souko.shukka_junbi_ichiran(self.db, self.kyoten)
                 self.draw()
@@ -250,7 +250,8 @@ class Souko:
         # 出荷番号と出荷先は1つの列に重ねる（左の区画は狭く、列を分けると出荷先が切れて読めない）
         t = C.SelTable([("出荷先・出荷番号", 5), ("品目", 3), ("ピッキング", 84, "right")], self.pick_junbi, key="sj")
         t.set_rows([[ft.Column([C.txt(r["saki_mei"] or "", T.FS_BODY, bold=True, max_lines=1),
-                                C.txt(f"{r['shukka_no']}" + (f"　参照 {r['gaibu_denpyou_no']}" if r["gaibu_denpyou_no"] else ""),
+                                C.txt(f"{r['shukka_no']}" + (f"　受注 {'、'.join(r['juchu_nos'])}" if r.get("juchu_nos") else
+                                                     (f"　参照 {r['gaibu_denpyou_no']}" if r["gaibu_denpyou_no"] else "")),
                                       T.FS_SMALL, color=T.SUB, max_lines=2)], spacing=0, tight=True),
                      C.txt(r["hinmoku"] or "", T.FS_SUB, max_lines=2),
                      C.txt(f"{r['picking_zumi']} / {r['lot_suu']}", T.FS_BODY, bold=True,
@@ -352,12 +353,15 @@ class Souko:
                        C.badge(f"ピッキング {d['picking_zumi']} / {d['lot_suu']}",
                                "ok" if d["picking_zumi"] == d["lot_suu"] else "warn")],
                       spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        juchu_nos = d.get("juchu_nos") or []
         info = C.txt(f"{dict(SAKI)[d['shukkasaki_kbn']]}　"
-                     f"{d['saki_mei'] or ''}" + (f"　参照 {d['gaibu_denpyou_no']}" if d["gaibu_denpyou_no"] else ""),
+                     f"{d['saki_mei'] or ''}" + (f"　受注 {'、'.join(juchu_nos)}" if juchu_nos else
+                                                 (f"　参照 {d['gaibu_denpyou_no']}" if d["gaibu_denpyou_no"] else "")),
                      T.FS_SUB, color=T.SUB)
         goukei = C.txt("　".join(f"{_hin(g)} {C.fmt_qty(g['suuryou'])} {g['tani']}" for g in d["goukei"]), T.FS_BODY)
         fiori = C.is_fiori()
-        ctrls: list[ft.Control] = [] if fiori else [head, info, goukei]
+        ctrls: list[ft.Control] = [] if fiori else [head, info, goukei] + (
+            [ft.Row(self.juchu_links(juchu_nos), spacing=8, wrap=True)] if self.juchu_links(juchu_nos) else [])
         if prep:
             nokori = d["lot_suu"] - d["picking_zumi"]
             ctrls.append(C.next_step(f"下のロットを置き場所から取り、現品票をスキャンしてください（あと {nokori}）" if nokori
@@ -387,7 +391,9 @@ class Souko:
                 tags=[C.badge(f"ピッキング {d['picking_zumi']} / {d['lot_suu']}",
                               "ok" if d["picking_zumi"] == d["lot_suu"] else "warn")],
                 attrs=[("出荷先", f"{dict(SAKI)[d['shukkasaki_kbn']]}　{d['saki_mei'] or ''}"),
-                       ("参照", d["gaibu_denpyou_no"] or "—"), ("品目と数量", goukei)])
+                       ("受注", "、".join(juchu_nos)) if juchu_nos else ("参照", d["gaibu_denpyou_no"] or "—"),
+                       ("品目と数量", goukei)],
+                actions=self.juchu_links(juchu_nos))
             body = ctrls + [C.obj_section("配分したロット", t.control, count=d["lot_suu"])]
             footer = C.footer_bar([
                 C.button("配分を取り消す", self.do_torikeshi, kind="danger", width=190, key="btn_torikeshi"),
@@ -401,6 +407,16 @@ class Souko:
                                  C.primary_button("出荷を確定", self.do_kakutei, width=220, key="btn_kakutei",
                                                   disabled=d["picking_zumi"] != d["lot_suu"])]))
         return ft.Column(ctrls, spacing=10, scroll=ft.ScrollMode.AUTO)
+
+    def juchu_links(self, juchu_nos: list) -> list[ft.Control]:
+        """受注から作った出荷：受注の画面へ戻るボタン（受注を開ける利用者だけ）。"""
+        m = next((x for x in getattr(self.ctx, "screens", None) or [] if getattr(x, "ROUTE", None) == "/juchu"), None)
+        if not juchu_nos or m is None or not self.ctx.can_open(m):
+            return []
+        return [C.button(f"受注 {no}", (lambda n=no: self.ctx.navigate("/juchu", no=n)), kind="text",
+                         icon=ft.Icons.RECEIPT_LONG_OUTLINED, height=44, size=T.FS_SUB, width=250,
+                         key=f"btn_juchu_{i}")
+                for i, no in enumerate(juchu_nos)]
 
     # ================================================================ 仕入先受入
     async def uk_choose(self, what: str):
@@ -650,7 +666,8 @@ class Souko:
                                    on_error=on_err)
             if r:
                 self.ctx.log("tana-kakutei", {"no": t["tanaoroshi_no"], "chousei": len(r["chousei"])})
-                self.ctx.notify(f"棚卸 {t['tanaoroshi_no']} を確定しました（調整 {len(r['chousei'])} 件）")
+                self.ctx.notify(f"棚卸 {t['tanaoroshi_no']} を確定しました（調整 {len(r['chousei'])} 件）"
+                                + C.jidou_kaijo_bun(r.get("jidou_kaijo")), "warn" if r.get("jidou_kaijo") else "info")
                 self.tana, self.count, self.tana_last = None, None, None
                 self.tana_list = await souko.tanaoroshi_ichiran(self.db, self.kyoten)
                 self.draw()

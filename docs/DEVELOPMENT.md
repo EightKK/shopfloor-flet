@@ -73,6 +73,7 @@ python tools/check_web.py narrow --width 960 --height 768
 python tools/check_web.py timing             # 起動（初回／2回目）と画面を開く時間
 python tools/check_web.py ticker             # 作業中の経過が1分ごとに進むこと
 python tools/check_web.py ukeharai           # 在庫照会の受払（数量・明細・金額・締めの帯・SAP Fiori風。--width 960 --height 768 でも）
+python tools/check_web.py juchu              # 受注（一覧→詳細→引当→出荷準備→倉庫・登録・取込・アラート・在庫照会・3テーマ。--width 960 --height 768 でも）
 python tools/check_web.py custom --script x.py   # x.py の run(ui) を動かす
 ```
 

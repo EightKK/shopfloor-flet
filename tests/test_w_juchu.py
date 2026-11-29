@@ -328,6 +328,7 @@ async def test_jidou_kaijo(db):
     # 廃棄：L4（J5 120）を廃棄 → J5 の引当を外す
     f = await hs.shochi_kettei(db, "yamada", L4, "SCRAP")
     assert f["lot"]["butsuri_joutai_kbn"] == "SCRAPPED"
+    assert [(x["juchu_no"], x["genpinhyo_no"], x["suuryou"]) for x in f["jidou_kaijo"]] == [(j5, L4, D(120))]
     g = _g(await juchu.juchu_shousai(db, j5))
     assert (g["hikiate_suu"], g["mi_hikiate_suu"]) == (D(30), D(270))
     # 廃棄は先に不適合を起票して保留にするので、保留の時点で外れる（理由は保留）
@@ -480,3 +481,22 @@ async def test_upgrade_adds_juchu(db):
     assert len(await db.query("SELECT 1 FROM M_USER WHERE login_id = 'watanabe'")) == 1   # 既にある利用者は足さない
     assert await migrate.upgrade(db) == []
     assert await db.query("SELECT 1 FROM pg_trigger WHERE tgname = 'tr_kansa_t_juchu_hikiate'")
+
+
+async def test_gamen_you_no_kaeri(db):
+    """画面が使う戻り値：受注先の候補の取引先ID（販売単価の初期値）、準備中の出荷の一覧の受注番号、
+    品質の操作（起票・検査不合格）の自動解除（DESIGN_NOTES 125・133）。"""
+    set_clock(jst(27, 12))
+    k = {x["torihikisaki_cd"]: x for x in await juchu.juchusaki_kouho(db, "JP1")}
+    hid = await _hin(db, "FG-9100")
+    assert (await juchu.hanbai_tanka(db, torihikisaki_id=k["T-CUST01"]["torihikisaki_id"], hinmoku_id=hid,
+                                     tani="個"))["tanka"] == D(450)
+    j3 = await _no(db, "C5001-PO-7730")
+    by = {x["shukka_no"]: x for x in await souko.shukka_junbi_ichiran(db, "JP1")}
+    assert sorted(len(x["juchu_nos"]) for x in by.values()) == [0, 1]
+    assert any(x["juchu_nos"] == [j3] for x in by.values())
+    j4 = await _no(db, "C5001-PO-7741")
+    r = await hs.futekigou_kihyou(db, "yamada", L3)
+    assert {x["juchu_no"] for x in r["jidou_kaijo"]} >= {j4}
+    r = await hs.futekigou_kihyou(db, "yamada", "JP1-0004821780")
+    assert r["jidou_kaijo"] == []

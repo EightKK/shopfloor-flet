@@ -1554,7 +1554,8 @@ async def rework_shiji(db: Database, user: str, genpinhyo_no: str, bikou: str | 
     品質状態を未判定に戻して戻り先ステップの待ちにする。
     記録: T_FUTEKIGOU（処置＝リワーク、処置決定）、T_LOT（戻り先・復帰先・現在ステップ・品質）、T_LOT_KOUTEI_RIREKI（リワーク戻し）
     起票済み（処置前）の不適合があればそれを処置決定にし、無ければ新しく作る。保留が残っていれば解除する。
-    戻り値: {'futekigou_no', 'lot': lot_summary, 'modorisaki': {'step_no','koutei_mei'}, 'fukkisaki': {'step_no','koutei_mei'}}
+    戻り値: {'futekigou_no', 'lot': lot_summary, 'modorisaki': {'step_no','koutei_mei'}, 'fukkisaki': {'step_no','koutei_mei'},
+             'jidou_kaijo': [..]（自動で外した受注の引当）}
     例外: REWORK_SENI_NASHI
     """
     async with db.transaction():
@@ -1592,13 +1593,13 @@ async def rework_shiji(db: Database, user: str, genpinhyo_no: str, bikou: str | 
             "hinshitsu_joutai_kbn": "PENDING", "shozai_hokan_basho_id": None}, user, S_REWORK)
         await add_rireki(db, user, S_REWORK, lot=lot, usage_id=to_u, step_id=to_s, jishou="REWORK",
                          kyoten_id=lot["shozai_kyoten_id"], now=now)
-        await H.seiri(db, user, S_REWORK, [lot["lot_id"]], "リワーク", now)
+        kaijo = await H.seiri(db, user, S_REWORK, [lot["lot_id"]], "リワーク", now)
         ms = await step_info(db, to_u, to_s)
         fs = await step_info(db, lot["genzai_bop_shiyou_kasho_id"], fukki)
         lot = await get_lot(db, lot_id=lot["lot_id"])
     return {"futekigou_no": fno, "lot": lot_summary(lot),
             "modorisaki": {"step_no": ms["step_no"], "koutei_mei": ms["koutei_mei"]},
-            "fukkisaki": {"step_no": fs["step_no"], "koutei_mei": fs["koutei_mei"]}}
+            "fukkisaki": {"step_no": fs["step_no"], "koutei_mei": fs["koutei_mei"]}, "jidou_kaijo": kaijo}
 
 
 async def kensa_kekka_touroku(db: Database, user: str, genpinhyo_no: str, koutei_cd: str, hantei_kbn: str, *,
@@ -1607,7 +1608,7 @@ async def kensa_kekka_touroku(db: Database, user: str, genpinhyo_no: str, koutei
 
     引数: hantei_kbn＝PASS/FAIL/COND、meisai＝[{'koumoku_no': int, 'sokuteichi': 数, 'hantei_kbn': 'OK'|'NG'}]
     検査規格はロットの品目×工程の最新版。
-    戻り値: {'kensa_kekka_no', 'kensa_kekka_id', 'lot': lot_summary}
+    戻り値: {'kensa_kekka_no', 'kensa_kekka_id', 'lot': lot_summary, 'jidou_kaijo': [..]（不合格で自動で外した受注の引当）}
     例外: KENSA_KIKAKU_NASHI
     """
     async with db.transaction():
@@ -1639,10 +1640,11 @@ async def kensa_kekka_touroku(db: Database, user: str, genpinhyo_no: str, koutei
                                                           "sokuteichi": m.get("sokuteichi"),
                                                           "hantei_kbn": m.get("hantei_kbn", "OK")}, user, S_KENSA)
         await update(db, "T_LOT", lot["lot_id"], {"hinshitsu_joutai_kbn": hantei_kbn}, user, S_KENSA)
+        kaijo = []
         if hantei_kbn == "FAIL":
-            await H.seiri(db, user, S_KENSA, [lot["lot_id"]], f"検査不合格（{no}）", now)
+            kaijo = await H.seiri(db, user, S_KENSA, [lot["lot_id"]], f"検査不合格（{no}）", now)
         lot = await get_lot(db, lot_id=lot["lot_id"])
-    return {"kensa_kekka_no": no, "kensa_kekka_id": kid, "lot": lot_summary(lot)}
+    return {"kensa_kekka_no": no, "kensa_kekka_id": kid, "lot": lot_summary(lot), "jidou_kaijo": kaijo}
 
 
 async def jisseki_shousai(db: Database, koutei_jisseki_id: int) -> dict:

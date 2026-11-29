@@ -204,16 +204,19 @@ async def hanbai_tanka(db: Database, *, torihikisaki_id: int, hinmoku_id: int, t
 async def juchusaki_kouho(db: Database, kyoten_cd: str) -> list[dict]:
     """受注先の候補（出荷拠点の法人の取引先のうち顧客とグループ会社）。
 
-    戻り値: [{'juchusaki_kbn','torihikisaki_cd','torihikisaki_mei','aite_houjin_cd'|None,'gaibu_cd'}]（区分・コード順）
+    戻り値: [{'juchusaki_kbn','torihikisaki_id','torihikisaki_cd','torihikisaki_mei','aite_houjin_cd'|None,'gaibu_cd'}]
+            （区分・コード順。torihikisaki_id は販売単価 hanbai_tanka の引数）
     """
     k = await get_kyoten(db, kyoten_cd)
-    rows = await db.query("""SELECT t.torihikisaki_cd, t.torihikisaki_mei, t.torihikisaki_kbn, t.gaibu_cd, a.houjin_cd
+    rows = await db.query("""SELECT t.torihikisaki_id, t.torihikisaki_cd, t.torihikisaki_mei, t.torihikisaki_kbn, t.gaibu_cd,
+                                    a.houjin_cd
                                FROM M_TORIHIKISAKI t LEFT JOIN M_HOUJIN a ON a.houjin_id = t.aite_houjin_id
                               WHERE t.houjin_id = $1 AND t.torihikisaki_kbn IN ('CUSTOMER', 'GROUP') AND t.sakujo_flg = 0
                               ORDER BY CASE t.torihikisaki_kbn WHEN 'CUSTOMER' THEN 0 ELSE 1 END, t.torihikisaki_cd""",
                           [k["houjin_id"]])
     return [{"juchusaki_kbn": "CUSTOMER" if r["torihikisaki_kbn"] == "CUSTOMER" else "GROUP",
-             "torihikisaki_cd": r["torihikisaki_cd"], "torihikisaki_mei": r["torihikisaki_mei"],
+             "torihikisaki_id": r["torihikisaki_id"], "torihikisaki_cd": r["torihikisaki_cd"],
+             "torihikisaki_mei": r["torihikisaki_mei"],
              "aite_houjin_cd": r["houjin_cd"], "gaibu_cd": r["gaibu_cd"]} for r in rows]
 
 

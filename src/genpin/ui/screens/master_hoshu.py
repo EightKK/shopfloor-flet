@@ -21,7 +21,7 @@ TITLE = "マスタ保守"
 GROUP = "マスタ"
 ORDER = 20
 ICON = ft.Icons.EDIT_NOTE_OUTLINED
-KENGEN = [("MASTER", "WRITE"), ("GENKA", "WRITE")]   # 権限で出し分けるときに必要な権限（どれか1つ。services/kengen.py）
+KENGEN = [("MASTER", "WRITE"), ("GENKA", "WRITE"), ("JUCHU", "WRITE")]   # 販売単価は受注の登録（DESIGN_NOTES 130・138）
 CARD = False
 
 LIST_W = 190

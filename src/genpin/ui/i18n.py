@@ -246,6 +246,21 @@ EN: dict[str, str] = {
     "この条件の受払はありません": "No transactions for these filters", "この期間の受払はありません": "No transactions in this period",
     "行を押すと、その行の受払の明細が出ます": "Select a row to see its transactions",
     "上：金額　下：数量（取引の月）": "Top: amount / bottom: qty (by posting month)", "警告": "Warning", "取消": "Reversal",
+    # 受注（DESIGN_NOTES 133〜）
+    "販売": "Sales", "受注": "Sales orders", "受注一覧": "Sales orders", "新しい受注": "New order", "再引当": "Re-allocate",
+    "引当": "Allocate", "引当を選ぶ": "Choose lots", "引当を外す": "Release", "変更": "Change", "打ち切り": "Close",
+    "行を取消": "Cancel line", "受注を取消": "Cancel order", "出荷準備する": "Prepare", "行を足す": "Add lines", "明細を足す": "Add line",
+    "登録する": "Register", "引き当てる": "Allocate", "提案に戻す": "Reset proposal", "倉庫でピッキング": "Pick in warehouse",
+    "倉庫で開く": "Open in warehouse", "登録と同時に引当": "Allocate on save", "ファイルを選んで取り込む": "Choose file and import",
+    "受注先": "Customer", "出荷拠点": "Ship-from site", "受注日": "Order date", "顧客注文番号": "Customer PO no.", "備考": "Note",
+    "受注金額": "Order amount", "出荷金額": "Shipped amount", "納期": "Due date", "進み具合": "Progress", "引当済": "Allocated",
+    "引当可能": "Available", "準備中": "Preparing", "残": "Open qty", "納期遅れ": "Overdue", "引当不足": "Short",
+    "自動解除": "Auto-released", "引き当てたロット": "Allocated lots", "引当を外した履歴": "Release history", "明細": "Lines",
+    "受注番号・受注先": "Order no. / customer", "行・品目": "Line / item", "警告のあるものだけ": "With warnings only", "未完了": "Open",
+    "直す": "Update", "受注の行を直す": "Change order line", "出荷はまだありません": "No shipments yet",
+    "受注の取込（CSV・Excel）": "Import orders (CSV / Excel)", "引き当てる数量": "Qty to allocate",
+    "受注が選ばれていません": "No order selected", "受注はありません": "No orders", "引当数": "Allocated qty", "外した日時": "Released at",
+    "受注数": "Order qty", "ファイルの行": "File row", "受注の取込": "Import orders", "結果": "Result",
 }
 
 

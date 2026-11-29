@@ -143,7 +143,7 @@ async def futekigou_kihyou(db: Database, user: str, genpinhyo_no: str, *, horyuu
 
     数量はロットの現在数量（一部だけのときは先に分割する）。
     記録: T_FUTEKIGOU（起票）、T_LOT_HORYUU（不適合つき）、T_LOT.HORYUU_FLG＝1（作業中なら中断）
-    戻り値: {'futekigou_no', 'futekigou_id', 'lot': lot_summary}
+    戻り値: {'futekigou_no', 'futekigou_id', 'lot': lot_summary, 'jidou_kaijo': [..]（保留で自動で外した受注の引当）}
     例外: FUTEKIGOU_KIHYOU_ZUMI（処置が終わっていない不適合がある）、LOT_SHOCHI_FUKA（消費済・出荷済・廃棄・数量0）
     """
     async with db.transaction():
@@ -161,15 +161,17 @@ async def futekigou_kihyou(db: Database, user: str, genpinhyo_no: str, *, horyuu
                                                "lot_id": lot["lot_id"], "kensa_kekka_id": kensa_kekka_id,
                                                "futekigou_suuryou": D(lot["genzai_suuryou"]), "joutai_kbn": "OPEN"},
                            user, S_KIHYOU)
+        kaijo: list[dict] = []
         if lot["horyuu_flg"]:
             await db.execute("UPDATE T_LOT_HORYUU SET futekigou_id = $1, koushinsha = $2, koushin_nichiji = $3, "
                              "koushin_shori = $4 WHERE lot_id = $5 AND kaijo_nichiji IS NULL AND futekigou_id IS NULL "
                              "AND sakujo_flg = 0", [fid, user, now, S_KIHYOU, lot["lot_id"]])
         else:
-            await kj.horyuu(db, user, genpinhyo_no, horyuu_riyuu_kbn, bikou or label("HORYUU_RIYUU_KBN", horyuu_riyuu_kbn),
-                            futekigou_id=fid)
+            h = await kj.horyuu(db, user, genpinhyo_no, horyuu_riyuu_kbn,
+                                bikou or label("HORYUU_RIYUU_KBN", horyuu_riyuu_kbn), futekigou_id=fid)
+            kaijo = h.get("jidou_kaijo") or []
         lot = await get_lot(db, lot_id=lot["lot_id"])
-    return {"futekigou_no": fno, "futekigou_id": fid, "lot": lot_summary(lot)}
+    return {"futekigou_no": fno, "futekigou_id": fid, "lot": lot_summary(lot), "jidou_kaijo": kaijo}
 
 
 async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: str, *, bikou: str | None = None) -> dict:
@@ -181,7 +183,7 @@ async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: 
                    既定の行き先の待ちへ進め（行き先が無ければ在庫）、保留置場から出す
       SCRAP      … 廃棄。受払（廃棄−、発生元＝不適合）、ロット＝廃棄・数量0、保留を解除、不適合＝完了。受注の引当は自動で外す
     戻り値: {'futekigou_no', 'shochi_kbn', 'lot': lot_summary, 'ikisaki': {'step_no','koutei_mei'}|None,
-             'modorisaki'・'fukkisaki'（リワークのとき）}
+             'modorisaki'・'fukkisaki'（リワークのとき）, 'jidou_kaijo': [..]（起票の保留・廃棄で自動で外した受注の引当）}
     例外: SHOCHI_FUSEI、SAGYOU_CHUU_SHOCHI（作業中の工程実績がある）、FUTEKIGOU_SHOCHI_ZUMI（処置決定済み）、
           REWORK_SENI_NASHI、LOT_SHOCHI_FUKA
     """
@@ -194,13 +196,14 @@ async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: 
         if f and f["joutai_kbn"] == "DECIDED":
             raise GyoumuError("FUTEKIGOU_SHOCHI_ZUMI", futekigou_no=f["futekigou_no"],
                               shochi=label("SHOCHI_KBN", f["shochi_kbn"]))
+        kaijo: list[dict] = []
         if not f:
-            await futekigou_kihyou(db, user, genpinhyo_no, bikou=bikou)
+            kaijo += (await futekigou_kihyou(db, user, genpinhyo_no, bikou=bikou))["jidou_kaijo"]
             f = await _open_futekigou(db, lot["lot_id"])
         if shochi_kbn == "REWORK":
             r = await kj.rework_shiji(db, user, genpinhyo_no, bikou)
             return {"futekigou_no": r["futekigou_no"], "shochi_kbn": "REWORK", "lot": r["lot"], "ikisaki": None,
-                    "modorisaki": r["modorisaki"], "fukkisaki": r["fukkisaki"]}
+                    "modorisaki": r["modorisaki"], "fukkisaki": r["fukkisaki"], "jidou_kaijo": kaijo + r["jidou_kaijo"]}
         lot = await get_lot(db, lot_id=lot["lot_id"])
         now = utcnow()
         ikisaki = None
@@ -242,11 +245,12 @@ async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: 
             await update(db, "T_LOT", lot["lot_id"], {"genzai_suuryou": Decimal(0), "butsuri_joutai_kbn": "SCRAPPED",
                                                       "horyuu_flg": 0, "modorisaki_koutei_group_step_id": None,
                                                       "fukkisaki_koutei_group_step_id": None}, user, S_SHOCHI)
-            await H.seiri(db, user, S_SHOCHI, [lot["lot_id"]], f"廃棄（{f['futekigou_no']}）", now)
+            kaijo += await H.seiri(db, user, S_SHOCHI, [lot["lot_id"]], f"廃棄（{f['futekigou_no']}）", now)
         await update(db, "T_FUTEKIGOU", f["futekigou_id"], {"shochi_kbn": shochi_kbn, "shouninsha": user,
                                                              "joutai_kbn": "CLOSED"}, user, S_SHOCHI)
         lot = await get_lot(db, lot_id=lot["lot_id"])
-    return {"futekigou_no": f["futekigou_no"], "shochi_kbn": shochi_kbn, "lot": lot_summary(lot), "ikisaki": ikisaki}
+    return {"futekigou_no": f["futekigou_no"], "shochi_kbn": shochi_kbn, "lot": lot_summary(lot), "ikisaki": ikisaki,
+            "jidou_kaijo": kaijo}
 
 
 async def horyuu_kaijo(db: Database, user: str, genpinhyo_no: str) -> dict:
@@ -312,7 +316,8 @@ async def kensa_touroku(db: Database, user: str, genpinhyo_no: str, koutei_cd: s
     meisai: [{'koumoku_no', 'sokuteichi'（計量）, 'hantei_kbn'（計数・目視の OK/NG）}]。計量は測定値から判定する。
     hantei_kbn: 総合判定 PASS/FAIL/COND。省略時は項目に NG が1つでもあれば FAIL、無ければ PASS。
     記録: koutei_jisseki.kensa_kekka_touroku（T_KENSA_KEKKA・明細、ロットの品質状態）、不合格なら futekigou_kihyou
-    戻り値: {'kensa_kekka_no', 'hantei_kbn', 'ng_koumoku': [koumoku_no], 'futekigou_no'|None, 'lot': lot_summary}
+    戻り値: {'kensa_kekka_no', 'hantei_kbn', 'ng_koumoku': [koumoku_no], 'futekigou_no'|None, 'lot': lot_summary,
+             'jidou_kaijo': [..]（不合格で自動で外した受注の引当）}
     例外: KENSA_KIKAKU_NASHI、KENSA_MI_NYUURYOKU（判定できない項目がある）
     """
     async with db.transaction():
@@ -336,6 +341,7 @@ async def kensa_touroku(db: Database, user: str, genpinhyo_no: str, koutei_cd: s
         hk = hantei_kbn or ("FAIL" if ng else "PASS")
         r = await kj.kensa_kekka_touroku(db, user, genpinhyo_no, koutei_cd, hk, meisai=rows, nukitori_suu=nukitori_suu)
         fno = None
+        kaijo = list(r["jidou_kaijo"])
         if hk == "FAIL":
             lot = await get_lot(db, genpinhyo_no)
             f = await _open_futekigou(db, lot["lot_id"])
@@ -344,9 +350,10 @@ async def kensa_touroku(db: Database, user: str, genpinhyo_no: str, koutei_cd: s
             else:
                 fr = await futekigou_kihyou(db, user, genpinhyo_no, bikou="検査不合格", kensa_kekka_id=r["kensa_kekka_id"])
                 fno = fr["futekigou_no"]
+                kaijo += fr["jidou_kaijo"]
         lot = await get_lot(db, genpinhyo_no)
     return {"kensa_kekka_no": r["kensa_kekka_no"], "hantei_kbn": hk, "ng_koumoku": ng, "futekigou_no": fno,
-            "lot": lot_summary(lot)}
+            "lot": lot_summary(lot), "jidou_kaijo": kaijo}
 
 
 async def kensa_rireki(db: Database, genpinhyo_no: str) -> list[dict]:

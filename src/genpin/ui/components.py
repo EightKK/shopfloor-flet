@@ -1259,6 +1259,16 @@ def error_to_panel(err: Any, **kw) -> ft.Container:
     return message_panel(getattr(err, "message", str(err)), getattr(err, "level", "ERROR"), **kw)
 
 
+def jidou_kaijo_bun(kaijo: Sequence[dict] | None) -> str:
+    """各サービスの戻り値の 'jidou_kaijo'（自動で外した受注の引当）を知らせる文。無ければ空（DESIGN_NOTES 125・136）。
+    画面は通知の文の後ろに足し、橙（warn）で出す：`ctx.notify(msg + C.jidou_kaijo_bun(r.get("jidou_kaijo")), "warn")`。"""
+    if not kaijo:
+        return ""
+    parts = [f"{k['juchu_no']}-{k['gyou_no']} {k['genpinhyo_no']} {fmt_qty(k['suuryou'])}" for k in list(kaijo)[:3]]
+    more = f" ほか {len(kaijo) - 3} 件" if len(kaijo) > 3 else ""
+    return f"。受注の引当を自動で外しました（{'、'.join(parts)}{more}）。受注の画面で再引当してください"
+
+
 async def run_guarded(ctx, coro_fn: Callable[[], Awaitable[Any]], *, on_error: Callable[[Any], Any] | None = None):
     """coro_fn() を実行し、GyoumuError は on_error（無ければ通知）に渡す。その他の例外は赤の通知にして記録する。
 

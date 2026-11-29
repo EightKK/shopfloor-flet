@@ -137,7 +137,8 @@ async def shukka_junbi_ichiran(db: Database, kyoten_cd: str | None = None) -> li
     """準備中の出荷（配分済み・未確定）。進み具合つき。新しい順。
 
     戻り値: [{'shukka_no','shukkasaki_kbn','saki_mei','gaibu_denpyou_no','kyoten_cd','touroku_nichiji',
-              'lot_suu','picking_zumi','hinmoku': '品目の要約'}]
+              'lot_suu','picking_zumi','hinmoku': '品目の要約',
+              'juchu_nos': [受注番号]（受注から出荷準備した出荷。受注なしは空）}]
     """
     rows = await db.query("""SELECT s.shukka_no, s.shukkasaki_kbn, s.gaibu_denpyou_no, s.touroku_nichiji, k.kyoten_cd,
                                     COALESCE(t.torihikisaki_mei, '法人' || a.houjin_cd || ' ' || a.houjin_mei) AS saki_mei,
@@ -157,6 +158,16 @@ async def shukka_junbi_ichiran(db: Database, kyoten_cd: str | None = None) -> li
                               GROUP BY s.shukka_id, s.shukka_no, s.shukkasaki_kbn, s.gaibu_denpyou_no, s.touroku_nichiji,
                                        k.kyoten_cd, t.torihikisaki_mei, a.houjin_cd, a.houjin_mei
                               ORDER BY s.touroku_nichiji DESC, s.shukka_no DESC""", [kyoten_cd])
+    if rows:
+        nos = await db.query("""SELECT DISTINCT s.shukka_no, j.juchu_no FROM T_SHUKKA s
+                                  JOIN T_SHUKKA_MEISAI x ON x.shukka_id = s.shukka_id AND x.sakujo_flg = 0
+                                  JOIN T_JUCHU_HIKIATE h ON h.shukka_meisai_id = x.shukka_meisai_id AND h.sakujo_flg = 0
+                                  JOIN T_JUCHU_MEISAI m ON m.juchu_meisai_id = h.juchu_meisai_id
+                                  JOIN T_JUCHU j ON j.juchu_id = m.juchu_id
+                                 WHERE s.shukka_no = ANY($1::text[]) ORDER BY j.juchu_no""",
+                              ["{" + ",".join(f'"{r["shukka_no"]}"' for r in rows) + "}"])
+        for r in rows:
+            r["juchu_nos"] = [n["juchu_no"] for n in nos if n["shukka_no"] == r["shukka_no"]]
     return rows
 
 

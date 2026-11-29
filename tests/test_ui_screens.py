@@ -29,6 +29,8 @@ CASES = [
     ("/sekkei", {}),
     ("/koutei-jisseki", {}), ("/koutei-jisseki", {"no": "JP1-0004821802"}),
     ("/genpinhyo-hakkou", {}), ("/bunkatsu-tougou", {"no": "JP1-0004821810"}),
+    ("/juchu", {}), ("/juchu", {"no": "SO-JP1-261126-0002"}), ("/juchu", {"no": "SO-JP1-261126-0001"}),
+    ("/juchu", {"tab": "1"}), ("/master-hoshu", {"table": "M_HANBAI_TANKA"}), ("/souko", {"no": "SH-JP1-261126-0002"}),
 ]
 
 
@@ -433,5 +435,148 @@ async def test_ukeire_tanka_shuusei_gamen(db, theme):
         await f.on_change(None)
         await _find_key(dlg, "dlg_ok").on_click(None)
         assert any("月次締めに入っている" in t for t in _texts(dlg))
+    finally:
+        T.apply("standard")
+
+
+
+@pytest.mark.parametrize("theme", ["standard", "smarthr", "fiori", "smartcraft"])
+async def test_juchu_gamen(db, theme):
+    """受注の画面：一覧（警告の札・納期遅れ）→ 詳細 → 行の引当の選び直し → 出荷準備（→ 倉庫へ）→ 登録（単価の初期値・
+    登録と同時に引当）→ 取込（エラーの表・成功）。権限：営業は登録系あり、倉庫の人は参照だけ、作業者は開けない（DESIGN_NOTES 133〜）。"""
+    from genpin.db.base import set_clock
+    from genpin.services import torikomi
+    from genpin.ui import theme as T
+    from genpin.ui.app import load_screens
+    from genpin.ui.context import AppContext
+    from genpin.ui.screens import juchu as SJ
+    from conftest import jst
+
+    page = FakePage()
+    shown = []
+    page.show_dialog = lambda d, *a, **k: shown.append(d)
+    ctx = AppContext(page)
+    ctx.db = db
+    ctx.screens = load_screens()
+    ctx.kengen_mode = True
+    set_clock(jst(27, 12))
+    try:
+        T.apply(theme)
+        await ctx.set_user("watanabe")
+        s = SJ.Juchu(ctx, {})
+        await s.load()
+        s.draw()
+        tx = _texts(s.root)
+        assert s.touroku and len(s.rows) == 8 and "納期遅れ" in tx and "自動解除" in tx and "警告 2" in tx
+        assert _find_key(s.root, "btn_new") is not None and _find_key(s.root, "btn_saihikiate") is not None
+        # 一部引当（C5001-PO-7750：300 のうち 200）を開き、行を選んで引当を選び直す
+        no = next(r["juchu_no"] for r in s.rows if r["kokyaku_chuumon_no"] == "C5001-PO-7750")
+        await s.open(no)
+        assert s.d["shinchoku"] == "ICHIBU" and any(t.startswith("明細") for t in _texts(s.root))
+        s.pick_gyou(1)
+        assert "引き当てたロット" in _texts(s.root) and _find_key(s.root, "btn_hk") is not None
+        await s.open_hk(1)
+        assert s.hk and _find_key(s.root, "btn_hk_ok") is not None
+        if s.hk["k"]["kouho"]:
+            first = s.hk["k"]["kouho"][0]
+            s.hk["qty"] = {first["genpinhyo_no"]: str(min(first["aki"], s.hk["k"]["hitsuyou"]))}
+            await s.hk_do()
+            assert s.hk is None and s.err is None and s.last
+        # 出荷準備：引当のある行を選ぶダイアログ → 準備中の出荷 → 倉庫でピッキングへのボタン
+        dlg = s.junbi_dialog()
+        await _find_key(dlg, "dlg_ok").on_click(None)
+        assert s.last and s.last.get("shukka_no")
+        assert _find_key(s.root, "btn_to_souko") is None      # 営業は倉庫の画面を開けない（ピッキングは倉庫の人）
+        ctx.kengen_mode = False
+        s.draw()
+        assert _find_key(s.root, "btn_to_souko") is not None
+        ctx.kengen_mode = True
+        assert s.d["shinchoku"] == "JUNBI"
+        # 行の変更のダイアログ（納期）
+        dlg = s.henkou_dialog(1)
+        f = _find_key(dlg, "hk_nouki")
+        f.value = "2026-12-24"
+        await f.on_change(None)
+        await _find_key(dlg, "dlg_ok").on_click(None)
+        assert str(s.g(1)["nouki_bi"])[:10] == "2026-12-24"
+        # 登録：受注先と品目を選ぶと単価の初期値（販売単価マスタ）、登録と同時に引当
+        await s.back()
+        await s.start_new()
+        s.new["saki"] = next(k for k in s.kouho if k["torihikisaki_cd"] == "T-CUST01")
+        hin = (await master_hin(db, "FG-9100"))
+        g = s.new["gyou"][0]
+        g["hin"] = hin
+        await s.tanka_shokichi(g)
+        assert g["tanka"] == "450"
+        g.update({"qty": "10", "nouki": "2026-12-20"})
+        s.new["hikiate"] = True
+        s.draw()
+        assert _find_key(s.root, "btn_touroku").on_click is not None
+        await s.do_touroku()
+        assert s.new is None and s.d and s.d["meisai"][0]["hanbai_tanka"] == 450
+        # FG-9100 の在庫はサンプルの受注で引当済み：ある分だけ（0）引き当て、足りないことを橙で出す
+        assert "hikiate_kekka" in s.d and s.last["kind"] == "warn" and any("足りません" in t for t in _texts(s.root))
+        # 行の追加
+        await s.start_tsuika()
+        s.new["gyou"][0].update({"hin": hin, "qty": "5", "nouki": "2026-12-22", "tanka": ""})
+        await s.do_touroku()
+        assert len(s.d["meisai"]) == 2 and s.d["meisai"][1]["hanbai_tanka"] is None
+        # 取込：エラーの表と成功
+        s.tab = 1
+        s.draw()
+        assert _find_key(s.root, "btn_template") is not None
+        bad = "顧客注文番号,受注先区分,取引先コード,出荷拠点,品目コード,数量,納期\nX-1,顧客,T-CUST01,JP1,NO-SUCH,1,2026-12-10\n"
+        await s.torikomi_bytes("bad.csv", bad.encode("utf-8"), confirm=False)
+        assert s.tk["err"] is not None and s.tk["err"].code == "JUCHU_TORIKOMI_ERR" and "ファイルの行" in _texts(s.root)
+        name, data = torikomi.juchu_template()
+        await s.torikomi_bytes(name, data, confirm=False)
+        assert s.tk["res"]["kensuu"] == 1 and "1 件の受注を取り込みました" in _texts(s.root)
+        # 倉庫の人（物流）：開けるが参照だけ（登録系のボタン・取込のタブが無い）
+        await ctx.set_user("ito")
+        assert ctx.can_open(SJ)
+        s = SJ.Juchu(ctx, {"no": no})
+        await s.load()
+        s.draw()
+        assert not s.touroku and s.d and _find_key(s.root, "btn_new") is None and _find_key(s.root, "btn_junbi") is None
+        assert _find_key(s.root, "tab_1") is None
+        s.pick_gyou(1)
+        assert _find_key(s.root, "btn_hk") is None and _find_key(s.root, "btn_souko_0") is not None
+        # 作業者：開けない
+        await ctx.set_user("takahashi", "PL1")
+        assert not ctx.can_open(SJ)
+    finally:
+        T.apply("standard")
+        set_clock(None)
+        ctx.kengen_mode = False
+
+
+async def master_hin(db, itm_cd):
+    from genpin.services import master
+    return next(h for h in await master.hinmoku_list(db, houjin_cd="A") if h["itm_cd"] == itm_cd)
+
+
+@pytest.mark.parametrize("theme", ["standard", "fiori"])
+async def test_zaiko_hikiate_retsu(db, theme):
+    """在庫照会：品目別とロット別（在庫だけの明細）に引当済・引当可能の列（DESIGN_NOTES 128・137）。"""
+    from genpin.ui import theme as T
+    from genpin.ui.context import AppContext
+    from genpin.ui.screens import zaiko_shoukai as SZ
+
+    ctx = AppContext(FakePage())
+    ctx.db = db
+    await ctx.set_user("watanabe")
+    try:
+        T.apply(theme)
+        z = SZ.Zaiko(ctx, {})
+        await z.load_master()
+        await z.load()
+        z.draw()
+        if theme == "standard":
+            assert "引当済" in _texts(z.root) and "引当可能" in _texts(z.root)
+        i = next(i for i, r in enumerate(z.rows) if r["itm_cd"] == "FG-9100" and r["butsuri_joutai_kbn"] == "STOCK"
+                 and r["kyoten_cd"] == "JP1" and not r["horyuu_flg"])
+        await z.open_row(i)
+        tx = _texts(z.root)
+        assert "引当済" in tx and "引当可能" in tx and "使用箇所に入ってから" not in tx
     finally:
         T.apply("standard")

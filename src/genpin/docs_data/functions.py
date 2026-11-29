@@ -15,6 +15,7 @@ SCREENS = {
     "zaiko_shoukai": ("在庫照会", "/zaiko"),
     "idou_shukka_ukeire": ("移動・出荷・受入", "/idou"),
     "souko": ("倉庫", "/souko"),
+    "juchu": ("受注", "/juchu"),
     "trace_shoukai": ("トレース照会", "/trace"),
     "master_sanshou": ("マスタ参照", "/master"),
     "master_hoshu": ("マスタ保守", "/master-hoshu"),

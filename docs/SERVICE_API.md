@@ -408,7 +408,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 
 引数: hantei_kbn＝PASS/FAIL/COND、meisai＝[{'koumoku_no': int, 'sokuteichi': 数, 'hantei_kbn': 'OK'|'NG'}]
 検査規格はロットの品目×工程の最新版。
-戻り値: {'kensa_kekka_no', 'kensa_kekka_id', 'lot': lot_summary}
+戻り値: {'kensa_kekka_no', 'kensa_kekka_id', 'lot': lot_summary, 'jidou_kaijo': [..]（不合格で自動で外した受注の引当）}
 例外: KENSA_KIKAKU_NASHI
 ```
 
@@ -449,7 +449,8 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 品質状態を未判定に戻して戻り先ステップの待ちにする。
 記録: T_FUTEKIGOU（処置＝リワーク、処置決定）、T_LOT（戻り先・復帰先・現在ステップ・品質）、T_LOT_KOUTEI_RIREKI（リワーク戻し）
 起票済み（処置前）の不適合があればそれを処置決定にし、無ければ新しく作る。保留が残っていれば解除する。
-戻り値: {'futekigou_no', 'lot': lot_summary, 'modorisaki': {'step_no','koutei_mei'}, 'fukkisaki': {'step_no','koutei_mei'}}
+戻り値: {'futekigou_no', 'lot': lot_summary, 'modorisaki': {'step_no','koutei_mei'}, 'fukkisaki': {'step_no','koutei_mei'},
+         'jidou_kaijo': [..]（自動で外した受注の引当）}
 例外: REWORK_SENI_NASHI
 ```
 
@@ -541,7 +542,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 
 数量はロットの現在数量（一部だけのときは先に分割する）。
 記録: T_FUTEKIGOU（起票）、T_LOT_HORYUU（不適合つき）、T_LOT.HORYUU_FLG＝1（作業中なら中断）
-戻り値: {'futekigou_no', 'futekigou_id', 'lot': lot_summary}
+戻り値: {'futekigou_no', 'futekigou_id', 'lot': lot_summary, 'jidou_kaijo': [..]（保留で自動で外した受注の引当）}
 例外: FUTEKIGOU_KIHYOU_ZUMI（処置が終わっていない不適合がある）、LOT_SHOCHI_FUKA（消費済・出荷済・廃棄・数量0）
 ```
 
@@ -595,7 +596,8 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 meisai: [{'koumoku_no', 'sokuteichi'（計量）, 'hantei_kbn'（計数・目視の OK/NG）}]。計量は測定値から判定する。
 hantei_kbn: 総合判定 PASS/FAIL/COND。省略時は項目に NG が1つでもあれば FAIL、無ければ PASS。
 記録: koutei_jisseki.kensa_kekka_touroku（T_KENSA_KEKKA・明細、ロットの品質状態）、不合格なら futekigou_kihyou
-戻り値: {'kensa_kekka_no', 'hantei_kbn', 'ng_koumoku': [koumoku_no], 'futekigou_no'|None, 'lot': lot_summary}
+戻り値: {'kensa_kekka_no', 'hantei_kbn', 'ng_koumoku': [koumoku_no], 'futekigou_no'|None, 'lot': lot_summary,
+         'jidou_kaijo': [..]（不合格で自動で外した受注の引当）}
 例外: KENSA_KIKAKU_NASHI、KENSA_MI_NYUURYOKU（判定できない項目がある）
 ```
 
@@ -621,7 +623,7 @@ shochi_kbn:
                既定の行き先の待ちへ進め（行き先が無ければ在庫）、保留置場から出す
   SCRAP      … 廃棄。受払（廃棄−、発生元＝不適合）、ロット＝廃棄・数量0、保留を解除、不適合＝完了。受注の引当は自動で外す
 戻り値: {'futekigou_no', 'shochi_kbn', 'lot': lot_summary, 'ikisaki': {'step_no','koutei_mei'}|None,
-         'modorisaki'・'fukkisaki'（リワークのとき）}
+         'modorisaki'・'fukkisaki'（リワークのとき）, 'jidou_kaijo': [..]（起票の保留・廃棄で自動で外した受注の引当）}
 例外: SHOCHI_FUSEI、SAGYOU_CHUU_SHOCHI（作業中の工程実績がある）、FUTEKIGOU_SHOCHI_ZUMI（処置決定済み）、
       REWORK_SENI_NASHI、LOT_SHOCHI_FUKA
 ```
@@ -1124,7 +1126,8 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 準備中の出荷（配分済み・未確定）。進み具合つき。新しい順。
 
 戻り値: [{'shukka_no','shukkasaki_kbn','saki_mei','gaibu_denpyou_no','kyoten_cd','touroku_nichiji',
-          'lot_suu','picking_zumi','hinmoku': '品目の要約'}]
+          'lot_suu','picking_zumi','hinmoku': '品目の要約',
+          'juchu_nos': [受注番号]（受注から出荷準備した出荷。受注なしは空）}]
 ```
 
 ### `souko.shukka_junbi_shousai(db: Database, shukka_no: str) -> dict`
@@ -1305,7 +1308,8 @@ lots＝[{'genpinhyo_no','suuryou'}]：画面で選び直したロットと数量
 ```text
 受注先の候補（出荷拠点の法人の取引先のうち顧客とグループ会社）。
 
-戻り値: [{'juchusaki_kbn','torihikisaki_cd','torihikisaki_mei','aite_houjin_cd'|None,'gaibu_cd'}]（区分・コード順）
+戻り値: [{'juchusaki_kbn','torihikisaki_id','torihikisaki_cd','torihikisaki_mei','aite_houjin_cd'|None,'gaibu_cd'}]
+        （区分・コード順。torihikisaki_id は販売単価 hanbai_tanka の引数）
 ```
 
 ### `juchu.lot_hikiate(db: Database, genpinhyo_no: str) -> dict`

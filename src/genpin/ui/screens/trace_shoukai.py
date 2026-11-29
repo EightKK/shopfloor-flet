@@ -399,7 +399,7 @@ class TraceShoukai:
                 if r.get("shukka"):
                     msg += "。出荷済の行き先：" + "、".join(sorted({s["torihikisaki_mei"] or s["aite_houjin_cd"] or ""
                                                                for s in r["shukka"]}))
-                self.ctx.notify(msg)
+                self.ctx.notify(msg + C.jidou_kaijo_bun(r.get("jidou_kaijo")), "warn" if r.get("jidou_kaijo") else "info")
                 await self.query()
 
         content = ft.Column([

@@ -42,6 +42,19 @@ def _hin(row: dict) -> str:
     return f"{row.get('itm_cd') or ''} {row.get('sub1') or ''}".strip()
 
 
+def _hk(v, tani: str = "", *, bold: bool = False) -> ft.Control:
+    """引当済・引当可能のセル（0 は「—」。DESIGN_NOTES 137）。"""
+    q = _d(v)
+    if q == 0:
+        return C.txt("—", T.FS_SUB, color=T.FAINT)
+    return C.txt(f"{C.fmt_qty(q)} {tani}".strip(), T.FS_SUB, bold=bold)
+
+
+def _stock_only(lots: list | None) -> bool:
+    """ロット明細がすべて在庫か（在庫だけのときは工程の列の代わりに引当の列を出す。DESIGN_NOTES 137）。"""
+    return bool(lots) and all(x.get("butsuri_joutai_kbn") == "STOCK" for x in lots)
+
+
 def _days(v) -> str:
     if v is None:
         return "—"
@@ -297,8 +310,8 @@ class Zaiko:
     def main_table(self) -> ft.Control:
         v = self.view
         if v == 0:
-            t = SelTable([("所有法人", 80), ("所在", 3), ("品目", 3), ("状態", 3), ("ロット数", 90, "right"),
-                          ("数量", 130, "right")], self.open_row, key="z")
+            t = SelTable([("所有法人", 80), ("所在", 3), ("品目", 3), ("状態", 3), ("ロット数", 80, "right"),
+                          ("数量", 120, "right"), ("引当済", 96, "right"), ("引当可能", 104, "right")], self.open_row, key="z")
             rows = []
             for r in self.rows:
                 st: list[ft.Control] = [C.txt(label("BUTSURI_JOUTAI_KBN", r["butsuri_joutai_kbn"]), T.FS_SUB),
@@ -309,8 +322,9 @@ class Zaiko:
                 kb = "（預け）" if r["kyoten_kbn"] == "SUBCON" else ""
                 rows.append([r["houjin_cd"], C.txt(f"{r['kyoten_cd']} {r['kyoten_mei']}{kb}", T.FS_BODY, max_lines=1),
                              self.hin_cell(r), ft.Row(st, spacing=10, tight=True),
-                             str(r["lot_suu"]), f"{C.fmt_qty(r['suuryou'])} {r['tani']}"])
-            foot = ["合計", "", "", "", str(sum(int(r["lot_suu"]) for r in self.rows)), ""] if self.rows else None
+                             str(r["lot_suu"]), f"{C.fmt_qty(r['suuryou'])} {r['tani']}",
+                             _hk(r.get("hikiate_zumi"), r["tani"]), _hk(r.get("hikiate_kanou"), r["tani"], bold=True)])
+            foot = ["合計", "", "", "", str(sum(int(r["lot_suu"]) for r in self.rows)), "", "", ""] if self.rows else None
             t.set_rows(rows, list(range(len(rows))), self.sel, foot=foot)
             return t.control
         if v == 1:
@@ -391,13 +405,25 @@ class Zaiko:
         total = sum((_d(x["suuryou"]) for x in m), Decimal(0))
         tani = m[0]["tani"] if m else ""
         n_tai = sum(1 for x in m if x["tairyuu"] and x["tairyuu"]["chouka"])
-        t = SelTable([("現品票番号", 200), ("数量", 110, "right"), ("品質", 90), ("保留", 70), ("工程", 3),
-                      ("発行から", 90, "right"), ("使用箇所に入ってから", 3), ("移動伝票", 2)], self.pick_lot, key="m")
+        stock = _stock_only(m)
+        if stock:   # 在庫だけ：工程・使用箇所の列（在庫では空）の代わりに引当済・引当可能
+            t = SelTable([("現品票番号", 200), ("数量", 110, "right"), ("引当済", 100, "right"), ("引当可能", 110, "right"),
+                          ("", 8), ("品質", 90), ("保留", 70), ("発行から", 90, "right"), ("", 8), ("移動伝票", 2)],
+                         self.pick_lot, key="m")
+        else:
+            t = SelTable([("現品票番号", 200), ("数量", 110, "right"), ("品質", 90), ("保留", 70), ("工程", 3),
+                          ("発行から", 90, "right"), ("使用箇所に入ってから", 3), ("移動伝票", 2)], self.pick_lot, key="m")
         rows = []
         for x in m:
+            horyuu = C.txt("保留中" if x["horyuu_flg"] else "なし", T.FS_SUB, color=T.RED if x["horyuu_flg"] else T.TEXT)
+            if stock:
+                rows.append([C.txt(x["genpinhyo_no"], T.FS_BODY, bold=True), f"{C.fmt_qty(x['suuryou'])} {x['tani']}",
+                             _hk(x.get("hikiate_zumi"), x["tani"]), _hk(x.get("hikiate_kanou"), x["tani"], bold=True), "",
+                             label("HINSHITSU_JOUTAI_KBN", x["hinshitsu_joutai_kbn"]), horyuu,
+                             f"{x['keika_nissuu_touroku']}日", "", C.txt(x["idou_denpyou_no"] or "", T.FS_SUB)])
+                continue
             rows.append([C.txt(x["genpinhyo_no"], T.FS_BODY, bold=True), f"{C.fmt_qty(x['suuryou'])} {x['tani']}",
-                         label("HINSHITSU_JOUTAI_KBN", x["hinshitsu_joutai_kbn"]),
-                         C.txt("保留中" if x["horyuu_flg"] else "なし", T.FS_SUB, color=T.RED if x["horyuu_flg"] else T.TEXT),
+                         label("HINSHITSU_JOUTAI_KBN", x["hinshitsu_joutai_kbn"]), horyuu,
                          C.txt(f"{x['step_no']} {x['koutei_mei']}　{label('KOUTEI_JOUTAI_KBN', x['koutei_joutai_kbn'])}"
                                if x["step_no"] else "—", T.FS_SUB, max_lines=2),
                          f"{x['keika_nissuu_touroku']}日", tairyuu_mark(x["tairyuu"]),
@@ -454,7 +480,10 @@ class Zaiko:
                            f"{label('HINSHITSU_JOUTAI_KBN', r['hinshitsu_joutai_kbn'])}"
                            + ("　保留中" if r["horyuu_flg"] else ""), T.FS_SUB, max_lines=2,
                            color=T.RED if r["hinshitsu_joutai_kbn"] == "FAIL" or r["horyuu_flg"] else T.TEXT),
-                     f"{C.fmt_qty(r['suuryou'])} {r['tani']}"] for r in self.rows]
+                     ft.Column([C.txt(f"{C.fmt_qty(r['suuryou'])} {r['tani']}", T.FS_BODY)]
+                               + ([C.txt(f"引当可能 {C.fmt_qty(r['hikiate_kanou'])}", T.FS_SMALL, color=T.SUB)]
+                                  if _d(r.get("hikiate_kanou")) or _d(r.get("hikiate_zumi")) else []),
+                               spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.END)] for r in self.rows]
         elif v == 1:
             cols = [("ステップ", 3), ("品目", 3), ("数量", 120, "right")]
             rows = [[ft.Column([C.txt(f"{r['step_no'] or ''} {r['koutei_mei'] or ''}".strip() or "—", T.FS_BODY, max_lines=1),
@@ -474,10 +503,20 @@ class Zaiko:
         total = sum((_d(x["suuryou"]) for x in m), Decimal(0))
         tani = m[0]["tani"] if m else ""
         n_tai = sum(1 for x in m if x["tairyuu"] and x["tairyuu"]["chouka"])
-        t = SelTable([("現品票番号・工程", 4), ("数量", 110, "right"), ("品質・保留", 3), ("使用箇所に入ってから", 3)],
+        stock = _stock_only(m)
+        t = SelTable([("現品票番号・工程", 4), ("数量", 110, "right")]
+                     + ([("引当済", 96, "right"), ("引当可能", 104, "right"), ("", 8)] if stock else [])
+                     + [("品質・保留", 3)] + ([] if stock else [("使用箇所に入ってから", 3)]),
                      self.pick_lot, key="m")
         rows = []
         for x in m:
+            if stock:
+                rows.append([
+                    C.txt(x["genpinhyo_no"], T.FS_BODY, bold=True, no_wrap=True), f"{C.fmt_qty(x['suuryou'])} {x['tani']}",
+                    _hk(x.get("hikiate_zumi"), x["tani"]), _hk(x.get("hikiate_kanou"), x["tani"], bold=True), "",
+                    ft.Column([C.txt(label("HINSHITSU_JOUTAI_KBN", x["hinshitsu_joutai_kbn"]), T.FS_SUB)]
+                              + ([C.txt("保留中", T.FS_SUB, color=T.RED)] if x["horyuu_flg"] else []), spacing=0, tight=True)])
+                continue
             rows.append([
                 ft.Column([C.txt(x["genpinhyo_no"], T.FS_BODY, bold=True, no_wrap=True),
                            C.txt(f"{x['step_no']} {x['koutei_mei']}　{label('KOUTEI_JOUTAI_KBN', x['koutei_joutai_kbn'])}"
