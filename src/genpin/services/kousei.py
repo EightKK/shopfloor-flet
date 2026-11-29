@@ -1,0 +1,611 @@
+"""製品構成（BOM・BOP）：製品が出来上がるまでの「工程グループ → 工程（ステップ）→ 使う品目・出来る品目・装置・作業標準」を
+ひとまとめに引く照会と、その画面（ui/screens/kousei.py）用の登録の補助。
+
+- 照会は製品BOP の数によらず決まった回数の SQL で引き、Python で階層に組み立てる（ブラウザの PGlite で遅くならないように）。
+- 1行ごとの登録・変更は hoshu.hoshu_hozon（表定義から作る汎用の保守。版の固定・必須・重複の検証つき）をそのまま使う。
+  ここに足すのは、子ごとの削除（sakujo）と、使用箇所を足すときに前の使用箇所からの進み方も足す（shiyou_kasho_tsuika）だけ。
+- 主材（工程を流れる品目）と部材の区別は実行時にはロットの品目で決まる（koutei_jisseki._buzai_list）。ここでは表示のために、
+  投入品目のうち「原材料でない」「この製品BOP のどこかで産出される」「製品BOP の対象品目」のどれかに当たるものを主材とみなす。
+判断は docs/DESIGN_NOTES.md の「製品構成の画面」。
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+
+from genpin.db.base import D, Database, insert, one, pk_column, update
+from genpin.schema.codes import label as code_label
+from . import hoshu
+from ._common import int_array
+from .errors import GyoumuError
+
+S_SAKUJO = "KOUSEI.SAKUJO"
+S_TSUIKA = "KOUSEI.SHIYOU_KASHO_TSUIKA"
+
+# 子ごと消すときの子の表：親の表 → [(子の表, 親を指す列…)]
+_KO: dict[str, list[tuple[str, tuple[str, ...]]]] = {
+    "M_BOP_SHIYOU_KASHO": [("M_BOP_HINMOKU_WARIATE", ("bop_shiyou_kasho_id",)),
+                           ("M_BOP_STEP_KYOTEN", ("bop_shiyou_kasho_id",)),
+                           ("M_BOP_SENI", ("seni_moto_bop_shiyou_kasho_id", "seni_saki_bop_shiyou_kasho_id"))],
+    "M_SEIHIN_BOP": [("M_BOP_SENI", ("seihin_bop_id",)), ("M_BOP_SHIYOU_KASHO", ("seihin_bop_id",))],
+    "M_KOUTEI_GROUP_STEP": [("M_KOUTEI_GROUP_SENI", ("seni_moto_koutei_group_step_id", "seni_saki_koutei_group_step_id"))],
+    "M_KOUTEI_GROUP": [("M_KOUTEI_GROUP_SENI", ("koutei_group_id",)), ("M_KOUTEI_GROUP_STEP", ("koutei_group_id",))],
+    "M_SAGYOU_HYOUJUN": [("M_SAGYOU_HYOUJUN_TEJUN", ("sagyou_hyoujun_id",))],
+}
+
+
+def _nagare(ids: list, edges: list[tuple]) -> dict:
+    """実際に流れる順（0 から）。ids＝番号順の ID、edges＝[(元, 先)]（進み方。リワークなどの戻りは渡さない）。
+    進み方をたどって、元より先が必ず後ろになるように並べる（分岐の合流は、遠回りの道の後ろ）。同じ深さは番号順。
+    進み方が輪になっているときは番号順のまま。"""
+    depth = {i: 0 for i in ids}
+    es = [(a, b) for a, b in edges if a != b and a in depth and b in depth]
+    for _ in range(len(ids) + 1):
+        changed = False
+        for a, b in es:
+            if depth[b] < depth[a] + 1:
+                depth[b], changed = depth[a] + 1, True
+        if not changed:
+            break
+    else:
+        return {i: n for n, i in enumerate(ids)}
+    order = sorted(ids, key=lambda i: (depth[i], ids.index(i)))
+    return {i: n for n, i in enumerate(order)}
+
+
+def _by(rows: list[dict], key: str) -> dict:
+    out: dict = {}
+    for r in rows:
+        out.setdefault(r[key], []).append(r)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 工程（装置型式・作業標準・検査規格）の付帯情報
+# ---------------------------------------------------------------------------
+async def _koutei_futai(db: Database, koutei_ids: set) -> dict:
+    """工程ごとの装置型式（その型式の装置つき）・作業標準（最新の版。手順つき）・検査規格（最新の版）。
+    戻り値: {'katashiki': {koutei_id: [...]}, 'hyoujun': {koutei_id: [...]}, 'kensa': {koutei_id: [...]}}"""
+    if not koutei_ids:
+        return {"katashiki": {}, "hyoujun": {}, "kensa": {}}
+    ks = int_array(koutei_ids)
+    kat = await db.query("""SELECT x.koutei_souchi_katashiki_id, x.koutei_id, t.souchi_katashiki_id, t.souchi_katashiki_cd,
+                                   t.souchi_katashiki_mei, t.kataban
+                              FROM M_KOUTEI_SOUCHI_KATASHIKI x JOIN M_SOUCHI_KATASHIKI t
+                                ON t.souchi_katashiki_id = x.souchi_katashiki_id
+                             WHERE x.koutei_id = ANY($1::bigint[]) AND x.sakujo_flg = 0
+                             ORDER BY t.souchi_katashiki_cd""", [ks])
+    souchi = []
+    if kat:
+        souchi = await db.query("""SELECT s.souchi_katashiki_id, s.souchi_cd, s.souchi_mei, s.kadou_joutai_kbn, k.kyoten_cd,
+                                          a.sagyouku_cd
+                                     FROM M_SOUCHI s JOIN M_KYOTEN k ON k.kyoten_id = s.kyoten_id
+                                     LEFT JOIN M_SAGYOUKU a ON a.sagyouku_id = s.sagyouku_id
+                                    WHERE s.souchi_katashiki_id = ANY($1::bigint[]) AND s.sakujo_flg = 0
+                                    ORDER BY k.kyoten_cd, s.souchi_cd""", [int_array({r["souchi_katashiki_id"] for r in kat})])
+    sby = _by(souchi, "souchi_katashiki_id")
+    for r in kat:
+        r["souchi"] = [{k: v for k, v in s.items() if k != "souchi_katashiki_id"} for s in sby.get(r["souchi_katashiki_id"], [])]
+    hy = await db.query("""SELECT s.sagyou_hyoujun_id, s.koutei_id, s.hinmoku_id, i.itm_cd, i.sub1, i.hinmoku_mei, s.han,
+                                  s.hyoujun_jikan_fun, s.chuui_jikou, s.bunsho_sanshou
+                             FROM M_SAGYOU_HYOUJUN s JOIN M_HINMOKU i ON i.hinmoku_id = s.hinmoku_id
+                            WHERE s.koutei_id = ANY($1::bigint[]) AND s.sakujo_flg = 0
+                              AND NOT EXISTS (SELECT 1 FROM M_SAGYOU_HYOUJUN o WHERE o.hinmoku_id = s.hinmoku_id
+                                                 AND o.koutei_id = s.koutei_id AND o.han > s.han AND o.sakujo_flg = 0)
+                            ORDER BY i.itm_cd, i.sub1""", [ks])
+    tejun = []
+    if hy:
+        tejun = await db.query("""SELECT sagyou_hyoujun_tejun_id, sagyou_hyoujun_id, tejun_no, tejun_naiyou, kanri_point
+                                    FROM M_SAGYOU_HYOUJUN_TEJUN WHERE sagyou_hyoujun_id = ANY($1::bigint[]) AND sakujo_flg = 0
+                                   ORDER BY tejun_no""", [int_array({r["sagyou_hyoujun_id"] for r in hy})])
+    tby = _by(tejun, "sagyou_hyoujun_id")
+    for r in hy:
+        r["tejun"] = [{k: v for k, v in t.items() if k != "sagyou_hyoujun_id"} for t in tby.get(r["sagyou_hyoujun_id"], [])]
+    ke = await db.query("""SELECT s.kensa_kikaku_id, s.koutei_id, s.hinmoku_id, i.itm_cd, i.sub1, s.han, s.nukitori_houshiki_kbn,
+                                  (SELECT count(*)::int FROM M_KENSA_KIKAKU_KOUMOKU m WHERE m.kensa_kikaku_id = s.kensa_kikaku_id
+                                      AND m.sakujo_flg = 0) AS koumoku_suu
+                             FROM M_KENSA_KIKAKU s JOIN M_HINMOKU i ON i.hinmoku_id = s.hinmoku_id
+                            WHERE s.koutei_id = ANY($1::bigint[]) AND s.sakujo_flg = 0
+                              AND NOT EXISTS (SELECT 1 FROM M_KENSA_KIKAKU o WHERE o.hinmoku_id = s.hinmoku_id
+                                                 AND o.koutei_id = s.koutei_id AND o.han > s.han AND o.sakujo_flg = 0)
+                            ORDER BY i.itm_cd, i.sub1""", [ks])
+    return {"katashiki": _by(kat, "koutei_id"), "hyoujun": _by(hy, "koutei_id"), "kensa": _by(ke, "koutei_id")}
+
+
+def _henka(tounyuu: list[dict], sanshutsu: list[dict], kansan: dict) -> dict | None:
+    """ステップでの品目・単位の変化（主材 → 産出）。変わらなければ None。
+    戻り値: {'hinmoku': 品目が変わるか, 'tani': 単位が変わるか, 'moto_tani', 'saki_tani',
+             'keisuu': 主材1単位が産出の何単位か（単位が変わるのに換算が無ければ None）}"""
+    shu = [x for x in tounyuu if x["shuzai"]]
+    if not sanshutsu or not shu:
+        return None
+    moto = shu[0]
+    hin = len(sanshutsu) > 1 or sanshutsu[0]["hinmoku_id"] not in [x["hinmoku_id"] for x in shu]
+    saki = sanshutsu[0]
+    mt, st = moto["kijun_tani"], saki["kijun_tani"]
+    if not hin and mt == st:
+        return None
+    keisuu: Decimal | None = Decimal(1)
+    if mt != st:   # _common.kansan_keisuu と同じ決め方
+        a = kansan.get((saki["hinmoku_id"], mt))
+        b = kansan.get((moto["hinmoku_id"], st))
+        keisuu = D(a) if a else (Decimal(1) / D(b) if b else None)
+    return {"hinmoku": hin, "tani": mt != st, "moto_tani": mt, "saki_tani": st, "keisuu": keisuu}
+
+
+# ---------------------------------------------------------------------------
+# 製品BOP の構成
+# ---------------------------------------------------------------------------
+async def _bop_kumitate(db: Database, where: str, params: list) -> list[dict]:
+    bops = await db.query(f"""SELECT b.seihin_bop_id, b.houjin_id, h.houjin_cd, b.hinmoku_id, i.itm_cd, i.sub1, i.hinmoku_mei,
+                                     i.hinmoku_kbn, i.kijun_tani, b.han, b.joutai_kbn, b.tekiyou_kaishi_bi
+                                FROM M_SEIHIN_BOP b JOIN M_HOUJIN h ON h.houjin_id = b.houjin_id
+                                JOIN M_HINMOKU i ON i.hinmoku_id = b.hinmoku_id
+                               WHERE b.sakujo_flg = 0 {where}
+                               ORDER BY h.houjin_cd, i.itm_cd, i.sub1, b.han""", params)
+    if not bops:
+        return []
+    bids = int_array({b["seihin_bop_id"] for b in bops})
+    us = await db.query("""SELECT u.bop_shiyou_kasho_id, u.seihin_bop_id, u.shiyou_jun, g.koutei_group_id, g.koutei_group_cd,
+                                  g.koutei_group_mei, g.han AS koutei_group_han, g.joutai_kbn AS koutei_group_joutai_kbn,
+                                  k.kyoten_id AS kitei_jisshi_kyoten_id, k.kyoten_cd AS kitei_jisshi_kyoten_cd,
+                                  k.kyoten_mei AS kitei_jisshi_kyoten_mei, u.hyoujun_lt
+                             FROM M_BOP_SHIYOU_KASHO u JOIN M_KOUTEI_GROUP g ON g.koutei_group_id = u.koutei_group_id
+                             JOIN M_KYOTEN k ON k.kyoten_id = u.kitei_jisshi_kyoten_id
+                            WHERE u.seihin_bop_id = ANY($1::bigint[]) AND u.sakujo_flg = 0 ORDER BY u.shiyou_jun""", [bids])
+    steps, uwagaki, wari = [], [], []
+    if us:
+        uids = int_array({u["bop_shiyou_kasho_id"] for u in us})
+        steps = await db.query("""SELECT s.koutei_group_step_id, s.koutei_group_id, s.step_no, p.koutei_id, p.koutei_cd,
+                                         p.koutei_mei, p.koutei_kbn, s.step_shubetsu_kbn, s.shikyuu_keitai_kbn
+                                    FROM M_KOUTEI_GROUP_STEP s JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id
+                                   WHERE s.koutei_group_id = ANY($1::bigint[]) AND s.sakujo_flg = 0 ORDER BY s.step_no""",
+                               [int_array({u["koutei_group_id"] for u in us})])
+        uwagaki = await db.query("""SELECT o.bop_step_kyoten_id, o.bop_shiyou_kasho_id, o.koutei_group_step_id,
+                                           k.kyoten_id, k.kyoten_cd, k.kyoten_mei
+                                      FROM M_BOP_STEP_KYOTEN o JOIN M_KYOTEN k ON k.kyoten_id = o.jisshi_kyoten_id
+                                     WHERE o.bop_shiyou_kasho_id = ANY($1::bigint[]) AND o.sakujo_flg = 0""", [uids])
+        wari = await db.query("""SELECT w.bop_hinmoku_wariate_id, w.bop_shiyou_kasho_id, w.koutei_group_step_id,
+                                        w.tounyuu_sanshutsu_kbn, w.kousei_suuryou, w.sanshutsu_hiritsu, w.hyoujun_budomari,
+                                        i.hinmoku_id, i.itm_cd, i.sub1, i.hinmoku_mei, i.hinmoku_kbn, i.kijun_tani
+                                   FROM M_BOP_HINMOKU_WARIATE w JOIN M_HINMOKU i ON i.hinmoku_id = w.hinmoku_id
+                                  WHERE w.bop_shiyou_kasho_id = ANY($1::bigint[]) AND w.sakujo_flg = 0
+                                  ORDER BY w.bop_hinmoku_wariate_id""", [uids])
+    seni = await db.query("""SELECT r.bop_seni_id, r.seihin_bop_id, r.seni_moto_bop_shiyou_kasho_id AS moto_id,
+                                    a.shiyou_jun AS moto_shiyou_jun, ga.koutei_group_mei AS moto_koutei_group_mei,
+                                    r.seni_saki_bop_shiyou_kasho_id AS saki_id, c.shiyou_jun AS saki_shiyou_jun,
+                                    gc.koutei_group_mei AS saki_koutei_group_mei,
+                                    r.seni_saki_koutei_group_step_id AS saki_step_id, st.step_no AS saki_step_no,
+                                    sp.koutei_mei AS saki_koutei_mei, r.seni_shubetsu_kbn
+                               FROM M_BOP_SENI r
+                               JOIN M_BOP_SHIYOU_KASHO a ON a.bop_shiyou_kasho_id = r.seni_moto_bop_shiyou_kasho_id
+                               JOIN M_KOUTEI_GROUP ga ON ga.koutei_group_id = a.koutei_group_id
+                               JOIN M_BOP_SHIYOU_KASHO c ON c.bop_shiyou_kasho_id = r.seni_saki_bop_shiyou_kasho_id
+                               JOIN M_KOUTEI_GROUP gc ON gc.koutei_group_id = c.koutei_group_id
+                               LEFT JOIN M_KOUTEI_GROUP_STEP st ON st.koutei_group_step_id = r.seni_saki_koutei_group_step_id
+                               LEFT JOIN M_KOUTEI sp ON sp.koutei_id = st.koutei_id
+                              WHERE r.seihin_bop_id = ANY($1::bigint[]) AND r.sakujo_flg = 0
+                              ORDER BY a.shiyou_jun, c.shiyou_jun, r.bop_seni_id""", [bids])
+    futai = await _koutei_futai(db, {s["koutei_id"] for s in steps})
+    g_seni = []
+    if us:
+        g_seni = await db.query("""SELECT koutei_group_id, seni_moto_koutei_group_step_id AS a, seni_saki_koutei_group_step_id AS b
+                                     FROM M_KOUTEI_GROUP_SENI WHERE koutei_group_id = ANY($1::bigint[]) AND sakujo_flg = 0""",
+                                [int_array({u["koutei_group_id"] for u in us})])
+    g_seni_by = _by(g_seni, "koutei_group_id")
+    hin_ids = {w["hinmoku_id"] for w in wari} | {b["hinmoku_id"] for b in bops}
+    kansan_rows = await db.query("""SELECT hinmoku_tani_kansan_id, hinmoku_id, tani, kansan_keisuu FROM M_HINMOKU_TANI_KANSAN
+                                     WHERE hinmoku_id = ANY($1::bigint[]) AND sakujo_flg = 0 ORDER BY tani""",
+                                 [int_array(hin_ids)])
+    kansan = {(r["hinmoku_id"], r["tani"]): r["kansan_keisuu"] for r in kansan_rows if D(r["kansan_keisuu"]) > 0}
+    kby = _by(kansan_rows, "hinmoku_id")
+    us_by, st_by, seni_by = _by(us, "seihin_bop_id"), _by(steps, "koutei_group_id"), _by(seni, "seihin_bop_id")
+    uw = {(o["bop_shiyou_kasho_id"], o["koutei_group_step_id"]): o for o in uwagaki}
+    w_by: dict = {}
+    for w in wari:
+        w_by.setdefault((w["bop_shiyou_kasho_id"], w["koutei_group_step_id"]), []).append(w)
+    for b in bops:
+        b["henshuu_ka"] = b["joutai_kbn"] == "DRAFT"
+        mine = us_by.get(b["seihin_bop_id"], [])
+        uid_set = {u["bop_shiyou_kasho_id"] for u in mine}
+        all_w = [w for (u, _s), ws in w_by.items() if u in uid_set for w in ws]
+        out_ids = {w["hinmoku_id"] for w in all_w if w["tounyuu_sanshutsu_kbn"] == "OUT"}
+        hin_all = {w["hinmoku_id"] for w in all_w} | {b["hinmoku_id"]}
+        b_seni = [r for r in seni_by.get(b["seihin_bop_id"], []) if r["seni_shubetsu_kbn"] != "REWORK"]
+        u_jun = _nagare([u["bop_shiyou_kasho_id"] for u in mine], [(r["moto_id"], r["saki_id"]) for r in b_seni])
+        for u in mine:
+            u.pop("seihin_bop_id")
+            u["nagare_jun"] = u_jun[u["bop_shiyou_kasho_id"]]
+            u["tsugi"] = [{"shiyou_jun": r["saki_shiyou_jun"], "koutei_group_mei": r["saki_koutei_group_mei"],
+                           "seni_shubetsu_kbn": r["seni_shubetsu_kbn"]} for r in b_seni
+                          if r["moto_id"] == u["bop_shiyou_kasho_id"] and r["saki_id"] != r["moto_id"]]
+            u["steps"] = []
+            g_steps = st_by.get(u["koutei_group_id"], [])
+            s_jun = _nagare([x["koutei_group_step_id"] for x in g_steps],
+                            [(e["a"], e["b"]) for e in g_seni_by.get(u["koutei_group_id"], [])])
+            for s0 in g_steps:
+                s = dict(s0)
+                s.pop("koutei_group_id")
+                s["nagare_jun"] = s_jun[s["koutei_group_step_id"]]
+                o = uw.get((u["bop_shiyou_kasho_id"], s["koutei_group_step_id"]))
+                s["bop_step_kyoten_id"] = o["bop_step_kyoten_id"] if o else None
+                s["uwagaki"] = o is not None
+                s["jisshi_kyoten_id"] = o["kyoten_id"] if o else u["kitei_jisshi_kyoten_id"]
+                s["jisshi_kyoten_cd"] = o["kyoten_cd"] if o else u["kitei_jisshi_kyoten_cd"]
+                s["jisshi_kyoten_mei"] = o["kyoten_mei"] if o else u["kitei_jisshi_kyoten_mei"]
+                ws = []
+                for w0 in w_by.get((u["bop_shiyou_kasho_id"], s["koutei_group_step_id"]), []):
+                    w = {k: v for k, v in w0.items() if k not in ("bop_shiyou_kasho_id", "koutei_group_step_id")}
+                    w["shuzai"] = (w["tounyuu_sanshutsu_kbn"] == "IN" and
+                                   (w["hinmoku_kbn"] != "RAW" or w["hinmoku_id"] in out_ids or w["hinmoku_id"] == b["hinmoku_id"]))
+                    w["tani_kansan"] = [{k: v for k, v in r.items() if k != "hinmoku_id"} for r in kby.get(w["hinmoku_id"], [])]
+                    ws.append(w)
+                s["tounyuu"] = [w for w in ws if w["tounyuu_sanshutsu_kbn"] == "IN"]
+                s["sanshutsu"] = [w for w in ws if w["tounyuu_sanshutsu_kbn"] == "OUT"]
+                s["henka"] = _henka(s["tounyuu"], s["sanshutsu"], kansan)
+                s["souchi_katashiki"] = [{k: v for k, v in x.items() if k != "koutei_id"}
+                                         for x in futai["katashiki"].get(s["koutei_id"], [])]
+                s["sagyou_hyoujun"] = [{k: v for k, v in x.items() if k != "koutei_id"}
+                                       for x in futai["hyoujun"].get(s["koutei_id"], []) if x["hinmoku_id"] in hin_all]
+                s["kensa_kikaku"] = [{k: v for k, v in x.items() if k != "koutei_id"}
+                                     for x in futai["kensa"].get(s["koutei_id"], []) if x["hinmoku_id"] in hin_all]
+                u["steps"].append(s)
+        _nagare_hinmoku(mine, b_seni, hin_all)
+        b["shiyou_kasho"] = mine
+        b["iriguchi"] = _iriguchi(mine)
+        b["seni"] = [{k: v for k, v in r.items() if k != "seihin_bop_id"} for r in seni_by.get(b["seihin_bop_id"], [])]
+        b["kakunin"] = _kakunin(b)
+    return bops
+
+
+def _nagare_hinmoku(us: list[dict], seni: list[dict], hin_all: set) -> None:
+    """工程ごとに「実際に流れる品目」（ロットの品目になりうるもの）を求めて 'nagare_hinmoku_ids' に入れ、作業標準・検査規格を
+    その品目のものだけに絞る。流れる順に工程をたどり、投入（主材）の登録があればその品目、無ければ前の工程から来る品目
+    （前の工程の産出。産出の登録が無ければそこを流れた品目のまま）。工程グループの最初は、進み方の元の工程グループを
+    出た品目。どれからも決まらない工程は、製品BOP に出てくる品目すべて（隠しすぎないため）。"""
+    deta: dict = {}
+    for u in sorted(us, key=lambda x: x["nagare_jun"]):
+        uid = u["bop_shiyou_kasho_id"]
+        kita: set = set()
+        for r in seni:
+            if r["saki_id"] == uid and r["moto_id"] != uid:
+                kita |= deta.get(r["moto_id"], set())
+        for s in sorted(u["steps"], key=lambda x: x["nagare_jun"]):
+            shu = {w["hinmoku_id"] for w in s["tounyuu"] if w["shuzai"]}
+            nagare = shu or kita or {w["hinmoku_id"] for w in s["tounyuu"]}
+            out = {w["hinmoku_id"] for w in s["sanshutsu"]}
+            kita = out or nagare or kita
+            miru = nagare or hin_all
+            s["nagare_hinmoku_ids"] = sorted(miru)
+            s["sagyou_hyoujun"] = [x for x in s["sagyou_hyoujun"] if x["hinmoku_id"] in miru]
+            s["kensa_kikaku"] = [x for x in s["kensa_kikaku"] if x["hinmoku_id"] in miru]
+        deta[uid] = kita
+
+
+def _iriguchi(us: list[dict]) -> list[dict]:
+    """入口の品目：最初の工程グループ（使用順の最小）の最初の工程（流れる順の先頭）に投入する主材。ロットを次の製品BOP へ
+    引き継ぐときの候補と同じ決め方（koutei_jisseki._IRIGUCHI_SQL。DESIGN_NOTES 93）。"""
+    if not us:
+        return []
+    u = min(us, key=lambda x: x["shiyou_jun"])
+    out, seen = [], set()
+    for s in sorted(u["steps"], key=lambda x: x["nagare_jun"])[:1]:
+        for w in s["tounyuu"]:
+            if w["shuzai"] and w["hinmoku_id"] not in seen:
+                seen.add(w["hinmoku_id"])
+                out.append({k: w[k] for k in ("hinmoku_id", "itm_cd", "sub1", "hinmoku_mei", "hinmoku_kbn", "kijun_tani")}
+                           | {"shiyou_jun": u["shiyou_jun"], "koutei_group_mei": u["koutei_group_mei"],
+                              "step_no": s["step_no"], "koutei_mei": s["koutei_mei"]})
+    return out
+
+
+def moto_bop(bops: list[dict], b: dict) -> list[dict]:
+    """元になる中間品の製品BOP を遡って並べる（近い順。深さ優先）。b の入口の品目（_iriguchi）を対象品目に持つ同じ法人の
+    製品BOP を元とし、その元の入口の品目…と遡る。版は承認済、無ければ廃止でない最新の版。同じ製品BOP は1度だけ出す。
+    bops＝kousei_ichiran の戻り値（法人をまたいでもよい）。
+
+    戻り値: [{'dan': 1（b のすぐ元）, 2, …, 'hinmoku': 入口の品目（_iriguchi の1行。'shiyou_jun','koutei_group_mei',
+              'step_no','koutei_mei' は投入する側の工程）, 'saki_seihin_bop_id': 投入する側の製品BOP,
+              'bop': 元の製品BOP の構成（bop_kousei と同じ形）}]
+    """
+    out: list[dict] = []
+    seen = {b["seihin_bop_id"]}
+
+    def erabu(houjin_id, hinmoku_id):
+        hs = [x for x in bops if x["houjin_id"] == houjin_id and x["hinmoku_id"] == hinmoku_id
+              and x["joutai_kbn"] != "OBSOLETE"]
+        ok = [x for x in hs if x["joutai_kbn"] == "APPROVED"]
+        return max(ok or hs, key=lambda x: x["han"]) if hs else None
+
+    def walk(cur: dict, dan: int):
+        for h in cur.get("iriguchi") or []:
+            m = erabu(cur["houjin_id"], h["hinmoku_id"])
+            if not m or m["seihin_bop_id"] in seen:
+                continue
+            seen.add(m["seihin_bop_id"])
+            out.append({"dan": dan, "hinmoku": h, "saki_seihin_bop_id": cur["seihin_bop_id"], "bop": m})
+            walk(m, dan + 1)
+
+    walk(b, 1)
+    return out
+
+
+def _kakunin(b: dict) -> list[str]:
+    """登録内容の気づき（承認の前に見直す点）。止めはしない。"""
+    out = []
+    us = b["shiyou_kasho"]
+    if not us:
+        out.append("工程グループがまだありません")
+    saki = {r["saki_id"] for r in b["seni"] if r["seni_shubetsu_kbn"] != "REWORK"}
+    for u in us[1:]:
+        if u["bop_shiyou_kasho_id"] not in saki:
+            out.append(f"{u['shiyou_jun']} {u['koutei_group_mei']} に進む「進み方」がありません")
+    for u in us:
+        if u["koutei_group_joutai_kbn"] != "APPROVED":
+            jt = {"DRAFT": "作成中", "OBSOLETE": "廃止"}.get(u["koutei_group_joutai_kbn"], u["koutei_group_joutai_kbn"])
+            out.append(f"{u['shiyou_jun']} {u['koutei_group_mei']} の工程グループの版が{jt}です")
+        for s in u["steps"]:
+            h = s["henka"]
+            if h and h["tani"] and h["keisuu"] is None:
+                out.append(f"{u['shiyou_jun']}-{s['step_no']} {s['koutei_mei']}：{h['moto_tani']} → {h['saki_tani']} の単位換算がありません")
+    return out
+
+
+async def kousei_ichiran(db: Database, houjin_cd: str | None = None) -> list[dict]:
+    """すべての製品BOP（全版）の構成。一覧（階層の表）用。戻り値: bop_kousei と同じ形のリスト（法人・品目・版の順）"""
+    if houjin_cd:
+        return await _bop_kumitate(db, "AND h.houjin_cd = $1", [houjin_cd])
+    return await _bop_kumitate(db, "", [])
+
+
+async def bop_kousei(db: Database, seihin_bop_id: int) -> dict:
+    """製品BOP 1版の構成（行の ID つき。画面で選んでその場で直すため）。
+
+    戻り値: {'seihin_bop_id','houjin_id','houjin_cd','hinmoku_id','itm_cd','sub1','hinmoku_mei','hinmoku_kbn','kijun_tani','han',
+             'joutai_kbn','tekiyou_kaishi_bi','henshuu_ka'（作成中＝直せる）,'kakunin': [見直す点の文],
+             'shiyou_kasho': [{'bop_shiyou_kasho_id','shiyou_jun','nagare_jun'（進み方をたどった実際に流れる順。0 から。
+                 リワークの戻りは数えない。リストの並びは使用順のまま）,'tsugi': [{'shiyou_jun','koutei_group_mei',
+                 'seni_shubetsu_kbn'}]（次に進む工程グループ。無ければ最後）,'koutei_group_id','koutei_group_cd','koutei_group_mei',
+                 'koutei_group_han','koutei_group_joutai_kbn','kitei_jisshi_kyoten_id','kitei_jisshi_kyoten_cd',
+                 'kitei_jisshi_kyoten_mei','hyoujun_lt',
+                 'steps': [{'koutei_group_step_id','step_no','nagare_jun'（グループ内遷移をたどった順）,'koutei_id','koutei_cd',
+                     'koutei_mei','koutei_kbn','step_shubetsu_kbn','shikyuu_keitai_kbn','jisshi_kyoten_id','jisshi_kyoten_cd','jisshi_kyoten_mei','uwagaki','bop_step_kyoten_id',
+                     'tounyuu': [{'bop_hinmoku_wariate_id','hinmoku_id','itm_cd','sub1','hinmoku_mei','hinmoku_kbn','kijun_tani',
+                                  'kousei_suuryou','shuzai'（主材とみなすか）,'tani_kansan': [{'hinmoku_tani_kansan_id','tani',
+                                  'kansan_keisuu'}]}],
+                     'sanshutsu': [{…同じ列。'sanshutsu_hiritsu','hyoujun_budomari'}],
+                     'henka': None | {'hinmoku','tani','moto_tani','saki_tani','keisuu'}（主材 → 産出の品目・単位の変化）,
+                     'souchi_katashiki': [{'koutei_souchi_katashiki_id','souchi_katashiki_id','souchi_katashiki_cd',
+                         'souchi_katashiki_mei','kataban','souchi': [{'souchi_cd','souchi_mei','kadou_joutai_kbn','kyoten_cd',
+                         'sagyouku_cd'}]}],
+                     'sagyou_hyoujun': [{'sagyou_hyoujun_id','hinmoku_id','itm_cd','sub1','hinmoku_mei','han','hyoujun_jikan_fun',
+                         'chuui_jikou','bunsho_sanshou','tejun': [{'sagyou_hyoujun_tejun_id','tejun_no','tejun_naiyou',
+                         'kanri_point'}]}]（その工程を実際に流れる品目 × その工程の最新の版）,
+                     'nagare_hinmoku_ids': [その工程を実際に流れる品目の ID。投入（主材）の登録があればその品目、無ければ
+                         前の工程から来る品目。決まらなければ製品BOP に出てくる品目すべて],
+                     'kensa_kikaku': [{'kensa_kikaku_id','hinmoku_id','itm_cd','sub1','han','nukitori_houshiki_kbn',
+                         'koumoku_suu'}]}]}],
+             'seni': [{'bop_seni_id','moto_id','moto_shiyou_jun','moto_koutei_group_mei','saki_id','saki_shiyou_jun',
+                       'saki_koutei_group_mei','saki_step_id','saki_step_no','saki_koutei_mei','seni_shubetsu_kbn'}],
+             'iriguchi': [{'hinmoku_id','itm_cd','sub1','hinmoku_mei','hinmoku_kbn','kijun_tani','shiyou_jun','koutei_group_mei',
+                           'step_no','koutei_mei'}]（入口の品目：最初の工程に投入する主材。次の製品BOP へ引き継げる品目）,
+             'moto': moto_bop の戻り値（元になる中間品の製品BOP を遡ったもの。bop_kousei だけ。kousei_ichiran には無い）}
+    例外: MASTER_NASHI
+    """
+    rows = await _bop_kumitate(db, "AND b.seihin_bop_id = $1", [int(seihin_bop_id)])
+    if not rows:
+        raise GyoumuError("MASTER_NASHI", taishou="製品BOP", cd=seihin_bop_id)
+    b = rows[0]
+    b["moto"] = moto_bop(await _bop_kumitate(db, "AND b.houjin_id = $1", [b["houjin_id"]]), b)
+    return b
+
+
+def buzai_hyou(bop: dict) -> list[dict]:
+    """部材表（BOM）：製品BOP の構成（bop_kousei の戻り値）から、品目ごとに「どの工程で入れて、どの工程で出来るか」をまとめる。
+
+    戻り値: [{'hinmoku_id','itm_cd','sub1','hinmoku_mei','hinmoku_kbn','kijun_tani',
+              'shurui': 'BUZAI'（外から入れる部材）|'SHUZAI'（流す品目）|'SANSHUTSU'（工程で出来る品目）,
+              'tounyuu': [{'basho': '10-30 メッキ・膜厚選別', 'kousei_suuryou'}], 'sanshutsu': [{'basho', 'sanshutsu_hiritsu',
+              'hyoujun_budomari'}]}]（部材 → 流す品目 → 出来る品目の順）
+    """
+    items: dict = {}
+    for u in bop["shiyou_kasho"]:
+        for s in u["steps"]:
+            basho = f"{u['shiyou_jun']}-{s['step_no']} {s['koutei_mei']}"
+            for w in s["tounyuu"] + s["sanshutsu"]:
+                it = items.setdefault(w["hinmoku_id"], {
+                    **{k: w[k] for k in ("hinmoku_id", "itm_cd", "sub1", "hinmoku_mei", "hinmoku_kbn", "kijun_tani")},
+                    "tounyuu": [], "sanshutsu": [], "_shu": False})
+                if w["tounyuu_sanshutsu_kbn"] == "IN":
+                    it["tounyuu"].append({"basho": basho, "kousei_suuryou": w["kousei_suuryou"]})
+                    it["_shu"] = it["_shu"] or w["shuzai"]
+                else:
+                    it["sanshutsu"].append({"basho": basho, "sanshutsu_hiritsu": w["sanshutsu_hiritsu"],
+                                            "hyoujun_budomari": w["hyoujun_budomari"]})
+    out = []
+    for it in items.values():
+        shu = it.pop("_shu")
+        it["shurui"] = "SANSHUTSU" if it["sanshutsu"] and not it["tounyuu"] else ("SHUZAI" if shu or it["sanshutsu"] else "BUZAI")
+        out.append(it)
+    order = {"BUZAI": 0, "SHUZAI": 1, "SANSHUTSU": 2}
+    out.sort(key=lambda x: (order[x["shurui"]], x["itm_cd"], x["sub1"] or ""))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 工程グループの構成
+# ---------------------------------------------------------------------------
+async def koutei_group_ichiran(db: Database, houjin_cd: str | None = None) -> list[dict]:
+    """工程グループ（全版）の構成。
+
+    戻り値: [{'koutei_group_id','houjin_id','houjin_cd','koutei_group_cd','koutei_group_mei','han','joutai_kbn',
+              'tekiyou_kaishi_bi','henshuu_ka',
+              'steps': [{'koutei_group_step_id','step_no','nagare_jun'（グループ内遷移をたどった順。0 から）,'koutei_id',
+                         'koutei_cd','koutei_mei','koutei_kbn','step_shubetsu_kbn','shikyuu_keitai_kbn',
+                         'souchi_katashiki': [bop_kousei と同じ形]}],
+              'seni': [{'koutei_group_seni_id','moto_step_id','moto_step_no','saki_step_id','saki_step_no','seni_shubetsu_kbn'}],
+              'shiyou_seihin': [{'seihin_bop_id','itm_cd','sub1','han','joutai_kbn'}]（この工程グループを使う製品BOP）}]
+    """
+    params, cond = [], ""
+    if houjin_cd:
+        params.append(houjin_cd)
+        cond = " AND h.houjin_cd = $1"
+    gs = await db.query(f"""SELECT g.koutei_group_id, g.houjin_id, h.houjin_cd, g.koutei_group_cd, g.koutei_group_mei, g.han,
+                                   g.joutai_kbn, g.tekiyou_kaishi_bi
+                              FROM M_KOUTEI_GROUP g JOIN M_HOUJIN h ON h.houjin_id = g.houjin_id
+                             WHERE g.sakujo_flg = 0{cond} ORDER BY h.houjin_cd, g.koutei_group_cd, g.han""", params)
+    if not gs:
+        return []
+    gids = int_array({g["koutei_group_id"] for g in gs})
+    steps = await db.query("""SELECT s.koutei_group_step_id, s.koutei_group_id, s.step_no, p.koutei_id, p.koutei_cd, p.koutei_mei,
+                                     p.koutei_kbn, s.step_shubetsu_kbn, s.shikyuu_keitai_kbn
+                                FROM M_KOUTEI_GROUP_STEP s JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id
+                               WHERE s.koutei_group_id = ANY($1::bigint[]) AND s.sakujo_flg = 0 ORDER BY s.step_no""", [gids])
+    seni = await db.query("""SELECT t.koutei_group_seni_id, t.koutei_group_id, a.koutei_group_step_id AS moto_step_id,
+                                    a.step_no AS moto_step_no, b.koutei_group_step_id AS saki_step_id, b.step_no AS saki_step_no,
+                                    t.seni_shubetsu_kbn
+                               FROM M_KOUTEI_GROUP_SENI t
+                               JOIN M_KOUTEI_GROUP_STEP a ON a.koutei_group_step_id = t.seni_moto_koutei_group_step_id
+                               JOIN M_KOUTEI_GROUP_STEP b ON b.koutei_group_step_id = t.seni_saki_koutei_group_step_id
+                              WHERE t.koutei_group_id = ANY($1::bigint[]) AND t.sakujo_flg = 0
+                              ORDER BY a.step_no, b.step_no""", [gids])
+    seihin = await db.query("""SELECT DISTINCT u.koutei_group_id, b.seihin_bop_id, i.itm_cd, i.sub1, b.han, b.joutai_kbn
+                                 FROM M_BOP_SHIYOU_KASHO u JOIN M_SEIHIN_BOP b ON b.seihin_bop_id = u.seihin_bop_id
+                                 JOIN M_HINMOKU i ON i.hinmoku_id = b.hinmoku_id
+                                WHERE u.koutei_group_id = ANY($1::bigint[]) AND u.sakujo_flg = 0 AND b.sakujo_flg = 0
+                                ORDER BY i.itm_cd, i.sub1, b.han""", [gids])
+    futai = await _koutei_futai(db, {s["koutei_id"] for s in steps})
+    sby, eby, pby = _by(steps, "koutei_group_id"), _by(seni, "koutei_group_id"), _by(seihin, "koutei_group_id")
+    for g in gs:
+        gid = g["koutei_group_id"]
+        g["henshuu_ka"] = g["joutai_kbn"] == "DRAFT"
+        s_jun = _nagare([s["koutei_group_step_id"] for s in sby.get(gid, [])],
+                        [(e["moto_step_id"], e["saki_step_id"]) for e in eby.get(gid, [])])
+        g["steps"] = [{**{k: v for k, v in s.items() if k != "koutei_group_id"},
+                       "nagare_jun": s_jun[s["koutei_group_step_id"]],
+                       "souchi_katashiki": [{k: v for k, v in x.items() if k != "koutei_id"}
+                                            for x in futai["katashiki"].get(s["koutei_id"], [])]} for s in sby.get(gid, [])]
+        g["seni"] = [{k: v for k, v in x.items() if k != "koutei_group_id"} for x in eby.get(gid, [])]
+        g["shiyou_seihin"] = [{k: v for k, v in x.items() if k != "koutei_group_id"} for x in pby.get(gid, [])]
+    return gs
+
+
+# ---------------------------------------------------------------------------
+# 選択肢
+# ---------------------------------------------------------------------------
+# shurui → (SQL〔value・label・hosoku・kbn・houjin_id〕, 区分の種別〔表示名にする〕)
+_SENTAKU = {
+    "hinmoku": ("""SELECT x.hinmoku_id AS value, x.itm_cd || CASE WHEN x.sub1 <> '' THEN ' ' || x.sub1 ELSE '' END || '　'
+                          || x.hinmoku_mei AS label, x.kijun_tani AS hosoku, x.hinmoku_kbn AS kbn, x.houjin_id
+                     FROM M_HINMOKU x WHERE x.sakujo_flg = 0""", "HINMOKU_KBN"),
+    "koutei": ("""SELECT x.koutei_id AS value, x.koutei_cd || '　' || COALESCE(x.koutei_mei, '') AS label, NULL AS hosoku,
+                         x.koutei_kbn AS kbn, x.houjin_id FROM M_KOUTEI x WHERE x.sakujo_flg = 0""", "KOUTEI_KBN"),
+    "koutei_group": ("""SELECT x.koutei_group_id AS value, x.koutei_group_cd || '　' || COALESCE(x.koutei_group_mei, '') AS label,
+                               '版' || x.han AS hosoku, x.joutai_kbn AS kbn, x.houjin_id
+                          FROM M_KOUTEI_GROUP x WHERE x.sakujo_flg = 0 AND x.joutai_kbn <> 'OBSOLETE'""", "HAN_JOUTAI_KBN"),
+    "souchi_katashiki": ("""SELECT x.souchi_katashiki_id AS value, x.souchi_katashiki_cd || '　' || COALESCE(x.souchi_katashiki_mei, '')
+                                   AS label, x.kataban AS hosoku, NULL AS kbn, x.houjin_id
+                              FROM M_SOUCHI_KATASHIKI x WHERE x.sakujo_flg = 0""", None),
+    "kyoten": ("""SELECT x.kyoten_id AS value, x.kyoten_cd || '　' || COALESCE(x.kyoten_mei, '') AS label, NULL AS hosoku,
+                         x.kyoten_kbn AS kbn, NULL::bigint AS houjin_id FROM M_KYOTEN x WHERE x.sakujo_flg = 0""", "KYOTEN_KBN"),
+    "houjin": ("""SELECT x.houjin_id AS value, x.houjin_cd || '　' || COALESCE(x.houjin_mei, '') AS label, NULL AS hosoku,
+                         NULL AS kbn, NULL::bigint AS houjin_id FROM M_HOUJIN x WHERE x.sakujo_flg = 0""", None),
+}
+
+
+async def sentakushi(db: Database, shurui: str, houjin_id: int | None = None) -> list[dict]:
+    """入力欄の選択肢。shurui＝'hinmoku'／'koutei'／'koutei_group'（廃止の版は除く）／'souchi_katashiki'／'kyoten'／'houjin'。
+    houjin_id を渡すとその法人のものだけ（拠点・法人は絞らない。実施拠点は外注先・グループ工場も選べるため）。
+    戻り値: [{'value': id, 'label', 'sub': 補足（区分の表示名・単位・版など）}]（表示名順）"""
+    if shurui not in _SENTAKU:
+        raise GyoumuError("HOSHU_TAISHOU_GAI", table=shurui)
+    sql, kbn = _SENTAKU[shurui]
+    rows = await db.query(f"SELECT * FROM ({sql}) q ORDER BY label")
+    return [{"value": r["value"], "label": r["label"],
+             "sub": "　".join(x for x in (r["hosoku"], code_label(kbn, r["kbn"]) if kbn and r["kbn"] else None) if x) or None}
+            for r in rows if houjin_id is None or r["houjin_id"] is None or r["houjin_id"] == houjin_id]
+
+
+# ---------------------------------------------------------------------------
+# 登録の補助
+# ---------------------------------------------------------------------------
+async def shiyou_kasho_tsuika(db: Database, user: str, values: dict) -> dict:
+    """製品BOP（作成中の版）に工程グループを足す。前の使用箇所（使用順がすぐ前）があり、そこからの「通常」の進み方が
+    まだ無ければ、前 → 足した使用箇所 の進み方（通常）も足す（足し忘れると、前の工程グループを終えたロットの行き先が無い）。
+
+    引数: values＝M_BOP_SHIYOU_KASHO の列（seihin_bop_id・shiyou_jun・koutei_group_id・kitei_jisshi_kyoten_id・hyoujun_lt）
+    戻り値: {'id': 足した使用箇所の ID, 'seni': 足した進み方の ID（足さなければ None）}
+    例外: hoshu.hoshu_hozon と同じ（HOSHU_HAN_KOTEI・HOSHU_HISSU・HOSHU_JUUFUKU ほか）
+    """
+    async with db.transaction():
+        r = await hoshu.hoshu_hozon(db, user, "M_BOP_SHIYOU_KASHO", values)
+        bid, jun = r["seihin_bop_id"], r["shiyou_jun"]
+        mae = await one(db, """SELECT bop_shiyou_kasho_id FROM M_BOP_SHIYOU_KASHO WHERE seihin_bop_id = $1 AND shiyou_jun < $2
+                                AND sakujo_flg = 0 ORDER BY shiyou_jun DESC LIMIT 1""", [bid, jun])
+        seni = None
+        if mae:
+            ari = await one(db, """SELECT 1 AS x FROM M_BOP_SENI WHERE seni_moto_bop_shiyou_kasho_id = $1
+                                    AND seni_shubetsu_kbn = 'NORMAL' AND sakujo_flg = 0""", [mae["bop_shiyou_kasho_id"]])
+            if not ari:
+                seni = await insert(db, "M_BOP_SENI", {"seihin_bop_id": bid,
+                                                       "seni_moto_bop_shiyou_kasho_id": mae["bop_shiyou_kasho_id"],
+                                                       "seni_saki_bop_shiyou_kasho_id": r["id"],
+                                                       "seni_shubetsu_kbn": "NORMAL"}, user, S_TSUIKA)
+    return {"id": r["id"], "seni": seni}
+
+
+async def step_tsuika(db: Database, user: str, values: dict) -> dict:
+    """工程グループ（作成中の版）にステップを足す。前のステップ（ステップ番号がすぐ前）があり、そこからの「通常」の
+    グループ内遷移がまだ無ければ、前 → 足したステップ の遷移（通常）も足す（無いと前の工程を終えたロットが次へ進めない）。
+
+    引数: values＝M_KOUTEI_GROUP_STEP の列（koutei_group_id・step_no・koutei_id・step_shubetsu_kbn・shikyuu_keitai_kbn）
+    戻り値: {'id': 足したステップの ID, 'seni': 足した遷移の ID（足さなければ None）}
+    例外: hoshu.hoshu_hozon と同じ
+    """
+    async with db.transaction():
+        r = await hoshu.hoshu_hozon(db, user, "M_KOUTEI_GROUP_STEP", values)
+        gid, no = r["koutei_group_id"], r["step_no"]
+        mae = await one(db, """SELECT koutei_group_step_id FROM M_KOUTEI_GROUP_STEP WHERE koutei_group_id = $1 AND step_no < $2
+                                AND sakujo_flg = 0 ORDER BY step_no DESC LIMIT 1""", [gid, no])
+        seni = None
+        if mae:
+            ari = await one(db, """SELECT 1 AS x FROM M_KOUTEI_GROUP_SENI WHERE seni_moto_koutei_group_step_id = $1
+                                    AND seni_shubetsu_kbn = 'NORMAL' AND sakujo_flg = 0""", [mae["koutei_group_step_id"]])
+            if not ari:
+                seni = await insert(db, "M_KOUTEI_GROUP_SENI", {"koutei_group_id": gid,
+                                                               "seni_moto_koutei_group_step_id": mae["koutei_group_step_id"],
+                                                               "seni_saki_koutei_group_step_id": r["id"],
+                                                               "seni_shubetsu_kbn": "NORMAL"}, user, S_TSUIKA)
+    return {"id": r["id"], "seni": seni}
+
+
+async def sakujo(db: Database, user: str, table: str, row_id: int) -> dict:
+    """1行を、その中身（子の行）ごと論理削除する。子：使用箇所＝品目割当・実施拠点の上書き・その使用箇所の進み方、
+    製品BOP＝使用箇所とその子・進み方、工程グループのステップ＝そのステップのグループ内遷移、工程グループ＝ステップ・遷移、
+    作業標準＝手順。子を持たない表は hoshu.hoshu_sakujo と同じ。
+
+    版の決まり（承認済・廃止の版、旧版の作業標準は直せない）と、子以外からの参照（ロット・実績など）は hoshu と同じに断る。
+    戻り値: {'id', 'ko': 消した子の行数}
+    例外: HOSHU_HAN_KOTEI、HOSHU_SANSHOU_ARI、MASTER_NASHI
+    """
+    meta = hoshu.hoshu_meta(table)
+    n = 0
+    async with db.transaction():
+        row = await one(db, f"SELECT * FROM {table} WHERE {meta['pk']} = $1 AND sakujo_flg = 0", [int(row_id)])
+        if not row:
+            raise GyoumuError("MASTER_NASHI", taishou=meta["jp"], cd=row_id)
+        await hoshu._han_kenshou(db, table, {}, row)   # 子を消す前に、版が直せる状態かを確かめる
+        n = await _ko_sakujo(db, user, table, int(row_id))
+        await hoshu.hoshu_sakujo(db, user, table, int(row_id))
+    return {"id": int(row_id), "ko": n}
+
+
+async def _ko_sakujo(db: Database, user: str, table: str, row_id: int) -> int:
+    n = 0
+    for child, fks in _KO.get(table, []):
+        cond = " OR ".join(f"{fk} = $1" for fk in fks)
+        pk = pk_column(child)
+        for r in await db.query(f"SELECT {pk} AS id FROM {child} WHERE ({cond}) AND sakujo_flg = 0", [row_id]):
+            n += await _ko_sakujo(db, user, child, r["id"])
+            await update(db, child, r["id"], {"sakujo_flg": 1}, user, S_SAKUJO)
+            n += 1
+    return n

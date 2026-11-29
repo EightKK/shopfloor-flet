@@ -1,0 +1,235 @@
+"""スキーマの適用とサンプルデータの投入。
+
+- `await ensure_schema(db)` … スキーマ未適用なら schema.sql とサンプルデータを流す（起動時に呼ぶ）。戻り値 True＝今回適用した
+- `await reset_all(db)`     … public スキーマを消して作り直し、schema.sql とサンプルデータを流し直す（「初期化」）
+- `await apply_schema(db, with_seed=True)` … 空の DB にスキーマ（と任意でサンプルデータ）を流す
+- `await upgrade(db)`       … 前の版のスキーマで作られた DB（ブラウザに残っているもの・前の版でエクスポートしたファイル）に、
+                              後から足した列・表を足す（起動時とインポートの後に呼ぶ）。足したものの名前の list を返す
+- `await ensure_kansa(db)`  … 監査ログのトリガー（全表の登録・変更・論理削除を T_KANSA_LOG に記録）を付ける。
+                              サンプルデータの投入の後と upgrade で呼ぶ（サンプルの投入そのものは記録しない）
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from .base import Database
+
+_SCHEMA_DIR = Path(__file__).resolve().parents[1] / "schema"
+
+
+def schema_sql() -> str:
+    """schema.sql の中身（パッケージに同梱。Pyodide では展開されたファイルを読む）。"""
+    try:
+        from importlib.resources import files
+        return files("genpin.schema").joinpath("schema.sql").read_text(encoding="utf-8")
+    except Exception:  # pragma: no cover
+        return (_SCHEMA_DIR / "schema.sql").read_text(encoding="utf-8")
+
+
+async def is_applied(db: Database) -> bool:
+    """スキーマが適用済みか（T_LOT の有無で判定）。"""
+    rows = await db.query("SELECT count(*) AS n FROM information_schema.tables "
+                          "WHERE table_schema = 'public' AND table_name = 't_lot'")
+    return bool(rows and rows[0]["n"])
+
+
+def seed_sql() -> str | None:
+    """seed.sql の中身（tools/gen_seed_sql.py が seed.py から生成）。無ければ None。"""
+    try:
+        from importlib.resources import files
+        p = files("genpin.schema").joinpath("seed.sql")
+        return p.read_text(encoding="utf-8") if p.is_file() else None
+    except Exception:  # pragma: no cover
+        p = _SCHEMA_DIR / "seed.sql"
+        return p.read_text(encoding="utf-8") if p.exists() else None
+
+
+async def apply_schema(db: Database, with_seed: bool = True, use_seed_sql: bool = True) -> None:
+    """空の DB にスキーマを流し、with_seed ならサンプルデータも入れる。
+
+    use_seed_sql=True なら seed.sql（速い）を流し、無ければ seed.py（サービス関数で履歴を作る）を使う。
+    """
+    await db.exec_script(schema_sql())
+    if with_seed:
+        s = seed_sql() if use_seed_sql else None
+        if s:
+            await db.exec_script(s)
+        else:
+            from genpin.schema.seed import load_seed
+            await load_seed(db)
+    await ensure_kansa(db)
+
+
+# 監査ログ（DESIGN_NOTES 63）。誰が＝登録者・更新者（利用者コード）から M_USER を引く。何を＝表・主キー・変わった列（変更前後）。
+# 操作＝INSERT／UPDATE／DELETE（論理削除）＋ 登録処理・更新処理（サービス関数の識別子）。法人＝行の法人、無ければ利用者の法人。
+# いつ＝行の更新日時（サービスが業務の時刻で入れる。サンプルの履歴も過去の時刻で残る）。無ければ now()。
+KANSA_FUNCTION = """
+CREATE OR REPLACE FUNCTION FN_KANSA_LOG() RETURNS trigger AS $$
+DECLARE
+  n jsonb := to_jsonb(NEW); o jsonb; d jsonb := '{}'::jsonb; k text; who text; hj bigint; uid bigint; op text; shori text;
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    o := to_jsonb(OLD);
+    FOR k IN SELECT jsonb_object_keys(n) LOOP
+      IF k NOT IN ('koushinsha', 'koushin_nichiji', 'koushin_shori') AND (n -> k) IS DISTINCT FROM (o -> k) THEN
+        d := d || jsonb_build_object(k, jsonb_build_array(o -> k, n -> k));
+      END IF;
+    END LOOP;
+    IF d = '{}'::jsonb THEN RETURN NULL; END IF;
+    op := CASE WHEN (n ->> 'sakujo_flg') = '1' AND (o ->> 'sakujo_flg') = '0' THEN 'DELETE' ELSE 'UPDATE' END;
+    who := n ->> 'koushinsha'; shori := n ->> 'koushin_shori';
+  ELSE
+    d := n - 'tourokusha' - 'touroku_nichiji' - 'touroku_shori' - 'koushinsha' - 'koushin_nichiji' - 'koushin_shori' - 'sakujo_flg';
+    op := 'INSERT'; who := n ->> 'tourokusha'; shori := n ->> 'touroku_shori';
+  END IF;
+  SELECT user_id, houjin_id INTO uid, hj FROM m_user WHERE login_id = who AND sakujo_flg = 0 LIMIT 1;
+  hj := COALESCE((n ->> 'houjin_id')::bigint, (n ->> 'shoyuu_houjin_id')::bigint, hj, (SELECT min(houjin_id) FROM m_houjin));
+  IF hj IS NULL THEN RETURN NULL; END IF;
+  INSERT INTO t_kansa_log (houjin_id, hassei_nichiji, user_id, sousa, taishou_table, taishou_id, henkou_naiyou,
+                           tourokusha, touroku_shori, koushinsha, koushin_shori)
+  VALUES (hj, COALESCE((n ->> 'koushin_nichiji')::timestamptz, now()), uid, op || ' ' || COALESCE(shori, ''), upper(TG_TABLE_NAME),
+          (n ->> (substr(TG_TABLE_NAME, strpos(TG_TABLE_NAME, '_') + 1) || '_id'))::bigint, d::text,
+          COALESCE(who, 'SYSTEM'), 'KANSA', COALESCE(who, 'SYSTEM'), 'KANSA');
+  RETURN NULL;
+END $$ LANGUAGE plpgsql;
+"""
+
+
+async def ensure_kansa(db: Database) -> int:
+    """監査ログの関数と、まだ付いていない表にトリガーを付ける（T_KANSA_LOG・M_CODE を除く M_・T_ の表）。付けた数を返す。"""
+    await db.exec_script(KANSA_FUNCTION)
+    rows = await db.query(r"""SELECT t.table_name FROM information_schema.tables t
+                              WHERE t.table_schema = 'public' AND t.table_type = 'BASE TABLE'
+                                AND (t.table_name LIKE 'm\_%' OR t.table_name LIKE 't\_%')
+                                AND t.table_name NOT IN ('t_kansa_log', 'm_code')
+                                AND NOT EXISTS (SELECT 1 FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid
+                                                 WHERE c.relname = t.table_name AND g.tgname = 'tr_kansa_' || t.table_name)
+                              ORDER BY 1""")
+    for r in rows:
+        t = r["table_name"]
+        await db.exec_script(f"CREATE TRIGGER TR_KANSA_{t} AFTER INSERT OR UPDATE ON {t} "
+                             f"FOR EACH ROW EXECUTE FUNCTION FN_KANSA_LOG();")
+    return len(rows)
+
+
+async def _seed_sagyou_hyoujun(db: Database) -> None:
+    """作業標準の表を足した DB に、サンプルの品目・工程があれば作業標準のサンプルを入れる。"""
+    from genpin.schema.seed import seed_sagyou_hyoujun
+    await seed_sagyou_hyoujun(db)
+
+
+# 後から足した列・表（schema.sql と同じ定義）。(テーブル, 列, SQL[, 流した後に呼ぶ async 関数])。テーブル.列 が無ければ流す。
+# schema.sql を作り直したら、既存の DB 向けにここにも足す。
+UPGRADES = [
+    ("t_lot_henkan", "henkan_riyuu_kbn", """
+ALTER TABLE T_LOT_HENKAN ADD COLUMN HENKAN_RIYUU_KBN TEXT;
+ALTER TABLE T_LOT_HENKAN ADD CONSTRAINT CK_T_LOT_HENKAN_UPG1 CHECK (HENKAN_RIYUU_KBN IN ('REWORK', 'SAMPLE', 'SHIP_UNIT', 'OTHER'));
+ALTER TABLE T_LOT_HENKAN ADD CONSTRAINT CK_T_LOT_HENKAN_UPG2 CHECK (HENKAN_RIYUU_KBN IS NULL OR (HENKAN_SHUBETSU_KBN = 'SPLIT' AND HENKAN_RIYUU_KBN IN ('REWORK', 'SAMPLE', 'SHIP_UNIT', 'OTHER')) OR (HENKAN_SHUBETSU_KBN = 'MERGE' AND HENKAN_RIYUU_KBN IN ('SHIP_UNIT', 'OTHER')));
+INSERT INTO M_CODE (CODE_SHUBETSU, CODE, HYOUJI_MEI_JA, HYOUJI_MEI_EN, HYOUJI_JUN)
+SELECT v.s, v.c, v.ja, v.en, v.j FROM (VALUES
+  ('HENKAN_RIYUU_KBN', 'REWORK', '一部リワーク', 'Partial rework', 10),
+  ('HENKAN_RIYUU_KBN', 'SAMPLE', 'サンプル抜き取り', 'Sampling', 20),
+  ('HENKAN_RIYUU_KBN', 'SHIP_UNIT', '出荷単位調整', 'Shipping unit adjustment', 30),
+  ('HENKAN_RIYUU_KBN', 'OTHER', 'その他', 'Other', 40)) AS v(s, c, ja, en, j)
+WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = v.s AND m.CODE = v.c AND m.SAKUJO_FLG = 0);
+"""),
+    # 作業標準（DESIGN_NOTES 78）
+    ("m_sagyou_hyoujun", "sagyou_hyoujun_id", """
+CREATE TABLE M_SAGYOU_HYOUJUN (
+  SAGYOU_HYOUJUN_ID BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  HOUJIN_ID BIGINT NOT NULL,
+  HINMOKU_ID BIGINT NOT NULL,
+  KOUTEI_ID BIGINT NOT NULL,
+  HAN INTEGER NOT NULL,
+  HYOUJUN_JIKAN_FUN NUMERIC(12,2),
+  CHUUI_JIKOU TEXT,
+  BUNSHO_SANSHOU TEXT,
+  TOUROKUSHA TEXT NOT NULL DEFAULT 'SYSTEM',
+  TOUROKU_NICHIJI TIMESTAMPTZ NOT NULL DEFAULT now(),
+  TOUROKU_SHORI TEXT NOT NULL DEFAULT 'SYSTEM',
+  KOUSHINSHA TEXT NOT NULL DEFAULT 'SYSTEM',
+  KOUSHIN_NICHIJI TIMESTAMPTZ NOT NULL DEFAULT now(),
+  KOUSHIN_SHORI TEXT NOT NULL DEFAULT 'SYSTEM',
+  SAKUJO_FLG SMALLINT NOT NULL DEFAULT 0,
+  CONSTRAINT CK_M_SAGYOU_HYOUJUN_1 CHECK (SAKUJO_FLG IN (0, 1))
+);
+CREATE UNIQUE INDEX UK_M_SAGYOU_HYOUJUN_HINMOKU_ID_KOUTEI_ID_HAN ON M_SAGYOU_HYOUJUN (HINMOKU_ID, KOUTEI_ID, HAN) WHERE SAKUJO_FLG = 0;
+CREATE TABLE M_SAGYOU_HYOUJUN_TEJUN (
+  SAGYOU_HYOUJUN_TEJUN_ID BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  SAGYOU_HYOUJUN_ID BIGINT NOT NULL,
+  TEJUN_NO INTEGER NOT NULL,
+  TEJUN_NAIYOU TEXT NOT NULL,
+  KANRI_POINT TEXT,
+  TOUROKUSHA TEXT NOT NULL DEFAULT 'SYSTEM',
+  TOUROKU_NICHIJI TIMESTAMPTZ NOT NULL DEFAULT now(),
+  TOUROKU_SHORI TEXT NOT NULL DEFAULT 'SYSTEM',
+  KOUSHINSHA TEXT NOT NULL DEFAULT 'SYSTEM',
+  KOUSHIN_NICHIJI TIMESTAMPTZ NOT NULL DEFAULT now(),
+  KOUSHIN_SHORI TEXT NOT NULL DEFAULT 'SYSTEM',
+  SAKUJO_FLG SMALLINT NOT NULL DEFAULT 0,
+  CONSTRAINT CK_M_SAGYOU_HYOUJUN_TEJUN_1 CHECK (SAKUJO_FLG IN (0, 1))
+);
+CREATE UNIQUE INDEX UK_M_SAGYOU_HYOUJUN_TEJUN_SAGYOU_HYOUJUN_ID_TEJUN_NO ON M_SAGYOU_HYOUJUN_TEJUN (SAGYOU_HYOUJUN_ID, TEJUN_NO) WHERE SAKUJO_FLG = 0;
+ALTER TABLE M_SAGYOU_HYOUJUN ADD CONSTRAINT FK_M_SAGYOU_HYOUJUN_HOUJIN_ID FOREIGN KEY (HOUJIN_ID) REFERENCES M_HOUJIN (HOUJIN_ID);
+ALTER TABLE M_SAGYOU_HYOUJUN ADD CONSTRAINT FK_M_SAGYOU_HYOUJUN_HINMOKU_ID FOREIGN KEY (HINMOKU_ID) REFERENCES M_HINMOKU (HINMOKU_ID);
+ALTER TABLE M_SAGYOU_HYOUJUN ADD CONSTRAINT FK_M_SAGYOU_HYOUJUN_KOUTEI_ID FOREIGN KEY (KOUTEI_ID) REFERENCES M_KOUTEI (KOUTEI_ID);
+ALTER TABLE M_SAGYOU_HYOUJUN_TEJUN ADD CONSTRAINT FK_M_SAGYOU_HYOUJUN_TEJUN_SAGYOU_HYOUJUN_ID FOREIGN KEY (SAGYOU_HYOUJUN_ID) REFERENCES M_SAGYOU_HYOUJUN (SAGYOU_HYOUJUN_ID);
+CREATE INDEX IX_M_SAGYOU_HYOUJUN_HOUJIN_ID ON M_SAGYOU_HYOUJUN (HOUJIN_ID);
+CREATE INDEX IX_M_SAGYOU_HYOUJUN_KOUTEI_ID ON M_SAGYOU_HYOUJUN (KOUTEI_ID);
+""", _seed_sagyou_hyoujun),
+]
+
+
+# 区分値を足した CHECK 制約（schema.sql と同じ定義）。(制約名, 足した値, SQL)。制約の定義にその値が無ければ流す。
+# 区分値は codes.py が正本。値を足して schema.sql を作り直したら、既存の DB 向けにここにも足す。
+CHECK_UPGRADES = [
+    # 工程遷移履歴の事象「次の製品へ引継ぎ」（DESIGN_NOTES 93）
+    ("ck_t_lot_koutei_rireki_1", "HIKITSUGI", """
+ALTER TABLE T_LOT_KOUTEI_RIREKI DROP CONSTRAINT CK_T_LOT_KOUTEI_RIREKI_1;
+ALTER TABLE T_LOT_KOUTEI_RIREKI ADD CONSTRAINT CK_T_LOT_KOUTEI_RIREKI_1 CHECK (JISHOU_KBN IN ('ARRIVE', 'START', 'COMPLETE', 'REWORK', 'RETURN', 'SKIP', 'CANCEL', 'HIKITSUGI'));
+INSERT INTO M_CODE (CODE_SHUBETSU, CODE, HYOUJI_MEI_JA, HYOUJI_MEI_EN, HYOUJI_JUN)
+SELECT 'JISHOU_KBN', 'HIKITSUGI', '次の製品へ引継ぎ', 'Hand over', 80
+WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = 'JISHOU_KBN' AND m.CODE = 'HIKITSUGI' AND m.SAKUJO_FLG = 0);
+"""),
+]
+
+
+async def upgrade(db: Database) -> list[str]:
+    """適用済みの DB に、UPGRADES のうちまだ無い列・表を足し、CHECK_UPGRADES のうちまだ値の無い制約を作り直す。
+    足したものを 'テーブル.列'（制約は '制約名:値'）の list で返す。"""
+    done = []
+    for name, value, sql in CHECK_UPGRADES:
+        r = await db.query("SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE lower(conname) = $1", [name])
+        if not r or f"'{value}'" in (r[0]["d"] or ""):
+            continue
+        async with db.transaction():
+            await db.exec_script(sql)
+        done.append(f"{name}:{value}")
+    for table, column, sql, *after in UPGRADES:
+        r = await db.query("SELECT count(*) AS n FROM information_schema.columns WHERE table_schema = 'public' "
+                           "AND table_name = $1 AND column_name = $2", [table, column])
+        if r and r[0]["n"]:
+            continue
+        async with db.transaction():
+            await db.exec_script(sql)
+            for fn in after:
+                await fn(db)
+        done.append(f"{table}.{column}")
+    if await ensure_kansa(db):
+        done.append("T_KANSA_LOG(trigger)")
+    return done
+
+
+async def ensure_schema(db: Database, with_seed: bool = True) -> bool:
+    """スキーマ未適用なら schema.sql とサンプルデータを流す。適用したら True。"""
+    if await is_applied(db):
+        await upgrade(db)
+        return False
+    await apply_schema(db, with_seed)
+    return True
+
+
+async def reset_all(db: Database, with_seed: bool = True) -> None:
+    """全消去して再投入する（public スキーマを作り直す）。"""
+    await db.exec_script("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; SET TIME ZONE 'UTC';")
+    await apply_schema(db, with_seed)

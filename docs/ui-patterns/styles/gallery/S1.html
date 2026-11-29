@@ -1,0 +1,1185 @@
+<!DOCTYPE html>
+<html lang="ja" data-style="S1" data-density="compact">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S1 Carbon風 見本 — 生産販売管理（受注管理）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ===== トークン（v2/styles/tokens.css の S1 の値。値は変えていない） ===== */
+:root{
+  --font-sans:"IBM Plex Sans JP","Noto Sans JP","Hiragino Sans","Yu Gothic UI",sans-serif;
+  --font-mono:"IBM Plex Mono","BIZ UDGothic","Noto Sans Mono",ui-monospace,monospace;
+  --c-primary:#0F62FE; --c-primary-hover:#0050E6; --c-on-primary:#FFFFFF;
+  --c-secondary-bg:#393939; --c-secondary-hover:#4C4C4C; --c-on-secondary:#FFFFFF;
+  --c-text:#161616; --c-text-subtle:#525252; --c-text-disabled:#6B6B6B;
+  --c-bg:#FFFFFF; --c-surface:#FFFFFF; --c-surface-subtle:#F4F4F4; --c-head:#E0E0E0;
+  --c-border:#C6C6C6; --c-border-subtle:#E0E0E0; --c-field-border:#8D8D8D; --c-field-bg:#F4F4F4;
+  --c-selected:#E0E0E0; --c-hover:#E8E8E8; --c-focus:#0F62FE;
+  --c-info:#0043CE; --c-success:#198038; --c-warning:#8E6A00; --c-danger:#DA1E28; --c-danger-hover:#B81922;
+  --c-info-bg:#EDF5FF; --c-success-bg:#DEFBE6; --c-warning-bg:#FCF4D6; --c-danger-bg:#FFF1F1;
+  --c-shell-bg:#161616; --c-shell-text:#F4F4F4; --c-shell-hover:#2C2C2C; --c-shell-line:#393939;
+  --c-nav-bg:#F4F4F4; --c-nav-text:#161616; --c-nav-selected-bg:#E0E0E0;
+  --c-env-bg:#F1C21B; --c-env-text:#161616;
+  --shadow-overlay:0 2px 6px rgba(0,0,0,.3);
+  --motion:110ms cubic-bezier(.2,0,.38,.9);
+  --h-row:32px; --h-field:40px;
+}
+[data-density="standard"]{ --h-row:40px; }
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--font-sans);font-size:14px;line-height:1.43;color:var(--c-text);background:var(--c-bg);letter-spacing:.16px;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
+button{cursor:pointer;background:none;border:0}
+.mono{font-family:var(--font-mono);letter-spacing:0}
+.num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--font-mono);letter-spacing:0}
+svg.i{width:16px;height:16px;fill:currentColor;flex:none;display:block}
+svg.i20{width:20px;height:20px}
+svg.i24{width:24px;height:24px}
+:focus-visible{outline:2px solid var(--c-focus);outline-offset:-2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* ===== 見本の操作（アプリの一部ではない） ===== */
+.demo{height:34px;display:flex;align-items:center;gap:10px;padding:0 12px;background:repeating-linear-gradient(135deg,#FFF7D6 0 10px,#FFF1B8 10px 20px);border-bottom:1px dashed #8E6A00;font-family:system-ui,sans-serif;font-size:12px;color:#3D3000}
+.demo b{font-weight:700;margin-right:4px}
+.demo .pill{border:1px solid #8E6A00;border-radius:999px;padding:2px 10px;background:#fff;color:#3D3000;font-size:12px}
+.demo .pill[aria-current="true"]{background:#3D3000;color:#fff}
+.demo .sep{width:1px;height:18px;background:#8E6A00;opacity:.5}
+.demo .note{margin-left:auto;opacity:.85}
+
+/* ===== UIシェル ===== */
+.app{position:relative;height:calc(100vh - 34px);display:grid;grid-template-rows:48px 1fr;overflow:hidden;overflow:clip}
+.hdr{background:var(--c-shell-bg);color:var(--c-shell-text);display:flex;align-items:stretch;border-bottom:1px solid var(--c-shell-line);z-index:30}
+.hdr .hbtn{width:48px;height:48px;display:flex;align-items:center;justify-content:center;color:var(--c-shell-text)}
+.hdr .hbtn:hover{background:var(--c-shell-hover)}
+.hdr .hbtn[aria-expanded="true"]{background:#393939;border-bottom:2px solid transparent}
+.hdr .name{display:flex;align-items:center;padding:0 32px 0 16px;font-size:14px;white-space:nowrap;height:48px}
+.hdr .name span{font-weight:400;color:#C6C6C6;margin-right:6px}
+.hdr .name strong{font-weight:600}
+.hdr nav.hnav{display:flex;border-left:1px solid var(--c-shell-line)}
+.hdr nav.hnav a{display:flex;align-items:center;padding:0 16px;color:#C6C6C6;text-decoration:none;font-size:14px;height:48px}
+.hdr nav.hnav a:hover{background:var(--c-shell-hover);color:#fff}
+.hdr nav.hnav a[aria-current="page"]{color:#fff;box-shadow:inset 0 -3px 0 var(--c-primary)}
+.hdr .right{margin-left:auto;display:flex;align-items:center}
+.env-tag{display:inline-flex;align-items:center;gap:6px;background:var(--c-env-bg);color:var(--c-env-text);font-size:12px;font-weight:600;padding:0 10px;height:24px;margin-right:12px;border-radius:2px}
+.ctx{display:flex;align-items:center;gap:8px;height:48px;padding:0 12px;color:#C6C6C6;font-size:12px;border-left:1px solid var(--c-shell-line)}
+.ctx strong{color:#fff;font-weight:500;font-size:13px}
+.ctx:hover{background:var(--c-shell-hover)}
+.badge-dot{position:relative}
+.badge-dot::after{content:"";position:absolute;top:12px;right:12px;width:8px;height:8px;border-radius:50%;background:var(--c-danger);border:1px solid var(--c-shell-bg)}
+.body{display:grid;grid-template-columns:auto 1fr;overflow:hidden;min-height:0}
+.snav{width:256px;background:var(--c-nav-bg);border-right:1px solid var(--c-border-subtle);overflow:auto;transition:width var(--motion);padding:8px 0}
+.snav.rail{width:48px}
+.snav .grp{font-size:12px;color:var(--c-text-subtle);padding:16px 16px 6px;white-space:nowrap}
+.snav.rail .grp{visibility:hidden;height:12px;padding:0}
+.snav a{display:flex;align-items:center;gap:16px;height:32px;padding:0 16px;color:var(--c-nav-text);text-decoration:none;white-space:nowrap;font-size:14px;overflow:hidden;position:relative}
+.snav a:hover{background:var(--c-hover)}
+.snav a[aria-current="page"]{background:var(--c-nav-selected-bg);font-weight:600}
+.snav a[aria-current="page"]::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--c-primary)}
+.snav a .cnt{margin-left:auto;font-size:12px;color:var(--c-text-subtle);font-family:var(--font-mono)}
+.snav.rail a .lbl,.snav.rail a .cnt{display:none}
+.snav .foot{border-top:1px solid var(--c-border-subtle);margin-top:12px;padding-top:8px}
+main{overflow:auto;min-width:0;position:relative;background:var(--c-bg)}
+.screen{display:none}
+.screen.on{display:block}
+
+/* ===== ページヘッダー ===== */
+.ph{background:var(--c-bg);padding:16px 32px 0;border-bottom:1px solid var(--c-border-subtle)}
+.ph.notabs{padding-bottom:20px}
+.bc{display:flex;gap:8px;font-size:12px;color:var(--c-text-subtle);margin-bottom:8px}
+.bc a{color:var(--c-primary);text-decoration:none}
+.bc a:hover{text-decoration:underline}
+.ph-row{display:flex;align-items:flex-start;gap:16px}
+.ph h1{font-size:28px;font-weight:400;line-height:36px;display:flex;align-items:center;gap:12px}
+.ph h1 .mono{font-size:26px}
+.ph .sub{color:var(--c-text-subtle);margin-top:4px;font-size:14px}
+.ph .acts{margin-left:auto;display:flex;gap:1px;align-items:center}
+.ph .meta{margin-left:auto;font-size:12px;color:var(--c-text-subtle);display:flex;gap:16px;align-items:center;padding-top:8px}
+.tabs{display:flex;margin-top:16px}
+.tab{height:40px;padding:0 16px;display:flex;align-items:center;gap:8px;color:var(--c-text-subtle);border-bottom:2px solid var(--c-border-subtle);min-width:96px;font-size:14px}
+.tab:hover{color:var(--c-text);border-bottom-color:var(--c-field-border)}
+.tab[aria-selected="true"]{color:var(--c-text);font-weight:600;border-bottom:2px solid var(--c-primary)}
+.tab .n{font-family:var(--font-mono);font-size:12px;background:var(--c-head);padding:0 6px;border-radius:2px;font-weight:400}
+.content{padding:24px 32px 48px}
+
+/* ===== ボタン ===== */
+.btn{display:inline-flex;align-items:center;justify-content:space-between;gap:32px;height:var(--h-field);padding:0 16px;min-width:auto;font-size:14px;border:1px solid transparent;text-align:left;white-space:nowrap;transition:background var(--motion)}
+.btn.sm{height:32px;gap:24px;padding:0 12px}
+.btn.lg{height:48px}
+.btn.xl{height:64px;font-size:16px;padding:0 16px 0 20px;align-items:flex-start;padding-top:12px}
+.btn.pri{background:var(--c-primary);color:var(--c-on-primary)}
+.btn.pri:hover{background:var(--c-primary-hover)}
+.btn.sec{background:var(--c-secondary-bg);color:var(--c-on-secondary)}
+.btn.sec:hover{background:var(--c-secondary-hover)}
+.btn.ter{border-color:var(--c-primary);color:var(--c-primary);background:transparent}
+.btn.ter:hover{background:var(--c-primary);color:#fff}
+.btn.ghost{color:var(--c-primary);background:transparent;padding:0 12px;gap:8px;justify-content:flex-start}
+.btn.ghost:hover{background:var(--c-hover)}
+.btn.dan{background:var(--c-danger);color:#fff}
+.btn.dan:hover{background:var(--c-danger-hover)}
+.btn.dan-ghost{color:var(--c-danger);background:transparent;padding:0 12px;gap:8px}
+.btn.dan-ghost:hover{background:var(--c-danger);color:#fff}
+.btn:focus-visible{outline:2px solid var(--c-focus);outline-offset:-2px;box-shadow:inset 0 0 0 3px #fff}
+.btn[disabled]{background:#C6C6C6;color:#8D8D8D;cursor:not-allowed}
+.ibtn{width:var(--h-field);height:var(--h-field);display:inline-flex;align-items:center;justify-content:center;color:var(--c-text)}
+.ibtn:hover{background:var(--c-hover)}
+.ibtn.sm{width:32px;height:32px}
+.ibtn[aria-expanded="true"],.ibtn.on{background:var(--c-bg);box-shadow:inset 0 0 0 1px var(--c-border)}
+
+/* ===== タグ ===== */
+.tag{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:2px;font-size:12px;font-weight:500;white-space:nowrap;line-height:1}
+.tag svg{width:14px;height:14px}
+.t-ok{background:var(--c-success-bg);color:#0E6027}
+.t-info{background:var(--c-info-bg);color:var(--c-info)}
+.t-warn{background:var(--c-warning-bg);color:#684E00}
+.t-err{background:var(--c-danger-bg);color:#A2191F}
+.t-neu{background:var(--c-head);color:var(--c-text)}
+.t-filter{background:var(--c-secondary-bg);color:#fff;padding-right:0;height:24px}
+.t-filter button{width:24px;height:24px;display:flex;align-items:center;justify-content:center;color:#fff}
+.t-filter button:hover{background:#525252}
+
+/* ===== 通知（インライン／トースト） ===== */
+.ntf{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border:1px solid;font-size:14px;min-height:48px}
+.ntf>svg{margin-top:2px;width:20px;height:20px}
+.ntf .tt{font-weight:600;margin-right:8px}
+.ntf .act{margin-left:auto;display:flex;gap:4px;align-items:center;flex:none}
+.ntf .x{width:32px;height:32px;display:flex;align-items:center;justify-content:center;margin:-6px -8px -6px 0}
+.ntf .x:hover{background:rgba(0,0,0,.06)}
+.ntf a{color:var(--c-primary)}
+.n-warn{background:var(--c-warning-bg);border-color:#B28600}
+.n-warn>svg{color:#8E6A00}
+.n-err{background:var(--c-danger-bg);border-color:var(--c-danger)}
+.n-err>svg{color:var(--c-danger)}
+.n-info{background:var(--c-info-bg);border-color:var(--c-info)}
+.n-info>svg{color:var(--c-info)}
+.n-ok{background:var(--c-success-bg);border-color:var(--c-success)}
+.n-ok>svg{color:var(--c-success)}
+.toasts{position:absolute;top:56px;right:8px;display:flex;flex-direction:column;gap:8px;z-index:90;width:360px}
+.toast{background:var(--c-success-bg);border:1px solid var(--c-success);box-shadow:var(--shadow-overlay);padding:14px 16px;display:flex;gap:12px;animation:tin .18s ease-out}
+.toast>svg{color:var(--c-success);width:20px;height:20px}
+.toast .tt{font-weight:600}
+.toast .ts{font-size:12px;color:var(--c-text-subtle);margin-top:4px}
+@keyframes tin{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
+
+/* ===== データテーブル ===== */
+.dt{background:var(--c-surface-subtle)}
+.dt-head{padding:16px 16px 20px}
+.dt-head h2{font-size:20px;font-weight:400;line-height:28px}
+.dt-head p{font-size:14px;color:var(--c-text-subtle);margin-top:2px}
+.tb{position:relative;height:48px;display:flex;align-items:stretch;background:var(--c-surface-subtle)}
+.tb .tools{display:flex;align-items:stretch;margin-left:auto}
+.tb .tools .ibtn{width:48px;height:48px}
+.tb .tools .btn{height:48px}
+.tsearch{display:flex;align-items:center;height:48px;width:48px;transition:width var(--motion);overflow:hidden;background:transparent}
+.tsearch.open{width:min(560px,46%);background:var(--c-bg);border-bottom:1px solid var(--c-field-border)}
+.tsearch .ibtn{width:48px;height:48px;flex:none}
+.tsearch input{flex:1;border:0;background:transparent;height:48px;outline:none;min-width:0;font-size:14px}
+.tsearch .clr{display:none}
+.tsearch.open .clr.show{display:flex}
+.tb.spacer-left{justify-content:flex-end}
+.batch{position:absolute;inset:0;background:var(--c-primary);color:#fff;display:flex;align-items:stretch;transform:translateY(-6px);opacity:0;pointer-events:none;transition:all var(--motion)}
+.batch.on{transform:none;opacity:1;pointer-events:auto}
+.batch .cnt{display:flex;align-items:center;padding:0 16px;font-size:14px}
+.batch .ba{margin-left:auto;display:flex;align-items:stretch}
+.batch .ba button{color:#fff;padding:0 16px;display:flex;align-items:center;gap:8px;font-size:14px;white-space:nowrap}
+.batch .ba button:hover{background:var(--c-primary-hover)}
+.batch .ba .div{width:1px;background:rgba(255,255,255,.5);margin:12px 0}
+.ftags{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 16px;background:var(--c-surface-subtle);border-top:1px solid var(--c-border-subtle);font-size:12px}
+.ftags .lab{color:var(--c-text-subtle);margin-right:4px}
+table.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{background:var(--c-head);font-weight:600;text-align:left;height:var(--h-row);padding:0 12px;white-space:nowrap;font-size:14px}
+.tbl th.sortable{padding:0}
+.tbl th.sortable button{width:100%;height:var(--h-row);padding:0 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:600}
+.tbl th.sortable button:hover{background:#D1D1D1}
+.tbl th.sortable.num button{flex-direction:row}
+.tbl th.sorted button{background:#D1D1D1}
+.tbl td{height:var(--h-row);padding:0 12px;border-top:1px solid var(--c-border-subtle);white-space:nowrap;background:var(--c-surface-subtle)}
+.tbl tbody tr:hover td{background:var(--c-hover)}
+.tbl tbody tr.sel td{background:var(--c-selected)}
+.tbl tbody tr.sel:hover td{background:#D1D1D1}
+.tbl .ck{width:48px;padding:0 0 0 16px}
+.tbl .ex{width:40px;padding:0 4px}
+.tbl .ov{width:48px;padding:0;text-align:center}
+.tbl a.lnk{color:var(--c-primary);text-decoration:none;font-family:var(--font-mono);letter-spacing:0}
+.tbl a.lnk:hover{text-decoration:underline}
+.tbl .cur{color:var(--c-text-subtle);font-size:12px;font-family:var(--font-mono);width:52px}
+.tbl tr.exp td{background:var(--c-bg) !important;border-top:0;padding:0}
+.tbl tr.exp>td>div{padding:16px 16px 20px 104px;white-space:normal;border-left:3px solid var(--c-primary)}
+.tbl tr.isopen td{background:var(--c-hover)}
+.exbtn{width:32px;height:32px;display:flex;align-items:center;justify-content:center}
+.exbtn:hover{background:var(--c-selected)}
+.exbtn svg{transition:transform var(--motion)}
+.exbtn[aria-expanded="true"] svg{transform:rotate(90deg)}
+.cb{appearance:none;width:16px;height:16px;border:1px solid var(--c-text);border-radius:1px;background:var(--c-bg);display:block;cursor:pointer;position:relative}
+.cb:checked,.cb:indeterminate{background:var(--c-text);border-color:var(--c-text)}
+.cb:checked::after{content:"";position:absolute;left:4px;top:1px;width:5px;height:9px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.cb:indeterminate::after{content:"";position:absolute;left:3px;top:6px;width:8px;height:2px;background:#fff}
+.pg{display:flex;align-items:stretch;height:48px;border-top:1px solid var(--c-border-subtle);background:var(--c-surface-subtle);font-size:14px}
+.pg>div{display:flex;align-items:center;padding:0 16px;gap:8px;border-right:1px solid var(--c-border-subtle)}
+.pg .sp{margin-left:auto;border-left:1px solid var(--c-border-subtle)}
+.pg select{background:transparent;border:0;height:48px;padding:0 8px;font-weight:600}
+.pg .nav{padding:0;gap:0}
+.pg .nav button{width:48px;height:48px;display:flex;align-items:center;justify-content:center;border-left:1px solid var(--c-border-subtle)}
+.pg .nav button:hover{background:var(--c-hover)}
+.pg .nav button[disabled]{color:#C6C6C6;cursor:not-allowed}
+.empty{padding:48px 16px 56px 64px;background:var(--c-surface-subtle);border-top:1px solid var(--c-border-subtle)}
+.empty h3{font-size:20px;font-weight:400}
+.empty p{color:var(--c-text-subtle);margin:8px 0 16px}
+.skel td span{display:block;height:12px;background:linear-gradient(90deg,#E5E5E5,#F0F0F0,#E5E5E5);background-size:200% 100%;animation:sk 1.4s linear infinite;width:70%}
+@keyframes sk{from{background-position:200% 0}to{background-position:-200% 0}}
+.miss{color:var(--c-text-subtle)}
+
+/* ===== メニュー ===== */
+.menu{position:fixed;z-index:80;background:var(--c-surface-subtle);box-shadow:var(--shadow-overlay);min-width:208px;padding:4px 0;display:none}
+.menu.on{display:block}
+.menu button{display:flex;align-items:center;gap:12px;width:100%;height:40px;padding:0 16px;text-align:left;font-size:14px;color:var(--c-text)}
+.menu button:hover{background:var(--c-hover)}
+.menu button.danger{color:var(--c-danger)}
+.menu button.danger:hover{background:var(--c-danger);color:#fff}
+.menu hr{border:0;border-top:1px solid var(--c-border-subtle);margin:4px 0}
+.menu .mh{font-size:12px;color:var(--c-text-subtle);padding:8px 16px 4px}
+.menu label{display:flex;align-items:center;gap:10px;height:36px;padding:0 16px;font-size:14px;cursor:pointer}
+.menu label:hover{background:var(--c-hover)}
+
+/* ===== パネル・ダイアログ ===== */
+.scrim{position:absolute;inset:48px 0 0 0;background:rgba(22,22,22,.5);z-index:60;display:none}
+.scrim.on{display:block}
+.panel{position:absolute;top:48px;right:0;bottom:0;background:var(--c-bg);z-index:70;display:flex;flex-direction:column;transform:translateX(100%);visibility:hidden;transition:transform 240ms cubic-bezier(.2,0,.38,.9),visibility 0s linear 240ms;box-shadow:-2px 0 6px rgba(0,0,0,.2)}
+.panel.on{transform:none;visibility:visible;transition:transform 240ms cubic-bezier(.2,0,.38,.9),visibility 0s}
+.panel.w-sm{width:368px}
+.panel.w-lg{width:640px}
+.panel header{padding:20px 24px 16px;display:flex;align-items:flex-start;gap:12px;border-bottom:1px solid var(--c-border-subtle)}
+.panel header .lbl{font-size:12px;color:var(--c-text-subtle)}
+.panel header h2{font-size:20px;font-weight:400;line-height:28px}
+.panel header .x{margin-left:auto;margin-right:-12px;margin-top:-8px}
+.panel .pb{flex:1;overflow:auto;padding:20px 24px}
+.panel footer{display:grid;grid-template-columns:1fr 1fr;height:64px;flex:none}
+.panel footer .btn{height:64px;align-items:flex-start;padding-top:14px}
+.dlg-wrap{position:fixed;inset:0;background:rgba(22,22,22,.5);z-index:100;display:none;align-items:center;justify-content:center}
+.dlg-wrap.on{display:flex}
+.dlg{background:var(--c-surface-subtle);width:520px;box-shadow:var(--shadow-overlay)}
+.dlg .dh{padding:16px 16px 0 16px;display:flex}
+.dlg .dh .lbl{font-size:12px;color:var(--c-text-subtle)}
+.dlg .dh h2{font-size:20px;font-weight:400;line-height:28px;margin-top:2px}
+.dlg .dh .x{margin-left:auto}
+.dlg .db{padding:16px 64px 40px 16px;font-size:14px}
+.dlg .db p+p{margin-top:12px}
+.dlg .db .irrev{display:flex;gap:8px;margin-top:16px;color:var(--c-text);font-size:13px}
+.dlg .db .irrev svg{color:var(--c-danger);margin-top:2px}
+.dlg .df{display:grid;grid-template-columns:1fr 1fr;height:64px}
+.dlg .df .btn{height:64px;align-items:flex-start;padding-top:14px}
+
+/* ===== 入力 ===== */
+.fld{display:flex;flex-direction:column;gap:8px}
+.fld>label,.fld>.l{font-size:12px;color:var(--c-text-subtle);letter-spacing:.32px}
+.inp{height:var(--h-field);background:var(--c-field-bg);border:0;border-bottom:1px solid var(--c-field-border);padding:0 16px;font-size:14px;width:100%;outline:none;border-radius:0}
+.inp:focus{outline:2px solid var(--c-focus);outline-offset:-2px}
+select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 11 3 6l.7-.7L8 9.6l4.3-4.3.7.7z' fill='%23161616'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;background-size:16px;padding-right:40px}
+textarea.inp{height:80px;padding:10px 16px;resize:vertical}
+.inp[readonly]{background:transparent;border-bottom:1px solid var(--c-border-subtle)}
+.helper{font-size:12px;color:var(--c-text-subtle)}
+.fgrid{display:grid;gap:24px}
+.chk{display:flex;align-items:center;gap:10px;height:32px;font-size:14px;cursor:pointer}
+.chk .c{margin-left:auto;font-family:var(--font-mono);font-size:12px;color:var(--c-text-subtle)}
+.rad{display:flex;align-items:center;gap:10px;height:32px;cursor:pointer}
+.rad input{width:18px;height:18px;accent-color:#161616}
+.fsec{border-bottom:1px solid var(--c-border-subtle);padding:16px 0}
+.fsec:first-child{padding-top:0}
+.fsec h3{font-size:14px;font-weight:600;margin-bottom:10px;display:flex;align-items:center}
+.fsec h3 .clr{margin-left:auto;font-weight:400;font-size:12px;color:var(--c-primary)}
+
+/* Fluid form */
+.fluid{display:grid;grid-template-columns:repeat(4,1fr);background:var(--c-field-bg)}
+.fluid .ff{position:relative;border-bottom:1px solid var(--c-field-border);border-right:1px solid var(--c-border-subtle);min-height:64px;padding:13px 16px 0}
+.fluid .ff:nth-child(4n){border-right:0}
+.fluid .ff label{display:block;font-size:12px;color:var(--c-text-subtle);letter-spacing:.32px}
+.fluid .ff input,.fluid .ff select{display:block;width:100%;border:0;background:transparent;height:32px;font-size:14px;outline:none;appearance:none;padding:0}
+.fluid .ff:focus-within{outline:2px solid var(--c-focus);outline-offset:-2px}
+.fluid .ff.span2{grid-column:span 2}
+.fluid .ff .chev{position:absolute;right:16px;top:32px;pointer-events:none}
+.fluid .ff .ro{height:32px;display:flex;align-items:center;gap:8px}
+.req{color:var(--c-text-subtle);font-size:12px;margin-left:4px}
+
+/* ===== 2x グリッドの部品 ===== */
+.grid16{display:grid;grid-template-columns:repeat(16,1fr);gap:32px}
+.c-10{grid-column:span 10}
+.c-6{grid-column:span 6}
+.c-16{grid-column:span 16}
+.sec-h{font-size:16px;font-weight:600;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+.sec-h .r{margin-left:auto;font-weight:400}
+.slist{width:100%;border-collapse:collapse}
+.slist th,.slist td{text-align:left;padding:13px 8px 13px 0;border-bottom:1px solid var(--c-border-subtle);vertical-align:top;font-size:14px}
+.slist thead th{font-weight:600;border-bottom:1px solid var(--c-border)}
+.slist tbody th{font-weight:600;width:144px;color:var(--c-text)}
+.slist td .s2{display:block;color:var(--c-text-subtle);font-size:12px;margin-top:2px}
+.tile{background:var(--c-surface-subtle);padding:16px;min-height:96px}
+.tile .tl{font-size:12px;color:var(--c-text-subtle)}
+.tile .tv{font-size:28px;font-weight:400;font-family:var(--font-mono);letter-spacing:0;margin-top:8px;text-align:right}
+.tile .tv small{font-size:14px;color:var(--c-text-subtle);margin-left:4px;font-family:var(--font-sans)}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--c-border-subtle)}
+.tiles .tile.wide{grid-column:span 2}
+
+/* 進捗インジケーター */
+.prog{display:flex;margin:4px 0 0}
+.prog li{list-style:none;flex:1;min-width:0;border-top:2px solid var(--c-border);padding:8px 12px 0 0;display:flex;gap:8px;font-size:14px;color:var(--c-text)}
+.prog li.done{border-top-color:var(--c-primary)}
+.prog li.cur{border-top-color:var(--c-primary)}
+.prog li .pi{width:16px;height:16px;flex:none;margin-top:2px}
+.prog li.done .pi{color:var(--c-primary)}
+.prog li.cur .pi{color:var(--c-primary)}
+.prog li.todo .pi{color:var(--c-text-subtle)}
+.prog li .ps{display:block;font-size:12px;color:var(--c-text-subtle)}
+.prog li.cur .pt{font-weight:600}
+
+/* 登録の明細表（filled 入力をセルに並べる） */
+.etbl{width:100%;border-collapse:collapse}
+.etbl th{background:var(--c-head);height:40px;padding:0 12px;text-align:left;font-weight:600;white-space:nowrap}
+.etbl td{padding:4px;border-top:1px solid var(--c-border-subtle);vertical-align:top;background:var(--c-bg)}
+.etbl td.t{padding:12px;white-space:nowrap}
+.etbl .inp{height:40px}
+.etbl .inp.num{padding:0 12px}
+.etbl tr.err td{background:var(--c-danger-bg)}
+.inp.invalid,.etbl .inp.num.invalid{outline:2px solid var(--c-danger);outline-offset:-2px;padding-right:36px}
+.invwrap{position:relative}
+.invwrap svg{position:absolute;right:10px;top:12px;color:var(--c-danger)}
+.errtxt{font-size:12px;color:#A2191F;margin-top:4px;padding-left:2px;white-space:normal}
+.etbl tfoot td{background:var(--c-surface-subtle);font-weight:600;padding:12px;border-top:1px solid var(--c-border)}
+.addrow{display:flex;gap:1px;margin-top:0;background:var(--c-surface-subtle);border-top:1px solid var(--c-border-subtle)}
+.footbar{position:sticky;bottom:0;background:var(--c-bg);border-top:1px solid var(--c-border);display:flex;align-items:stretch;height:64px;z-index:5;margin:0 -32px -48px;padding-left:32px}
+.footbar .msg{display:flex;align-items:center;font-size:12px;color:var(--c-text-subtle);gap:8px;padding-right:16px}
+.footbar .r{margin-left:auto;display:flex}
+.footbar .btn{height:64px;min-width:200px;align-items:flex-start;padding-top:14px}
+.footbar .dan-ghost{min-width:auto;align-items:center;padding-top:0}
+
+/* ===== 現場端末 ===== */
+.dev-stage{position:fixed;inset:34px 0 0 0;background:#525252;display:none;align-items:center;justify-content:center;z-index:200}
+.dev-stage.on{display:flex}
+.dev-cap{position:absolute;left:24px;top:16px;color:#F4F4F4;font-size:12px;font-family:system-ui,sans-serif}
+.bezel{background:#262626;padding:18px;border-radius:28px;box-shadow:0 10px 40px rgba(0,0,0,.45)}
+.tablet{width:1194px;height:834px;background:var(--c-bg);display:grid;grid-template-rows:64px auto 1fr 96px;overflow:hidden;position:relative;font-size:16px}
+.dhdr{background:var(--c-shell-bg);color:var(--c-shell-text);display:flex;align-items:stretch}
+.dhdr .tt{display:flex;align-items:center;padding:0 24px;font-size:18px;gap:12px;border-right:1px solid var(--c-shell-line)}
+.dhdr .tt strong{font-weight:600}
+.dhdr .st{display:flex;align-items:center;gap:8px;padding:0 20px;border-right:1px solid var(--c-shell-line);font-size:14px;color:#C6C6C6}
+.dhdr .st b{color:#fff;font-weight:500;font-size:16px}
+.dhdr .st .ok{color:#42BE65}
+.dhdr .r{margin-left:auto;display:flex;align-items:stretch}
+.dhdr .who{display:flex;align-items:center;gap:12px;padding:0 20px;font-size:16px;border-left:1px solid var(--c-shell-line)}
+.dhdr .who button{color:#fff;border:1px solid #8D8D8D;height:40px;padding:0 14px;font-size:14px}
+.dhdr .env-tag{align-self:center;margin:0 16px;height:28px;font-size:14px}
+.dctx{display:grid;grid-template-columns:repeat(4,auto) 1fr;gap:0;background:var(--c-surface-subtle);border-bottom:1px solid var(--c-border-subtle)}
+.dctx>div{padding:12px 24px;border-right:1px solid var(--c-border-subtle)}
+.dctx .l{font-size:13px;color:var(--c-text-subtle)}
+.dctx .v{font-size:20px;font-family:var(--font-mono);letter-spacing:0;margin-top:2px}
+.dctx .v.j{font-family:var(--font-sans);letter-spacing:.16px}
+.dctx .rescan{display:flex;align-items:center;justify-content:flex-end;padding:0 0 0 24px;border-right:0}
+.dctx .rescan .btn{height:64px;font-size:16px}
+.dbody{display:grid;grid-template-columns:1fr 1fr;gap:24px;padding:24px;min-height:0}
+.dsec h3{font-size:18px;font-weight:600;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+.dsec h3 .h{font-weight:400;font-size:14px;color:var(--c-text-subtle);margin-left:auto}
+.qty{display:grid;grid-template-columns:112px 1fr 112px;gap:2px;margin-bottom:28px}
+.qty .lab{grid-column:1/-1;font-size:14px;color:var(--c-text-subtle);margin-bottom:6px}
+.qty button{height:128px;background:var(--c-secondary-bg);color:#fff;display:flex;align-items:center;justify-content:center;font-size:14px;flex-direction:column;gap:2px}
+.qty button:hover{background:var(--c-secondary-hover)}
+.qty button svg{width:28px;height:28px}
+.qty input{height:128px;border:0;border-bottom:2px solid var(--c-field-border);background:var(--c-field-bg);text-align:right;padding:0 24px;font-size:56px;font-family:var(--font-mono);outline:none;width:100%}
+.qty input:focus{outline:3px solid var(--c-focus);outline-offset:-3px}
+.qty .unit{grid-column:1/-1;font-size:14px;color:var(--c-text-subtle);margin-top:6px}
+.reasons{display:grid;grid-template-columns:1fr 1fr;gap:2px}
+.rtile{font-weight:500;height:156px;background:var(--c-surface-subtle);text-align:left;padding:16px 20px;font-size:20px;position:relative;border:2px solid transparent;display:flex;flex-direction:column;justify-content:space-between}
+.rtile:hover{background:var(--c-hover)}
+.rtile .rs{font-size:13px;color:var(--c-text-subtle)}
+.rtile[aria-pressed="true"]{border-color:var(--c-primary);background:var(--c-info-bg)}
+.rtile[aria-pressed="true"] .rs{color:var(--c-info);font-weight:600}
+.rtile .ck{position:absolute;right:16px;top:16px;width:24px;height:24px;border:1px solid var(--c-field-border);background:#fff}
+.rtile[aria-pressed="true"] .ck{background:var(--c-primary);border-color:var(--c-primary);color:#fff}
+.rtile[aria-pressed="true"] .ck svg{width:22px;height:22px}
+.dfoot{display:flex;align-items:stretch;border-top:1px solid var(--c-border);background:var(--c-bg)}
+.dfoot .sum{flex:1;display:flex;align-items:center;gap:16px;padding:0 24px;font-size:18px}
+.dfoot .sum .eq{font-family:var(--font-mono);font-size:24px;letter-spacing:0}
+.dfoot .btn{height:96px;min-width:400px;font-size:20px;align-items:flex-start;padding:20px 24px 0}
+.dfoot .btn svg{width:28px;height:28px}
+.tablet .toasts{top:72px;width:420px;right:16px}
+.tablet .ntf{font-size:16px}
+.tablet .dlg-wrap{position:absolute}
+.tablet .dlg{width:640px}
+.tablet .dlg .db{font-size:18px}
+.tablet .dlg .df{height:88px}
+.tablet .dlg .df .btn{height:88px;font-size:18px}
+</style>
+</head>
+<body>
+
+<!-- 見本の操作（アプリの一部ではない） -->
+<div class="demo" role="navigation" aria-label="見本の画面切替">
+  <b>見本操作</b>
+  <button class="pill" data-go="list">① 受注一覧</button>
+  <button class="pill" data-go="detail">② 受注詳細</button>
+  <button class="pill" data-go="entry">③ 受注の登録</button>
+  <button class="pill" data-go="device">④ 現場端末</button>
+  <span class="sep" id="stSep"></span>
+  <span id="stBox">一覧の状態：
+    <button class="pill" data-state="ok" aria-current="true">通常</button>
+    <button class="pill" data-state="zero">0件</button>
+    <button class="pill" data-state="fail">未取得</button>
+  </span>
+  <span class="note">S1 Carbon風 — この帯は見本の切替用で、アプリには含まれません</span>
+</div>
+
+<div class="app" id="app">
+  <!-- UIシェル：ヘッダー -->
+  <header class="hdr">
+    <button class="hbtn" id="navToggle" aria-label="サイドナビを折りたたむ" aria-expanded="true"><i data-i="menu" data-s="20"></i></button>
+    <div class="name"><span>第一電子</span><strong>生産販売管理</strong></div>
+    <nav class="hnav" aria-label="業務領域">
+      <a href="#list" aria-current="page">販売</a>
+      <a href="#list">生産</a>
+      <a href="#list">購買・在庫</a>
+      <a href="#list">マスタ</a>
+    </nav>
+    <div class="right">
+      <span class="env-tag" title="本番ではありません"><i data-i="warning"></i>検証環境</span>
+      <button class="ctx" id="ctxBtn" aria-haspopup="true" aria-expanded="false"><span>法人・拠点</span><strong>第一電子株式会社 ／ 本社工場</strong><i data-i="chevron-down"></i></button>
+      <button class="hbtn" aria-label="検索"><i data-i="search" data-s="20"></i></button>
+      <button class="hbtn badge-dot" aria-label="通知（未読あり）"><i data-i="bell" data-s="20"></i></button>
+      <button class="hbtn" aria-label="利用者 山田 花子"><i data-i="user" data-s="20"></i></button>
+      <button class="hbtn" id="swBtn" aria-label="アプリ切替" aria-expanded="false"><i data-i="switcher" data-s="20"></i></button>
+    </div>
+  </header>
+
+  <div class="body">
+    <!-- サイドナビ -->
+    <nav class="snav" id="snav" aria-label="販売">
+      <div class="grp">受注</div>
+      <a href="#list" data-nav="list"><i data-i="list"></i><span class="lbl">受注一覧</span><span class="cnt">128</span></a>
+      <a href="#entry" data-nav="entry"><i data-i="add"></i><span class="lbl">受注の登録</span></a>
+      <a href="#list"><i data-i="time"></i><span class="lbl">納期回答待ち</span><span class="cnt">4</span></a>
+      <div class="grp">出荷・請求</div>
+      <a href="#list"><i data-i="truck"></i><span class="lbl">出荷指示</span></a>
+      <a href="#list"><i data-i="doc"></i><span class="lbl">請求</span></a>
+      <a href="#list"><i data-i="box"></i><span class="lbl">在庫引当</span></a>
+      <div class="grp">現場</div>
+      <a href="#device" data-nav="device"><i data-i="tablet"></i><span class="lbl">実績入力（端末）</span></a>
+      <div class="foot">
+        <a href="#list"><i data-i="settings"></i><span class="lbl">設定</span></a>
+      </div>
+    </nav>
+
+    <main id="main">
+
+<!-- ================= ① 受注一覧 ================= -->
+<section class="screen" id="s-list" aria-label="受注一覧">
+  <div class="ph notabs">
+    <div class="bc"><a href="#list">販売</a><span>/</span><span>受注</span></div>
+    <div class="ph-row">
+      <h1>受注一覧</h1>
+      <div class="meta"><span id="fetchedAt">取得 2026/11/29 09:40</span><button class="btn ghost sm" id="reload"><i data-i="renew"></i>最新に更新</button></div>
+    </div>
+  </div>
+  <div class="content" style="padding-top:24px">
+    <div id="failNote" style="display:none;margin-bottom:16px">
+      <div class="ntf n-err" role="alert"><i data-i="error-f"></i><div><span class="tt">受注を取得できませんでした</span>サーバーから応答がありません（09:40）。件数は不明です。0件という意味ではありません。</div><div class="act"><button class="btn ter sm" id="retry">再試行</button></div></div>
+    </div>
+    <div class="dt">
+      <div class="dt-head">
+        <h2>受注</h2>
+        <p id="dtDesc">本社工場の受注。納期の早い順。全 <span class="mono">128</span> 件中 <span class="mono">1–10</span> 件を表示。</p>
+      </div>
+      <div class="tb" id="tb">
+        <div class="tools">
+          <div class="tsearch" id="tsearch">
+            <button class="ibtn" id="tsBtn" aria-label="表内を検索"><i data-i="search"></i></button>
+            <input id="tsInput" placeholder="受注番号・得意先・担当者で表内を検索" aria-label="表内を検索">
+            <button class="ibtn clr" id="tsClr" aria-label="検索語を消す"><i data-i="close"></i></button>
+          </div>
+          <button class="ibtn" id="fltBtn" aria-label="絞り込みパネルを開く" title="絞り込み"><i data-i="filter"></i></button>
+          <button class="ibtn" id="setBtn" aria-label="表の設定" aria-expanded="false" title="表の設定"><i data-i="settings"></i></button>
+          <button class="ibtn" aria-label="CSVで出力" title="CSVで出力"><i data-i="download"></i></button>
+          <a class="btn pri" href="#entry" style="height:48px;text-decoration:none">受注を登録<i data-i="add"></i></a>
+        </div>
+        <div class="batch" id="batch" aria-live="polite">
+          <div class="cnt" id="batchCnt">0 件を選択中</div>
+          <div class="ba">
+            <button id="bShip"><span>出荷指示を作成</span><i data-i="truck"></i></button>
+            <button><span>注文請書を出力</span><i data-i="print"></i></button>
+            <button id="bCancelOrd"><span>受注を取り消す</span><i data-i="trash"></i></button>
+            <span class="div"></span>
+            <button id="bClear">選択を解除</button>
+          </div>
+        </div>
+      </div>
+      <div class="ftags" id="ftags">
+        <span class="lab">適用中の条件</span>
+        <span class="tag t-filter">受注日：2026/11/01〜2026/11/30<button aria-label="受注日の条件を外す"><i data-i="close"></i></button></span>
+        <span class="tag t-filter">状態：確定・一部出荷・在庫不足<button aria-label="状態の条件を外す"><i data-i="close"></i></button></span>
+        <span class="tag t-filter">拠点：本社工場<button aria-label="拠点の条件を外す"><i data-i="close"></i></button></span>
+        <button class="btn ghost sm" style="height:24px;padding:0 8px">条件をすべて外す</button>
+      </div>
+      <table class="tbl" id="listTbl">
+        <thead><tr>
+          <th class="ck"><input type="checkbox" class="cb" id="ckAll" aria-label="表示中の行をすべて選択"></th>
+          <th class="ex"><span class="sr">展開</span></th>
+          <th class="sortable"><button>受注番号<i data-i="sort"></i></button></th>
+          <th class="sortable"><button>得意先<i data-i="sort"></i></button></th>
+          <th class="sortable sorted"><button aria-sort="ascending">納期<i data-i="arrow-up"></i></button></th>
+          <th class="sortable"><button>受注日<i data-i="sort"></i></button></th>
+          <th>状態</th>
+          <th class="sortable num"><button style="justify-content:flex-end">受注金額<i data-i="sort"></i></button></th>
+          <th>通貨</th>
+          <th class="sortable"><button>担当者<i data-i="sort"></i></button></th>
+          <th class="ov"><span class="sr">行の操作</span></th>
+        </tr></thead>
+        <tbody id="listBody"></tbody>
+      </table>
+      <div id="emptyBox" class="empty" style="display:none">
+        <h3>条件に合う受注はありません</h3>
+        <p>取得は成功しました（<span class="mono">0</span> 件）。受注日や状態の条件を広げると表示される場合があります。</p>
+        <button class="btn ter sm" id="openFlt2">絞り込み条件を変更</button>
+      </div>
+      <div class="pg" id="pager">
+        <div>表示件数<select aria-label="1ページの表示件数"><option>10</option><option>25</option><option>50</option></select></div>
+        <div id="pgRange"><span class="mono">1–10</span>／<span class="mono">128</span> 件</div>
+        <div class="sp"><select aria-label="ページ"><option>1</option><option>2</option></select>／ <span class="mono">13</span> ページ</div>
+        <div class="nav"><button disabled aria-label="前のページ"><i data-i="chevron-left"></i></button><button aria-label="次のページ"><i data-i="chevron-right"></i></button></div>
+      </div>
+    </div>
+    <p class="helper" style="margin-top:12px">状態の件数（全128件）：確定 84 ／ 一部出荷 38 ／ 在庫不足 6（条件外の出荷済み 13件は含まない）</p>
+  </div>
+</section>
+
+<!-- ================= ② 受注詳細 ================= -->
+<section class="screen" id="s-detail" aria-label="受注詳細">
+  <div class="ph">
+    <div class="bc"><a href="#list">販売</a><span>/</span><a href="#list">受注一覧</a><span>/</span><span>SO-2026-001234</span></div>
+    <div class="ph-row">
+      <div>
+        <h1><span class="mono">SO-2026-001234</span><span class="tag t-info"><i data-i="partial"></i>一部出荷</span></h1>
+        <div class="sub">見本精機株式会社（C10045）・納期 2026/12/10・担当 山田 花子</div>
+      </div>
+      <div class="acts">
+        <button class="btn ter" id="editHead">見出しを編集<i data-i="edit"></i></button>
+        <button class="btn pri" style="margin-left:8px">出荷指示を作成<i data-i="truck"></i></button>
+        <button class="ibtn" id="dOv" aria-label="その他の操作" style="margin-left:8px"><i data-i="overflow"></i></button>
+      </div>
+    </div>
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" aria-selected="true" data-tab="ov">概要</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="ln">明細<span class="n">6</span></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="rel">出荷・請求<span class="n">3</span></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="his">履歴<span class="n">5</span></button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="att">添付<span class="n">1</span></button>
+    </div>
+  </div>
+  <div class="content">
+    <div class="ntf n-warn" style="margin-bottom:24px"><i data-i="warning-f"></i><div><span class="tt">引当が不足している明細があります</span>明細 3（ハーネス 1120）と明細 5（ケーブル 2210）は、引当可能数が受注数量を下回っています。</div><div class="act"><button class="btn ghost sm" data-jump="ln">明細を確認</button></div></div>
+
+    <div data-pane="ov">
+      <h3 class="sec-h">進捗</h3>
+      <ol class="prog" aria-label="受注の進捗">
+        <li class="done"><i data-i="check-c" class="pi"></i><span><span class="pt">受付</span><span class="ps">11/18 10:02</span></span></li>
+        <li class="done"><i data-i="check-c" class="pi"></i><span><span class="pt">確定</span><span class="ps">11/18 10:15</span></span></li>
+        <li class="done"><i data-i="check-c" class="pi"></i><span><span class="pt">引当</span><span class="ps">11/20 09:30（4明細）</span></span></li>
+        <li class="cur"><i data-i="current" class="pi"></i><span><span class="pt">一部出荷（現在）</span><span class="ps">11/25 SH-2026-08812</span></span></li>
+        <li class="todo"><i data-i="circle" class="pi"></i><span><span class="pt">出荷完了</span><span class="ps">未</span></span></li>
+        <li class="todo"><i data-i="circle" class="pi"></i><span><span class="pt">請求</span><span class="ps">未</span></span></li>
+      </ol>
+
+      <div class="grid16" style="margin-top:32px">
+        <div class="c-10">
+          <h3 class="sec-h">受注情報</h3>
+          <table class="slist">
+            <tbody>
+              <tr><th>得意先</th><td>見本精機株式会社<span class="s2 mono">C10045</span></td></tr>
+              <tr><th>受注日</th><td class="mono">2026/11/18</td></tr>
+              <tr><th>納期</th><td><span class="mono">2026/12/10</span><span class="s2">11/27 に 12/08 から変更（佐藤 一郎）</span></td></tr>
+              <tr><th>状態</th><td><span class="tag t-info"><i data-i="partial"></i>一部出荷</span></td></tr>
+              <tr><th>担当</th><td>山田 花子</td></tr>
+              <tr><th>支払条件</th><td>月末締め翌月末払い</td></tr>
+              <tr><th>出荷先</th><td>見本精機 浜松工場<span class="s2">静岡県浜松市中区</span></td></tr>
+            </tbody>
+          </table>
+          <p class="helper" style="margin-top:12px">最終更新：佐藤 一郎 2026/11/27 16:42</p>
+        </div>
+        <div class="c-6">
+          <h3 class="sec-h">金額</h3>
+          <div class="tiles">
+            <div class="tile wide"><div class="tl">受注金額（税込）</div><div class="tv">4,812,600<small>円</small></div></div>
+            <div class="tile"><div class="tl">金額合計（税抜）</div><div class="tv" style="font-size:20px">4,375,091<small>円</small></div></div>
+            <div class="tile"><div class="tl">消費税</div><div class="tv" style="font-size:20px">437,509<small>円</small></div></div>
+            <div class="tile"><div class="tl">数量合計</div><div class="tv" style="font-size:20px">1,240</div></div>
+            <div class="tile"><div class="tl">明細</div><div class="tv" style="font-size:20px">6<small>行</small></div></div>
+          </div>
+          <h3 class="sec-h" style="margin-top:24px">関連</h3>
+          <table class="slist">
+            <tbody>
+              <tr><th>出荷</th><td><a class="mono" href="#detail" style="color:var(--c-primary)">SH-2026-08812</a> <span class="tag t-ok" style="margin-left:6px"><i data-i="check-c"></i>出荷済み</span><span class="s2">2026/11/25</span></td></tr>
+              <tr><th></th><td><a class="mono" href="#detail" style="color:var(--c-primary)">SH-2026-08901</a> <span class="tag t-neu" style="margin-left:6px"><i data-i="time"></i>出荷準備中</span><span class="s2">2026/12/03 予定</span></td></tr>
+              <tr><th>請求</th><td><a class="mono" href="#detail" style="color:var(--c-primary)">IV-2026-03310</a> <span class="tag t-neu" style="margin-left:6px"><i data-i="circle"></i>未請求</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div data-pane="ln" hidden>
+      <div class="dt">
+        <div class="dt-head"><h2>明細</h2><p>6 行。引当可能数は本社工場の在庫（09:40 時点）。</p></div>
+        <table class="tbl">
+          <thead><tr><th style="padding-left:16px">行</th><th>品目コード</th><th>品名</th><th style="text-align:right">受注数量</th><th>単位</th><th style="text-align:right">出荷済み</th><th style="text-align:right">引当可能数</th><th style="text-align:right">単価（円）</th><th style="text-align:right">金額（円）</th><th>納期</th></tr></thead>
+          <tbody id="lnBody"></tbody>
+          <tfoot><tr><td style="padding-left:16px;font-weight:600;background:var(--c-head)" colspan="3">合計（税抜）</td><td class="num" style="font-weight:600;background:var(--c-head)">1,240</td><td style="background:var(--c-head)" colspan="4"></td><td class="num" style="font-weight:600;background:var(--c-head)">4,375,091</td><td style="background:var(--c-head)"></td></tr>
+          <tr><td style="padding-left:16px" colspan="8">消費税</td><td class="num">437,509</td><td></td></tr>
+          <tr><td style="padding-left:16px;font-weight:600" colspan="8">受注金額（税込）</td><td class="num" style="font-weight:600">4,812,600</td><td></td></tr></tfoot>
+        </table>
+      </div>
+    </div>
+
+    <div data-pane="rel" hidden>
+      <table class="slist">
+        <thead><tr><th>種類</th><th>番号</th><th>状態</th><th>日付</th></tr></thead>
+        <tbody>
+          <tr><td>出荷</td><td><a class="mono" href="#detail" style="color:var(--c-primary)">SH-2026-08812</a></td><td><span class="tag t-ok"><i data-i="check-c"></i>出荷済み</span></td><td class="mono">2026/11/25</td></tr>
+          <tr><td>出荷</td><td><a class="mono" href="#detail" style="color:var(--c-primary)">SH-2026-08901</a></td><td><span class="tag t-neu"><i data-i="time"></i>出荷準備中</span></td><td class="mono">2026/12/03 予定</td></tr>
+          <tr><td>請求</td><td><a class="mono" href="#detail" style="color:var(--c-primary)">IV-2026-03310</a></td><td><span class="tag t-neu"><i data-i="circle"></i>未請求</span></td><td class="miss">—</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div data-pane="his" hidden>
+      <table class="slist">
+        <thead><tr><th style="width:180px">日時</th><th style="width:160px">実行者</th><th>操作</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">2026/11/27 16:42</td><td>佐藤 一郎</td><td>納期変更 12/08 → 12/10</td></tr>
+          <tr><td class="mono">2026/11/25 14:10</td><td>佐藤 一郎</td><td>出荷登録 <span class="mono">SH-2026-08812</span></td></tr>
+          <tr><td class="mono">2026/11/20 09:30</td><td>システム</td><td>引当（明細 1・2・4・6）</td></tr>
+          <tr><td class="mono">2026/11/18 10:15</td><td>山田 花子</td><td>確定</td></tr>
+          <tr><td class="mono">2026/11/18 10:02</td><td>山田 花子</td><td>登録</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div data-pane="att" hidden>
+      <table class="slist">
+        <thead><tr><th>ファイル</th><th>種類</th><th></th></tr></thead>
+        <tbody><tr><td><i data-i="doc" style="display:inline-block;vertical-align:-3px;margin-right:8px"></i>注文書_見本精機_1118.pdf</td><td>注文書</td><td style="text-align:right"><button class="btn ghost sm">ダウンロード<i data-i="download"></i></button></td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ③ 受注の登録 ================= -->
+<section class="screen" id="s-entry" aria-label="受注の登録">
+  <div class="ph notabs">
+    <div class="bc"><a href="#list">販売</a><span>/</span><a href="#list">受注一覧</a><span>/</span><span>受注の登録</span></div>
+    <div class="ph-row">
+      <div>
+        <h1>受注の登録<span class="tag t-neu">未採番</span></h1>
+        <div class="sub">見出しと明細を入力して確定します。一時保存した内容は「受注一覧」の下書きに残ります。</div>
+      </div>
+    </div>
+  </div>
+  <div class="content">
+    <div id="entryErr" class="ntf n-err" role="alert" style="margin-bottom:24px"><i data-i="error-f"></i><div><span class="tt">1 件の入力エラーがあります</span>明細 3 行目：受注数量は1以上で入力してください。</div><div class="act"><button class="btn ghost sm" id="goErr">該当の項目へ移動</button></div></div>
+
+    <h3 class="sec-h">見出し</h3>
+    <div class="fluid" role="group" aria-label="見出し">
+      <div class="ff span2"><label for="f-cust">得意先<span class="req">必須</span></label><input id="f-cust" value="C10045　見本精機株式会社"><i data-i="search" class="chev"></i></div>
+      <div class="ff"><label for="f-od">受注日<span class="req">必須</span></label><input id="f-od" class="mono" value="2026/11/29"><i data-i="calendar" class="chev"></i></div>
+      <div class="ff"><label for="f-dd">希望納期<span class="req">必須</span></label><input id="f-dd" class="mono" value="2026/12/18"><i data-i="calendar" class="chev"></i></div>
+      <div class="ff span2"><label for="f-ship">出荷先</label><select id="f-ship"><option>見本精機 浜松工場（静岡県浜松市中区）</option></select><i data-i="chevron-down" class="chev"></i></div>
+      <div class="ff"><label for="f-cur">通貨</label><select id="f-cur"><option>JPY</option><option>USD</option><option>THB</option></select><i data-i="chevron-down" class="chev"></i></div>
+      <div class="ff"><label for="f-rep">担当</label><select id="f-rep"><option>山田 花子</option><option>佐藤 一郎</option><option>高橋 美咲</option></select><i data-i="chevron-down" class="chev"></i></div>
+    </div>
+
+    <h3 class="sec-h" style="margin-top:32px">明細<span class="r helper">数量は1以上の整数。単価は得意先の契約単価を表示します。</span></h3>
+    <table class="etbl" id="etbl">
+      <thead><tr><th style="width:48px">行</th><th style="width:200px">品目コード</th><th>品名</th><th style="width:200px;text-align:right">受注数量</th><th style="width:56px">単位</th><th style="width:140px;text-align:right">単価（円）</th><th style="width:160px;text-align:right">金額（円）</th><th style="width:48px"><span class="sr">行の操作</span></th></tr></thead>
+      <tbody id="eBody"></tbody>
+      <tfoot><tr><td colspan="3">合計（エラー行を除く）</td><td class="num" id="eQty">450</td><td></td><td></td><td class="num" id="eAmt">1,347,000</td><td></td></tr></tfoot>
+    </table>
+    <div class="addrow"><button class="btn ghost" id="addRow"><i data-i="add"></i>明細行を追加</button></div>
+
+    <div class="footbar">
+      <button class="btn dan-ghost" id="discard"><i data-i="trash"></i>入力内容を破棄</button>
+      <div class="msg" style="margin-left:24px"><i data-i="info"></i>確定すると受注番号が採番され、得意先へ注文請書を送れる状態になります。確定後に取り消すには「受注を取り消す」操作と理由が必要です。</div>
+      <div class="r">
+        <button class="btn sec" id="saveDraft">一時保存<i data-i="save"></i></button>
+        <button class="btn pri" id="confirmEntry">確定<i data-i="arrow-right"></i></button>
+      </div>
+    </div>
+  </div>
+</section>
+
+    </main>
+  </div>
+
+  <!-- 右から出るパネル類 -->
+  <div class="scrim" id="scrim"></div>
+
+  <aside class="panel w-sm" id="fltPanel" aria-label="絞り込み" aria-hidden="true">
+    <header><div><div class="lbl">受注一覧</div><h2>絞り込み</h2></div><button class="ibtn x" data-close aria-label="閉じる"><i data-i="close" data-s="20"></i></button></header>
+    <div class="pb">
+      <div class="fsec">
+        <h3>受注日</h3>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div class="fld"><label for="fd1">開始</label><input class="inp mono" id="fd1" value="2026/11/01"></div>
+          <div class="fld"><label for="fd2">終了</label><input class="inp mono" id="fd2" value="2026/11/30"></div>
+        </div>
+      </div>
+      <div class="fsec">
+        <h3>状態<button class="clr">すべて外す</button></h3>
+        <label class="chk"><input type="checkbox" class="cb" checked>確定<span class="c">84</span></label>
+        <label class="chk"><input type="checkbox" class="cb" checked>一部出荷<span class="c">38</span></label>
+        <label class="chk"><input type="checkbox" class="cb" checked>在庫不足<span class="c">6</span></label>
+        <label class="chk"><input type="checkbox" class="cb">出荷済み<span class="c">13</span></label>
+      </div>
+      <div class="fsec">
+        <h3>拠点</h3>
+        <label class="rad"><input type="radio" name="site" checked>本社工場</label>
+        <label class="rad"><input type="radio" name="site">第二工場</label>
+        <label class="rad"><input type="radio" name="site">すべての拠点</label>
+      </div>
+      <div class="fsec" style="border-bottom:0">
+        <h3>担当者</h3>
+        <div class="fld"><label for="frep">担当者（複数可）</label><select class="inp" id="frep"><option>指定なし</option><option>山田 花子</option><option>佐藤 一郎</option><option>高橋 美咲</option></select></div>
+      </div>
+    </div>
+    <footer><button class="btn sec" data-close>条件を初期に戻す</button><button class="btn pri" data-close>適用（123 件）</button></footer>
+  </aside>
+
+  <aside class="panel w-lg" id="editPanel" aria-label="見出しを編集" aria-hidden="true">
+    <header><div><div class="lbl mono">SO-2026-001234</div><h2>見出しを編集</h2></div><button class="ibtn x" data-close aria-label="閉じる"><i data-i="close" data-s="20"></i></button></header>
+    <div class="pb">
+      <div class="ntf n-info" style="margin-bottom:24px"><i data-i="info-f"></i><div>一部出荷済みのため、得意先と通貨は変更できません。納期を変えると、出荷準備中の <span class="mono">SH-2026-08901</span> の予定日も見直しが必要です。</div></div>
+      <div class="fgrid" style="grid-template-columns:1fr 1fr">
+        <div class="fld" style="grid-column:span 2"><span class="l">得意先（変更不可）</span><input class="inp" readonly value="C10045　見本精機株式会社"></div>
+        <div class="fld"><label for="e-dd">納期</label><input class="inp mono" id="e-dd" value="2026/12/10"><span class="helper">11/27 に 12/08 から変更済み</span></div>
+        <div class="fld"><label for="e-rep">担当</label><select class="inp" id="e-rep"><option>山田 花子</option><option>佐藤 一郎</option><option>高橋 美咲</option></select></div>
+        <div class="fld" style="grid-column:span 2"><label for="e-ship">出荷先</label><select class="inp" id="e-ship"><option>見本精機 浜松工場（静岡県浜松市中区）</option></select></div>
+        <div class="fld" style="grid-column:span 2"><span class="l">支払条件（得意先マスタから）</span><input class="inp" readonly value="月末締め翌月末払い"></div>
+        <div class="fld" style="grid-column:span 2"><label for="e-why">変更理由<span class="req">納期を変える場合は必須</span></label><textarea class="inp" id="e-why" placeholder="例：得意先からの依頼（電話 11/29）"></textarea><span class="helper">履歴に残ります。</span></div>
+      </div>
+    </div>
+    <footer><button class="btn sec" data-close>編集をやめる</button><button class="btn pri" id="saveHead">変更を保存</button></footer>
+  </aside>
+
+  <aside class="panel w-sm" id="ctxPanel" aria-label="法人・拠点の切替" aria-hidden="true" style="background:var(--c-shell-bg);color:var(--c-shell-text);box-shadow:none;border-left:1px solid #393939">
+    <header style="border-color:#393939"><div><div class="lbl" style="color:#C6C6C6">切替</div><h2>法人・拠点</h2></div><button class="ibtn x" data-close aria-label="閉じる" style="color:#fff"><i data-i="close" data-s="20"></i></button></header>
+    <div class="pb" style="padding:8px 0">
+      <div style="font-size:12px;color:#C6C6C6;padding:12px 24px 4px">法人</div>
+      <div style="padding:8px 24px;background:#393939">第一電子株式会社</div>
+      <div style="font-size:12px;color:#C6C6C6;padding:16px 24px 4px">拠点</div>
+      <div style="padding:8px 24px;background:#393939;display:flex;justify-content:space-between">本社工場<i data-i="check"></i></div>
+      <div style="padding:8px 24px">第二工場</div>
+      <p style="font-size:12px;color:#C6C6C6;padding:16px 24px">切り替えると、開いている一覧は切替先の拠点で取得し直します。</p>
+    </div>
+  </aside>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</div>
+
+<!-- ================= ④ 現場端末 ================= -->
+<div class="dev-stage" id="s-device" aria-label="現場端末の実績入力">
+  <div class="dev-cap">④ 現場端末（タブレット 1194×834 横向き）— 暗いヘッダーはそのまま、部品をタッチ寸法に拡大</div>
+  <div class="bezel">
+    <div class="tablet" id="tablet">
+      <div class="dhdr">
+        <div class="tt"><i data-i="factory" data-s="24"></i><strong>実績入力</strong><span style="color:#C6C6C6">表面実装 L2</span></div>
+        <div class="st"><i data-i="wifi" data-s="20" class="ok"></i><span>通信</span><b>正常</b></div>
+        <div class="st"><span>未送信</span><b class="mono">0</b><span>件</span></div>
+        <div class="st"><span>最終送信</span><b class="mono">09:38</b></div>
+        <div class="r">
+          <span class="env-tag"><i data-i="warning"></i>検証環境</span>
+          <div class="who"><i data-i="user" data-s="24"></i><span>鈴木 健</span><button>作業者を交代</button></div>
+        </div>
+      </div>
+      <div class="dctx">
+        <div><div class="l">ロット（読み取った現品票）</div><div class="v">L2611-0482</div></div>
+        <div><div class="l">品目</div><div class="v j"><span class="mono">PCB-7730-A</span>　制御基板 7730 A版</div></div>
+        <div><div class="l">指示数</div><div class="v">500 <span style="font-size:14px;font-family:var(--font-sans)">枚</span></div></div>
+        <div><div class="l">作業指示</div><div class="v">WO-2026-05531</div></div>
+        <div class="rescan"><button class="btn ter lg" style="height:64px;border-width:2px">現品票を読み直す<i data-i="scan" data-s="24"></i></button></div>
+      </div>
+      <div class="dbody">
+        <div class="dsec">
+          <h3>数量<span class="h">良品＋不良＝指示数 になるよう入力</span></h3>
+          <div class="qty">
+            <div class="lab">良品数</div>
+            <button data-q="good" data-d="-1" aria-label="良品数を1減らす"><i data-i="minus"></i>1 減らす</button>
+            <input id="qGood" inputmode="numeric" value="492" aria-label="良品数">
+            <button data-q="good" data-d="1" aria-label="良品数を1増やす"><i data-i="add"></i>1 増やす</button>
+          </div>
+          <div class="qty">
+            <div class="lab">不良数</div>
+            <button data-q="bad" data-d="-1" aria-label="不良数を1減らす"><i data-i="minus"></i>1 減らす</button>
+            <input id="qBad" inputmode="numeric" value="8" aria-label="不良数">
+            <button data-q="bad" data-d="1" aria-label="不良数を1増やす"><i data-i="add"></i>1 増やす</button>
+          </div>
+        </div>
+        <div class="dsec">
+          <h3>不良理由<span class="h">不良数が1以上のとき必須・1つ選択</span></h3>
+          <div class="reasons" id="reasons"></div>
+        </div>
+      </div>
+      <div class="dfoot">
+        <div class="sum" id="dSum"></div>
+        <button class="btn pri" id="dConfirm">実績を確定<i data-i="arrow-right"></i></button>
+      </div>
+      <div class="toasts" id="dToasts" aria-live="polite"></div>
+      <div class="dlg-wrap" id="dDlg" role="dialog" aria-modal="true" aria-labelledby="dDlgT">
+        <div class="dlg">
+          <div class="dh"><div><div class="lbl">実績入力</div><h2 id="dDlgT">この内容で実績を確定しますか</h2></div></div>
+          <div class="db">
+            <p>ロット <span class="mono">L2611-0482</span>：良品 <span class="mono" id="dgG">492</span> 枚、不良 <span class="mono" id="dgB">8</span> 枚（<span id="dgR">はんだ不良</span>）</p>
+            <div class="irrev"><i data-i="info"></i><span>確定するとすぐ生産管理へ送信します。送信後の訂正は班長の承認が必要です。</span></div>
+          </div>
+          <div class="df"><button class="btn sec" data-dclose>戻る</button><button class="btn pri" id="dDo">確定して送信</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- メニュー -->
+<div class="menu" id="rowMenu" role="menu">
+  <button data-m="open"><i data-i="launch"></i>詳細を開く</button>
+  <button><i data-i="copy"></i>複製して登録</button>
+  <button><i data-i="print"></i>注文請書を出力</button>
+  <hr>
+  <button class="danger" data-m="cancel"><i data-i="trash"></i>受注を取り消す</button>
+</div>
+<div class="menu" id="setMenu" role="menu">
+  <div class="mh">行の高さ</div>
+  <label><input type="radio" name="dens" value="compact" checked>コンパクト（32px）</label>
+  <label><input type="radio" name="dens" value="standard">標準（40px）</label>
+  <hr>
+  <div class="mh">表示する列</div>
+  <label><input type="checkbox" class="cb" checked disabled>受注番号（固定）</label>
+  <label><input type="checkbox" class="cb" checked data-col="4">受注日</label>
+  <label><input type="checkbox" class="cb" checked data-col="9">担当者</label>
+</div>
+<div class="menu" id="dMenu" role="menu">
+  <button><i data-i="copy"></i>複製して登録</button>
+  <button><i data-i="print"></i>注文請書を出力</button>
+  <hr>
+  <button class="danger" data-m="cancel"><i data-i="trash"></i>受注を取り消す</button>
+</div>
+
+<!-- 破壊的操作の確認 -->
+<div class="dlg-wrap" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT">
+  <div class="dlg">
+    <div class="dh"><div><div class="lbl" id="dlgL">受注</div><h2 id="dlgT">受注を取り消しますか</h2></div><button class="ibtn x" data-dclose aria-label="閉じる"><i data-i="close" data-s="20"></i></button></div>
+    <div class="db" id="dlgB"></div>
+    <div class="df"><button class="btn sec" data-dclose>戻る</button><button class="btn dan" id="dlgDo">受注を取り消す</button></div>
+  </div>
+</div>
+
+<script>
+(function(){
+'use strict';
+/* ---------- アイコン（簡易な自作 SVG。公式アイコンは同梱しない） ---------- */
+var P={
+ menu:'M2 4h12v1H2zM2 7.5h12v1H2zM2 11h12v1H2z',
+ search:'M14.6 13.9 11 10.3A5 5 0 1 0 10.3 11l3.6 3.6zM3 7a4 4 0 1 1 8 0 4 4 0 0 1-8 0z',
+ bell:'M13 11.3V7a5 5 0 0 0-4.5-5V1h-1v1A5 5 0 0 0 3 7v4.3L2 12.5V13h12v-.5zM6.5 14a1.5 1.5 0 0 0 3 0z',
+ user:'M8 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6zm0 1a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM3 14v-1a4 4 0 0 1 4-4h2a4 4 0 0 1 4 4v1h-1v-1a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v1z',
+ switcher:'M2 2h3v3H2zM6.5 2h3v3h-3zM11 2h3v3h-3zM2 6.5h3v3H2zM6.5 6.5h3v3h-3zM11 6.5h3v3h-3zM2 11h3v3H2zM6.5 11h3v3h-3zM11 11h3v3h-3z',
+ 'chevron-down':'M8 11 3 6l.7-.7L8 9.6l4.3-4.3.7.7z',
+ 'chevron-right':'M11 8l-5 5-.7-.7L9.6 8 5.3 3.7 6 3z',
+ 'chevron-left':'M5 8l5-5 .7.7L6.4 8l4.3 4.3-.7.7z',
+ close:'M12 4.7 11.3 4 8 7.3 4.7 4 4 4.7 7.3 8 4 11.3l.7.7L8 8.7l3.3 3.3.7-.7L8.7 8z',
+ filter:'M9 14H7a1 1 0 0 1-1-1V9.2L2.3 5.5A1 1 0 0 1 2 4.8V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1.8a1 1 0 0 1-.3.7L10 9.2V13a1 1 0 0 1-1 1zM3 3v1.8l4 4V13h2V8.8l4-4V3z',
+ settings:'M13.5 8.4V7.6l1-.9a1 1 0 0 0 .2-1.3l-1.2-2a1 1 0 0 0-1.2-.4l-1.3.4-.7-.4L10 1.8A1 1 0 0 0 9 1H7a1 1 0 0 0-1 .8l-.3 1.3-.7.4-1.3-.5a1 1 0 0 0-1.2.4l-1.2 2a1 1 0 0 0 .2 1.3l1 .9v.8l-1 .9a1 1 0 0 0-.2 1.3l1.2 2a1 1 0 0 0 1.2.4l1.3-.4.7.4.3 1.3A1 1 0 0 0 7 15h2a1 1 0 0 0 1-.8l.3-1.3.7-.4 1.3.4a1 1 0 0 0 1.2-.4l1.2-2a1 1 0 0 0-.2-1.3zM12.7 12l-1.8-.6a4 4 0 0 1-1.4.8L9 14H7l-.4-1.8a4 4 0 0 1-1.4-.8l-1.8.6-1-1.7L3.8 9a4 4 0 0 1 0-1.6L2.4 5.7l1-1.7 1.8.6a4 4 0 0 1 1.4-.8L7 2h2l.4 1.8a4 4 0 0 1 1.4.8l1.8-.6 1 1.7-1.4 1.3a4 4 0 0 1 0 1.6l1.4 1.3zM8 11a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm0-5a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
+ download:'M13 12v2H3v-2H2v2a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-2zM12.7 7.7 12 7l-3.5 3.5V1h-1v9.5L4 7l-.7.7L8 12.4z',
+ add:'M8.5 7.5V3h-1v4.5H3v1h4.5V13h1V8.5H13v-1z',
+ minus:'M3 7.5h10v1H3z',
+ overflow:'M8 4.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm0 4.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm0 4.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
+ sort:'M8 2 4.5 5.5l.7.7L8 3.4l2.8 2.8.7-.7zM8 14l3.5-3.5-.7-.7L8 12.6 5.2 9.8l-.7.7z',
+ 'arrow-up':'M8 2 3.3 6.7l.7.7 3.5-3.5V14h1V3.9L12 7.4l.7-.7z',
+ 'arrow-right':'M9 3l-.7.7 3.8 3.8H2v1h10.1l-3.8 3.8.7.7 5-5z',
+ warning:'M8 1 1 14h14zm0 2.1L13.3 13H2.7zM7.5 6h1v4h-1zM8 11a.7.7 0 1 0 0 1.4.7.7 0 0 0 0-1.4z',
+ 'warning-f':'M8 1 1 14h14zM7.4 5.5h1.2v4.5H7.4zM8 12.6a.8.8 0 1 1 0-1.6.8.8 0 0 1 0 1.6z',
+ 'error-f':'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm2.7 10.5L4.5 5.3l.8-.8 6.2 6.2z',
+ 'info-f':'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm.6 11H7.4V7h1.2zM8 5.8a.8.8 0 1 1 0-1.6.8.8 0 0 1 0 1.6z',
+ info:'M8.5 11V7h-2v1h1v3H6v1h4v-1zM8 4a.75.75 0 1 0 0 1.5A.75.75 0 0 0 8 4zM8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zM8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2z',
+ 'check-c':'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zM7 10.6 4.5 8.1l.8-.8L7 9l3.7-3.7.8.8z',
+ check:'M6 10.6 3 7.6l-.7.7L6 12 14 4l-.7-.7z',
+ circle:'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 13A6 6 0 1 1 8 2a6 6 0 0 1 0 12z',
+ current:'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 13A6 6 0 1 1 8 2a6 6 0 0 1 0 12zM8 4a4 4 0 0 0 0 8z',
+ partial:'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 13A6 6 0 1 1 8 2a6 6 0 0 1 0 12zM8 3v10a5 5 0 0 0 0-10z',
+ time:'M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zM8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zm2.3 9L7.5 8.3V4h1v3.9l2.5 2.4z',
+ list:'M2 3h1v1H2zM5 3h9v1H5zM2 7.5h1v1H2zM5 7.5h9v1H5zM2 12h1v1H2zM5 12h9v1H5z',
+ truck:'M15 8.4 13 5.2a.5.5 0 0 0-.4-.2H11V3.5a.5.5 0 0 0-.5-.5h-9a.5.5 0 0 0-.5.5v8a.5.5 0 0 0 .5.5h1.1a2 2 0 0 0 3.8 0h3.2a2 2 0 0 0 3.8 0h1.1a.5.5 0 0 0 .5-.5V8.7zM4.5 13a1 1 0 1 1 0-2 1 1 0 0 1 0 2zM10 11H6.4a2 2 0 0 0-3.8 0H2V4h8zm1.5 2a1 1 0 1 1 0-2 1 1 0 0 1 0 2zm2.5-2h-.6a2 2 0 0 0-2.4-1.4V6h1.3L14 8.8z',
+ doc:'M12.9 4.6 9.4 1.1A.5.5 0 0 0 9 1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5a.5.5 0 0 0-.1-.4zM9 2.2 11.8 5H9zM12 14H4V2h4v3a1 1 0 0 0 1 1h3zM5 11h6v1H5zM5 8h6v1H5z',
+ box:'M14.7 4.1 8.2 1a.5.5 0 0 0-.4 0L1.3 4.1a.5.5 0 0 0-.3.4v7a.5.5 0 0 0 .3.5l6.5 3a.5.5 0 0 0 .4 0l6.5-3a.5.5 0 0 0 .3-.5v-7a.5.5 0 0 0-.3-.4zM8 2l5.3 2.5L8 7 2.7 4.5zM2 5.3l5.5 2.6v5.9L2 11.2zm6.5 8.5V7.9L14 5.3v5.9z',
+ tablet:'M12 1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V2a1 1 0 0 0-1-1zm0 13H4V2h8zM7 12h2v1H7z',
+ renew:'M12 10h2.9A6 6 0 0 1 2 8H1a7 7 0 0 0 13 3.6V14h1v-5h-3zM4 6H1.1A6 6 0 0 1 14 8h1A7 7 0 0 0 2 4.4V2H1v5h3z',
+ print:'M14 5h-2V2H4v3H2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h2v2h8v-2h2a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1zM5 3h6v2H5zm6 10H5V9h6zm3-2h-2V8H4v3H2V6h12z',
+ trash:'M6 6h1v6H6zM9 6h1v6H9zM2 3v1h1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4h1V3zm2 11V4h8v10zM6 1h4v1H6z',
+ edit:'M1 13h14v1H1zM12.7 4.5a1 1 0 0 0 0-1.4l-1.8-1.8a1 1 0 0 0-1.4 0L2 8.8V12h3.2zm-2.5-2.5L12 3.8l-1.5 1.5-1.8-1.8zM3 11V9.2l5-5L9.8 6l-5 5z',
+ launch:'M13 14H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h5v1H3v10h10V8h1v5a1 1 0 0 1-1 1zM10 1v1h3.3L9 6.3l.7.7L14 2.7V6h1V1z',
+ copy:'M14 5v9H5V5zm0-1H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1zM2 9H1V2a1 1 0 0 1 1-1h7v1H2z',
+ calendar:'M13 2h-2V1h-1v1H6V1H5v1H3a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1zm0 11H3V6h10zm0-8H3V3h2v1h1V3h4v1h1V3h2z',
+ save:'M13.9 4.6 11.4 2.1A.5.5 0 0 0 11 2H3a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V5a.5.5 0 0 0-.1-.4zM6 3h4v2H6zm4 10H6V9h4zm1 0V9a1 1 0 0 0-1-1H6a1 1 0 0 0-1 1v4H3V3h2v2a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1V3.2l2 2V13z',
+ factory:'M14 5 10 7.5V5L6 7.5V2H2v12h12zm-1 8H3V3h2v6.3l4-2.5v2.5l4-2.5zM5 10h2v2H5zM9 10h2v2H9z',
+ wifi:'M8 12.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM4.5 10.2l.7.7a4 4 0 0 1 5.6 0l.7-.7a5 5 0 0 0-7 0zM2.4 8.1l.7.7a7 7 0 0 1 9.8 0l.7-.7a8 8 0 0 0-11.2 0zM.3 6l.7.7a10 10 0 0 1 14 0l.7-.7A11 11 0 0 0 .3 6z',
+ scan:'M2 2h3v1H3v2H2zM11 2h3v3h-1V3h-2zM2 11h1v2h2v1H2zM13 11h1v3h-3v-1h2zM4 5h1v6H4zM6 5h.5v6H6zM7.5 5h1v6h-1zM9.5 5h.5v6h-.5zM11 5h1v6h-1z'
+};
+function svg(n,s){var p=P[n]||'';var c='i'+(s?(' i'+s):'');return '<svg class="'+c+'" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="'+p+'"/></svg>';}
+function hydrate(root){(root||document).querySelectorAll('i[data-i]').forEach(function(el){var t=document.createElement('span');t.innerHTML=svg(el.getAttribute('data-i'),el.getAttribute('data-s'));var s=t.firstChild;if(el.className)s.setAttribute('class',s.getAttribute('class')+' '+el.className);if(el.getAttribute('style'))s.setAttribute('style',el.getAttribute('style'));el.replaceWith(s);});}
+var $=function(s,r){return (r||document).querySelector(s)};
+var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
+
+/* ---------- データ（data.md の値） ---------- */
+var ORDERS=[
+ ['SO-2026-001198','C10012','大和計装株式会社','2026/12/02','2026/11/04','一部出荷','1,284,000','JPY','佐藤 一郎'],
+ ['SO-2026-001203','C10045','見本精機株式会社','2026/12/03','2026/11/05','確定','3,920,500','JPY','山田 花子'],
+ ['SO-2026-001207','C20003','Siam Precision Co., Ltd.','2026/12/04','2026/11/06','確定','48,200.00','USD','Somchai P.'],
+ ['SO-2026-001211','C10102','北辰電機株式会社','2026/12/05','2026/11/08','在庫不足','862,400','JPY','山田 花子'],
+ ['SO-2026-001215','C10007','丸栄産業株式会社','2026/12/05','2026/11/10','確定','2,105,000','JPY','高橋 美咲'],
+ ['SO-2026-001220','C10045','見本精機株式会社','2026/12/08','2026/11/12','一部出荷','5,016,300','JPY','山田 花子'],
+ ['SO-2026-001224','C10230','株式会社ミナト制御','2026/12/09','2026/11/13','確定','418,800','JPY','佐藤 一郎'],
+ ['SO-2026-001229','C20011','Daiichi Electronics (Thailand)','2026/12/10','2026/11/15','確定','1,320,000.00','THB','Nattaya K.'],
+ ['SO-2026-001234','C10045','見本精機株式会社','2026/12/10','2026/11/18','一部出荷','4,812,600','JPY','山田 花子'],
+ ['SO-2026-001238','C10088','日進テクノ株式会社','2026/12/11','2026/11/19','確定','96,000','JPY','高橋 美咲']
+];
+var LINES=[
+ [1,'PCB-7730-A','制御基板 7730 A版','400','枚','200','1,250',false,'3,850','1,540,000','2026/12/10'],
+ [2,'PCB-7730-B','制御基板 7730 B版','200','枚','200','640',false,'4,120','824,000','2026/12/10'],
+ [3,'HAR-1120','ハーネス 1120','300','本','0','180',true,'1,280','384,000','2026/12/10'],
+ [4,'ENC-0450','筐体 0450','120','個','0','300',false,'9,650','1,158,000','2026/12/10'],
+ [5,'CBL-2210','ケーブル 2210','200','本','0','120',true,'1,980','396,000','2026/12/10'],
+ [6,'SPR-0031','予備部品セット 31','20','式','0','45',false,'3,654.55','73,091','2026/12/10']
+];
+var ST={'確定':['t-ok','check-c'],'一部出荷':['t-info','partial'],'在庫不足':['t-warn','warning-f'],'出荷済み':['t-neu','check']};
+function tag(s){var t=ST[s];return '<span class="tag '+t[0]+'">'+svg(t[1])+s+'</span>';}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+
+/* ---------- ① 一覧 ---------- */
+var listState='ok', query='', openRows={'SO-2026-001234':true};
+function expandHTML(o){
+  if(o[0]==='SO-2026-001234'){
+    return '<div><div style="display:grid;grid-template-columns:repeat(4,auto) 1fr;gap:4px 40px;font-size:13px">'+
+      '<div><div class="helper">出荷先</div>見本精機 浜松工場</div>'+
+      '<div><div class="helper">支払条件</div>月末締め翌月末払い</div>'+
+      '<div><div class="helper">明細</div><span class="mono">6</span> 行・数量 <span class="mono">1,240</span></div>'+
+      '<div><div class="helper">出荷</div><span class="mono">SH-2026-08812</span> 出荷済み ／ <span class="mono">SH-2026-08901</span> 12/03 予定</div><div></div></div>'+
+      '<div class="ntf n-warn" style="margin-top:12px;min-height:0;padding:8px 12px;font-size:13px">'+svg('warning-f')+'<div><span class="tt">引当不足</span>明細 3 ハーネス 1120（引当可能 180／受注 300）、明細 5 ケーブル 2210（引当可能 120／受注 200）</div></div></div>';
+  }
+  return '<div style="font-size:13px;display:flex;gap:40px"><div><div class="helper">得意先コード</div><span class="mono">'+o[1]+'</span></div><div><div class="helper">受注日</div><span class="mono">'+o[4]+'</span></div><div><div class="helper">担当者</div>'+esc(o[8])+'</div><div style="color:var(--c-text-subtle);align-self:end">明細と出荷の内訳は詳細で確認できます。</div></div>';
+}
+function renderList(){
+  var body=$('#listBody'); var html='';
+  $('#failNote').style.display=listState==='fail'?'block':'none';
+  $('#emptyBox').style.display='none';
+  $('#pager').style.display='flex';
+  if(listState==='fail'){
+    for(var k=0;k<5;k++){html+='<tr class="skel"><td class="ck"></td><td class="ex"></td>'+'<td><span></span></td>'.repeat(8)+'<td></td></tr>';}
+    body.innerHTML=html;
+    $('#dtDesc').innerHTML='本社工場の受注。<strong>取得できていません（件数不明）</strong>。';
+    $('#pgRange').innerHTML='<span class="miss">— 件（未取得）</span>';
+    $('#ftags').style.display='flex';
+    syncSel();return;
+  }
+  var rows=listState==='zero'?[]:ORDERS.filter(function(o){if(!query)return true;var q=query.toLowerCase();return (o[0]+o[1]+o[2]+o[8]).toLowerCase().indexOf(q)>=0;});
+  rows.forEach(function(o){
+    var isOpen=!!openRows[o[0]];
+    html+='<tr data-id="'+o[0]+'" class="'+(isOpen?'isopen':'')+'">'+
+      '<td class="ck"><input type="checkbox" class="cb rowck" aria-label="'+o[0]+' を選択"></td>'+
+      '<td class="ex"><button class="exbtn" aria-expanded="'+isOpen+'" aria-label="'+o[0]+' の内訳を'+(isOpen?'閉じる':'開く')+'">'+svg('chevron-right')+'</button></td>'+
+      '<td><a class="lnk" href="#detail">'+o[0]+'</a></td>'+
+      '<td><span class="mono" style="color:var(--c-text-subtle);font-size:12px;margin-right:8px">'+o[1]+'</span>'+esc(o[2])+'</td>'+
+      '<td class="mono">'+o[3]+'</td><td class="mono" data-c="4">'+o[4]+'</td><td>'+tag(o[5])+'</td>'+
+      '<td class="num">'+o[6]+'</td><td class="cur">'+o[7]+'</td><td data-c="9">'+esc(o[8])+'</td>'+
+      '<td class="ov"><button class="ibtn sm rowov" aria-label="'+o[0]+' の操作" aria-haspopup="menu">'+svg('overflow')+'</button></td></tr>';
+    if(isOpen) html+='<tr class="exp"><td colspan="11">'+expandHTML(o)+'</td></tr>';
+  });
+  body.innerHTML=html;
+  applyCols();
+  if(listState==='zero'){
+    $('#emptyBox h3').textContent='条件に合う受注はありません';$('#emptyBox p').innerHTML='取得は成功しました（<span class="mono">0</span> 件）。受注日や状態の条件を広げると表示される場合があります。';
+    $('#emptyBox').style.display='block';$('#pager').style.display='none';
+    $('#dtDesc').innerHTML='本社工場の受注。条件に合う受注は <span class="mono">0</span> 件です。';
+  } else if(query){
+    if(!rows.length){$('#emptyBox').style.display='block';$('#emptyBox h3').textContent='「'+query+'」に一致する受注は表示中のページにありません';$('#emptyBox p').textContent='表内検索は表示中の10件だけを対象にします。全件から探すときは絞り込みパネルを使ってください。';}
+    $('#dtDesc').innerHTML='表示中の 10 件のうち「'+esc(query)+'」に一致：<span class="mono">'+rows.length+'</span> 件。';
+  } else {
+    $('#emptyBox h3').textContent='条件に合う受注はありません';$('#emptyBox p').innerHTML='取得は成功しました（<span class="mono">0</span> 件）。受注日や状態の条件を広げると表示される場合があります。';
+    $('#dtDesc').innerHTML='本社工場の受注。納期の早い順。全 <span class="mono">128</span> 件中 <span class="mono">1–10</span> 件を表示。';
+    $('#pgRange').innerHTML='<span class="mono">1–10</span>／<span class="mono">128</span> 件';
+  }
+  if(listState==='zero')$('#pgRange').innerHTML='<span class="mono">0</span> 件';
+  syncSel();
+}
+function selected(){return $$('#listBody .rowck:checked').map(function(c){return c.closest('tr').getAttribute('data-id')});}
+function syncSel(){
+  var all=$$('#listBody .rowck'), sel=selected();
+  $$('#listBody tr[data-id]').forEach(function(tr){tr.classList.toggle('sel',$('.rowck',tr).checked)});
+  var ca=$('#ckAll'); ca.checked=all.length>0&&sel.length===all.length; ca.indeterminate=sel.length>0&&sel.length<all.length; ca.disabled=all.length===0;
+  $('#batch').classList.toggle('on',sel.length>0);
+  $('#batchCnt').textContent=sel.length+' 件を選択中';
+}
+$('#listBody').addEventListener('change',function(e){if(e.target.classList.contains('rowck'))syncSel();});
+$('#ckAll').addEventListener('change',function(e){$$('#listBody .rowck').forEach(function(c){c.checked=e.target.checked});syncSel();});
+$('#bClear').addEventListener('click',function(){$$('#listBody .rowck').forEach(function(c){c.checked=false});syncSel();});
+$('#listBody').addEventListener('click',function(e){
+  var ex=e.target.closest('.exbtn');
+  if(ex){var id=ex.closest('tr').getAttribute('data-id');var keep=selected();openRows[id]=!openRows[id];renderList();keep.forEach(function(k){var r=$('#listBody tr[data-id="'+k+'"] .rowck');if(r)r.checked=true});syncSel();return;}
+  var ov=e.target.closest('.rowov');
+  if(ov){e.stopPropagation();openMenu('#rowMenu',ov);menuCtx=ov.closest('tr').getAttribute('data-id');return;}
+});
+/* 展開型の表内検索 */
+var ts=$('#tsearch');
+$('#tsBtn').addEventListener('click',function(){ts.classList.add('open');$('#tsInput').focus();});
+$('#tsInput').addEventListener('input',function(e){query=e.target.value.trim();$('#tsClr').classList.toggle('show',!!query);renderList();});
+$('#tsInput').addEventListener('blur',function(){if(!query)ts.classList.remove('open');});
+$('#tsClr').addEventListener('mousedown',function(e){e.preventDefault();$('#tsInput').value='';query='';$('#tsClr').classList.remove('show');renderList();$('#tsInput').focus();});
+/* 表の設定 */
+$('#setBtn').addEventListener('click',function(e){e.stopPropagation();openMenu('#setMenu',this,true);});
+$$('#setMenu input[name=dens]').forEach(function(r){r.addEventListener('change',function(){document.documentElement.setAttribute('data-density',r.value)})});
+function applyCols(){$$('#setMenu input[data-col]').forEach(function(c){var n=c.getAttribute('data-col');$$('#listTbl [data-c="'+n+'"]').forEach(function(td){td.style.display=c.checked?'':'none'});var th=$$('#listTbl thead th')[+n+1];if(th)th.style.display=c.checked?'':'none';});}
+$$('#setMenu input[data-col]').forEach(function(c){c.addEventListener('change',applyCols)});
+$('#setMenu').addEventListener('click',function(e){e.stopPropagation()});
+/* 状態の切替（見本） */
+$$('[data-state]').forEach(function(b){b.addEventListener('click',function(){listState=b.getAttribute('data-state');$$('[data-state]').forEach(function(x){x.setAttribute('aria-current',x===b?'true':'false')});renderList();});});
+$('#retry').addEventListener('click',function(){listState='ok';$$('[data-state]').forEach(function(x){x.setAttribute('aria-current',x.getAttribute('data-state')==='ok'?'true':'false')});renderList();});
+$('#reload').addEventListener('click',function(){$('#fetchedAt').textContent='取得 2026/11/29 09:41';});
+
+/* ---------- メニュー ---------- */
+var menuCtx=null;
+function closeMenus(){$$('.menu').forEach(function(m){m.classList.remove('on')});$$('[aria-expanded="true"].ibtn').forEach(function(b){b.setAttribute('aria-expanded','false')});}
+function openMenu(sel,anchor,alignRight){
+  closeMenus(); var m=$(sel); m.classList.add('on'); anchor.setAttribute('aria-expanded','true');
+  var r=anchor.getBoundingClientRect(); var w=m.offsetWidth;
+  m.style.top=(r.bottom)+'px'; m.style.left=Math.max(8,r.right-w)+'px';
+}
+document.addEventListener('click',closeMenus);
+$('#rowMenu').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;var a=b.getAttribute('data-m');closeMenus();
+  if(a==='open'){location.hash='#detail';}
+  if(a==='cancel'){askCancel([menuCtx]);}
+});
+$('#dMenu').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;closeMenus();if(b.getAttribute('data-m')==='cancel')askCancel(['SO-2026-001234']);});
+$('#dOv').addEventListener('click',function(e){e.stopPropagation();openMenu('#dMenu',this);});
+
+/* ---------- 確認ダイアログ ---------- */
+var dlgAction=null;
+function openDlg(o){
+  $('#dlgL').textContent=o.label;$('#dlgT').textContent=o.title;$('#dlgB').innerHTML=o.body;$('#dlgDo').textContent=o.go;
+  dlgAction=o.run;$('#dlg').classList.add('on');setTimeout(function(){$('#dlg [data-dclose].btn').focus()},30);
+}
+function closeDlg(){$('#dlg').classList.remove('on');}
+$$('#dlg [data-dclose]').forEach(function(b){b.addEventListener('click',closeDlg)});
+$('#dlgDo').addEventListener('click',function(){closeDlg();if(dlgAction)dlgAction();});
+function askCancel(ids){
+  openDlg({label:'受注',title:ids.length>1?(ids.length+' 件の受注を取り消しますか'):'受注を取り消しますか',
+    body:'<p>'+ids.map(function(i){return '<span class="mono">'+i+'</span>'}).join('、')+'</p><p>引当済みの在庫は解放され、出荷準備中の出荷指示も取り消されます。</p><div class="irrev">'+svg('warning-f')+'<span>この操作は元に戻せません。取り消した受注を再開するには、新しく受注を登録し直す必要があります。</span></div>',
+    go:'受注を取り消す',run:function(){toast('取り消しを受け付けました','受注 '+ids.length+' 件の取り消しは見本のため実行していません。')}});
+}
+$('#bCancelOrd').addEventListener('click',function(){askCancel(selected());});
+$('#bShip').addEventListener('click',function(){var n=selected().length;toast('出荷指示を作成しました',n+' 件の受注から出荷指示を作成しました（見本）。');$('#bClear').click();});
+
+/* ---------- トースト（成功のみ） ---------- */
+function toast(t,s,box){
+  var el=document.createElement('div');el.className='toast';el.setAttribute('role','status');
+  el.innerHTML=svg('check-c')+'<div style="flex:1"><div class="tt">'+esc(t)+'</div><div class="ts">'+esc(s)+'</div></div><button class="ibtn sm" aria-label="閉じる" style="margin:-6px -8px 0 0">'+svg('close')+'</button>';
+  $(box||'#toasts').appendChild(el);
+  $('button',el).addEventListener('click',function(){el.remove()});
+  setTimeout(function(){el.remove()},5000);
+}
+
+/* ---------- パネル ---------- */
+function openPanel(id){closePanels();$(id).classList.add('on');$(id).setAttribute('aria-hidden','false');$('#scrim').classList.add('on');}
+function closePanels(){$$('.panel').forEach(function(p){p.classList.remove('on');p.setAttribute('aria-hidden','true')});$('#scrim').classList.remove('on');$('#ctxBtn').setAttribute('aria-expanded','false');}
+$('#scrim').addEventListener('click',closePanels);
+$$('.panel [data-close]').forEach(function(b){b.addEventListener('click',closePanels)});
+$('#fltBtn').addEventListener('click',function(){openPanel('#fltPanel')});
+$('#openFlt2').addEventListener('click',function(){openPanel('#fltPanel')});
+$('#editHead').addEventListener('click',function(){openPanel('#editPanel')});
+$('#ctxBtn').addEventListener('click',function(){openPanel('#ctxPanel');this.setAttribute('aria-expanded','true')});
+$('#saveHead').addEventListener('click',function(){closePanels();toast('見出しを保存しました','SO-2026-001234 の変更を履歴に記録しました。');});
+$$('#ftags .t-filter button').forEach(function(b){b.addEventListener('click',function(){b.parentNode.remove();})});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'){closeMenus();closePanels();closeDlg();$('#dDlg').classList.remove('on');}});
+
+/* ---------- サイドナビ折りたたみ ---------- */
+$('#navToggle').addEventListener('click',function(){var r=$('#snav').classList.toggle('rail');this.setAttribute('aria-expanded',String(!r));this.setAttribute('aria-label',r?'サイドナビを広げる':'サイドナビを折りたたむ');});
+
+/* ---------- ② 詳細 ---------- */
+(function(){
+  var h='';LINES.forEach(function(l){
+    h+='<tr><td class="num" style="padding-left:16px;text-align:left">'+l[0]+'</td><td class="mono">'+l[1]+'</td><td>'+l[2]+'</td><td class="num">'+l[3]+'</td><td>'+l[4]+'</td><td class="num">'+l[5]+'</td>'+
+      '<td class="num"'+(l[7]?' style="color:#684E00;font-weight:600;background:var(--c-warning-bg)"':'')+'>'+(l[7]?'<span style="display:inline-flex;gap:4px;align-items:center;font-family:var(--font-sans)">'+svg('warning-f')+'</span> '+l[6]+'（不足）':l[6])+'</td>'+
+      '<td class="num">'+l[8]+'</td><td class="num">'+l[9]+'</td><td class="mono">'+l[10]+'</td></tr>';
+  });$('#lnBody').innerHTML=h;
+})();
+function showTab(t){$$('#s-detail .tab').forEach(function(b){b.setAttribute('aria-selected',String(b.getAttribute('data-tab')===t))});$$('#s-detail [data-pane]').forEach(function(p){p.hidden=p.getAttribute('data-pane')!==t});}
+$$('#s-detail .tab').forEach(function(b){b.addEventListener('click',function(){showTab(b.getAttribute('data-tab'))})});
+$$('[data-jump]').forEach(function(b){b.addEventListener('click',function(){showTab(b.getAttribute('data-jump'))})});
+
+/* ---------- ③ 登録 ---------- */
+var EL=[
+ {code:'PCB-7730-A',name:'制御基板 7730 A版',qty:'300',unit:'枚',price:'3,850'},
+ {code:'HAR-1120',name:'ハーネス 1120',qty:'150',unit:'本',price:'1,280'},
+ {code:'ENC-0450',name:'筐体 0450',qty:'-20',unit:'個',price:'9,650'},
+ {code:'',name:'',qty:'',unit:'',price:''}
+];
+function n(s){return Number(String(s).replace(/,/g,''))}
+function fmt(v){return v.toLocaleString('ja-JP')}
+function renderEntry(){
+  var h='';EL.forEach(function(r,i){
+    var q=r.qty===''?null:n(r.qty); var bad=q!==null&&(!(q>=1)||Math.floor(q)!==q);
+    var amt=(q!==null&&!bad&&r.price)?fmt(q*n(r.price)):'';
+    h+='<tr class="'+(bad?'err':'')+'" data-r="'+i+'"><td class="t num" style="text-align:left">'+(i+1)+'</td>'+
+      '<td><input class="inp mono" value="'+esc(r.code)+'" aria-label="明細'+(i+1)+' 品目コード" placeholder="品目コード"></td>'+
+      '<td class="t">'+(r.name||'<span class="miss">品目コードを入力すると表示</span>')+'</td>'+
+      '<td><div class="invwrap"><input class="inp num qty'+(bad?' invalid':'')+'" value="'+esc(r.qty)+'" aria-label="明細'+(i+1)+' 受注数量"'+(bad?' aria-invalid="true" aria-describedby="err'+i+'"':'')+'>'+(bad?svg('error-f'):'')+'</div>'+(bad?'<div class="errtxt" id="err'+i+'">受注数量は1以上で入力してください。</div>':'')+'</td>'+
+      '<td class="t">'+r.unit+'</td><td class="t num">'+r.price+'</td><td class="t num">'+(amt||(bad?'<span class="miss">—</span>':''))+'</td>'+
+      '<td style="padding:4px 0"><button class="ibtn" aria-label="明細'+(i+1)+'を削除">'+svg('trash')+'</button></td></tr>';
+  });$('#eBody').innerHTML=h;
+  var tq=0,ta=0,errs=0;EL.forEach(function(r){var q=r.qty===''?null:n(r.qty);if(q===null)return;if(!(q>=1)||Math.floor(q)!==q){errs++;return;}tq+=q;ta+=q*n(r.price||0);});
+  $('#eQty').textContent=fmt(tq);$('#eAmt').textContent=fmt(ta);
+  $('#entryErr').style.display=errs?'flex':'none';
+  $('#etbl tfoot td').textContent=errs?'合計（エラー行を除く）':'合計';
+}
+$('#eBody').addEventListener('change',function(e){if(e.target.classList.contains('qty')){var i=+e.target.closest('tr').getAttribute('data-r');EL[i].qty=e.target.value;renderEntry();}});
+$('#addRow').addEventListener('click',function(){EL.push({code:'',name:'',qty:'',unit:'',price:''});renderEntry();});
+$('#goErr').addEventListener('click',function(){var x=$('#eBody .invalid');if(x){x.focus();x.select();}});
+$('#confirmEntry').addEventListener('click',function(){var x=$('#eBody .invalid');if(x){$('#entryErr').scrollIntoView({block:'nearest'});x.focus();return;}toast('受注を確定しました','受注番号 SO-2026-001241 を採番しました（見本）。');});
+$('#saveDraft').addEventListener('click',function(){toast('一時保存しました','受注一覧の「下書き」に残りました。エラーの項目もそのまま保存しています。');});
+$('#discard').addEventListener('click',function(){openDlg({label:'受注の登録',title:'入力内容を破棄しますか',body:'<p>見出しと明細 '+EL.length+' 行の入力内容を破棄します。</p><div class="irrev">'+svg('warning-f')+'<span>破棄した内容は元に戻せません。残したい場合は「戻る」を押して「一時保存」してください。</span></div>',go:'入力内容を破棄',run:function(){}});});
+
+/* ---------- ④ 現場端末 ---------- */
+var REASONS=['はんだ不良','部品欠品','位置ずれ','異物','外観キズ','その他'],reason='はんだ不良';
+function renderReasons(){$('#reasons').innerHTML=REASONS.map(function(r){var on=r===reason;return '<button class="rtile" aria-pressed="'+on+'"><span>'+r+'</span><span class="rs">'+(on?'選択中':'タップで選択')+'</span><span class="ck">'+(on?svg('check'):'')+'</span></button>';}).join('');}
+$('#reasons').addEventListener('click',function(e){var b=e.target.closest('.rtile');if(!b)return;reason=$('span',b).textContent;renderReasons();dSum();});
+function dSum(){
+  var g=n($('#qGood').value)||0,b=n($('#qBad').value)||0,t=g+b;var ok=t===500;
+  $('#dSum').innerHTML='<span>良品</span><span class="eq">'+fmt(g)+'</span><span>＋ 不良</span><span class="eq">'+fmt(b)+'</span><span>＝</span><span class="eq">'+fmt(t)+'</span><span>枚</span>'+
+   (ok?'<span class="tag t-ok" style="height:32px;font-size:14px;padding:0 12px">'+svg('check-c')+'指示数 500 枚と一致</span>':'<span class="tag t-warn" style="height:32px;font-size:14px;padding:0 12px">'+svg('warning-f')+'指示数 500 枚と '+fmt(Math.abs(500-t))+' 枚の差</span>');
+}
+$$('.qty button').forEach(function(b){b.addEventListener('click',function(){var el=b.getAttribute('data-q')==='good'?$('#qGood'):$('#qBad');el.value=Math.max(0,(n(el.value)||0)+(+b.getAttribute('data-d')));dSum();})});
+$$('.qty input').forEach(function(i){i.addEventListener('input',dSum)});
+$('#dConfirm').addEventListener('click',function(){$('#dgG').textContent=fmt(n($('#qGood').value)||0);$('#dgB').textContent=fmt(n($('#qBad').value)||0);$('#dgR').textContent=reason;$('#dDlg').classList.add('on');});
+$$('#dDlg [data-dclose]').forEach(function(b){b.addEventListener('click',function(){$('#dDlg').classList.remove('on')})});
+$('#dDo').addEventListener('click',function(){$('#dDlg').classList.remove('on');toast('実績を送信しました','ロット L2611-0482 の実績を 09:41 に送信しました。未送信 0 件。','#dToasts');});
+
+/* ---------- 画面の切替（#list #detail #entry #device） ---------- */
+function route(){
+  var h=(location.hash||'#list').slice(1); if(['list','detail','entry','device'].indexOf(h)<0)h='list';
+  closePanels();closeMenus();
+  $$('.screen').forEach(function(s){s.classList.toggle('on',s.id==='s-'+h)});
+  $('#s-device').classList.toggle('on',h==='device');
+  $$('.demo [data-go]').forEach(function(b){b.setAttribute('aria-current',String(b.getAttribute('data-go')===h))});
+  $$('.snav a[data-nav]').forEach(function(a){a.removeAttribute('aria-current')});
+  var nv=$('.snav a[data-nav="'+(h==='detail'?'list':h)+'"]');if(nv)nv.setAttribute('aria-current','page');
+  $('#stBox').style.display=h==='list'?'inline':'none';$('#stSep').style.display=h==='list'?'':'none';
+  $('#main').scrollTop=0;
+}
+$$('.demo [data-go]').forEach(function(b){b.addEventListener('click',function(){location.hash='#'+b.getAttribute('data-go')})});
+window.addEventListener('hashchange',route);
+
+hydrate();renderList();renderEntry();renderReasons();dSum();route();
+})();
+</script>
+</body>
+</html>

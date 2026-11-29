@@ -1,0 +1,186 @@
+/*
+  基幹系UIパターン集 スタイル参考例のトークン
+  使い方: <html data-style="S2" data-density="compact"> のように指定する。
+  画面のCSSは var(--c-primary) などトークン名だけを参照し、色の値を直接書かない。
+  値は各デザインシステムの考え方を参考に独自に定めたもの（公式値ではない）。
+*/
+
+:root {
+  --font-mono: "BIZ UDGothic", "IBM Plex Mono", "Noto Sans Mono", ui-monospace, monospace;
+  --font-sans: "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+  --shadow-overlay: 0 4px 16px rgba(0, 0, 0, 0.18);
+  --motion: 180ms;
+  /* スタイル共通の役割（各スタイルで上書きしてよい。01 §6.2） */
+  --c-text-disabled: #6B6B6B;           /* 無効の文字（白地 5.3:1。基準は 01 §15 未決） */
+  --c-neutral: var(--c-text-subtle);    /* 状態色「未着手・終了・無効・取消」の文字 */
+  --c-neutral-bg: var(--c-surface-subtle);
+  --c-offline-bg: #3D3D3D; --c-offline-text: #FFFFFF;   /* 通信断・同期の帯（環境の帯とは別） */
+  --c-ai: #5B4BC4; --c-ai-bg: #F1EEFC;  /* AI の印と提案値の淡い背景（07） */
+  --c-series-1: #1F6FD1; --c-series-2: #C85F00; --c-series-3: #2E7D4F;
+  --c-series-4: #8A3FB8; --c-series-5: #B0306A; --c-series-6: #5A6B7B;  /* グラフ系列（図形として 3:1 以上。C24） */
+}
+
+/* ---------- 密度 ---------- */
+[data-density="compact"] { --h-row: 32px; --h-field: 32px; --fs-body: 13px; --pad-cell: 6px 8px; }
+[data-density="standard"] { --h-row: 40px; --h-field: 40px; --fs-body: 14px; --pad-cell: 8px 12px; }
+[data-density="touch"] { --h-row: 52px; --h-field: 48px; --fs-body: 16px; --pad-cell: 12px 14px; }
+
+/* ---------- S1 Carbon風 ---------- */
+[data-style="S1"] {
+  --font-sans: "IBM Plex Sans JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  --c-primary: #0F62FE; --c-primary-hover: #0050E6; --c-on-primary: #FFFFFF;
+  --c-secondary-bg: #393939; --c-on-secondary: #FFFFFF;
+  --c-text: #161616; --c-text-subtle: #525252;
+  --c-bg: #FFFFFF; --c-surface: #FFFFFF; --c-surface-subtle: #F4F4F4; --c-head: #E0E0E0;
+  --c-border: #C6C6C6; --c-field-border: #8D8D8D; --c-field-bg: #F4F4F4;
+  --c-selected: #E0E0E0; --c-hover: #E8E8E8; --c-focus: #0F62FE;
+  --c-info: #0043CE; --c-success: #198038; --c-warning: #8E6A00; --c-danger: #DA1E28;
+  --c-info-bg: #EDF5FF; --c-success-bg: #DEFBE6; --c-warning-bg: #FCF4D6; --c-danger-bg: #FFF1F1;
+  --c-shell-bg: #161616; --c-shell-text: #F4F4F4;
+  --c-nav-bg: #F4F4F4; --c-nav-text: #161616; --c-nav-selected-bg: #E0E0E0; --c-nav-selected-text: #161616;
+  --c-env-bg: #F1C21B; --c-env-text: #161616;
+  --radius: 0px; --radius-field: 0px; --radius-panel: 0px; --radius-badge: 2px;
+  --field-style: filled; --nav-layout: side;
+}
+
+/* ---------- S2 Fiori風 ---------- */
+[data-style="S2"] {
+  --c-primary: #0070F2; --c-primary-hover: #0064D9; --c-on-primary: #FFFFFF;
+  --c-secondary-bg: #FFFFFF; --c-on-secondary: #0064D9;
+  --c-text: #1D2D3E; --c-text-subtle: #556B82;
+  --c-bg: #F5F6F7; --c-surface: #FFFFFF; --c-surface-subtle: #F5F6F7; --c-head: #F5F6F7;
+  --c-border: #D9D9D9; --c-field-border: #556B82; --c-field-bg: #FFFFFF;
+  --c-selected: #EBF8FF; --c-hover: #EAECEE; --c-focus: #0032A5;
+  --c-info: #0064D9; --c-success: #256F3A; --c-warning: #AA5808; --c-danger: #AA0808;
+  --c-info-bg: #E1F4FF; --c-success-bg: #F5FAE5; --c-warning-bg: #FFF8D6; --c-danger-bg: #FFEAF4;
+  --c-shell-bg: #FFFFFF; --c-shell-text: #1D2D3E;
+  --c-nav-bg: #FFFFFF; --c-nav-text: #1D2D3E; --c-nav-selected-bg: #EBF8FF; --c-nav-selected-text: #0064D9;
+  --c-env-bg: #FFF8D6; --c-env-text: #1D2D3E;
+  --radius: 8px; --radius-field: 4px; --radius-panel: 12px; --radius-badge: 4px;
+  --field-style: outlined; --nav-layout: side;
+}
+
+/* ---------- S3 SmartHR風 ---------- */
+[data-style="S3"] {
+  --c-brand: #00C4CC;
+  --c-primary: #0077C7; --c-primary-hover: #00609F; --c-on-primary: #FFFFFF;
+  --c-secondary-bg: #FFFFFF; --c-on-secondary: #23221F;
+  --c-text: #23221F; --c-text-subtle: #706D65;
+  --c-bg: #F8F7F6; --c-surface: #FFFFFF; --c-surface-subtle: #F8F7F6; --c-head: #F8F7F6;
+  --c-border: #D6D3D1; --c-field-border: #8C8984; --c-field-bg: #FFFFFF;
+  --c-selected: #E5F3FB; --c-hover: #F2F1EF; --c-focus: #0077C7;
+  --c-info: #00609F; --c-success: #0E7A4E; --c-warning: #8A5300; --c-danger: #D0174B;
+  --c-info-bg: #E5F3FB; --c-success-bg: #E3F6EE; --c-warning-bg: #FFF3E0; --c-danger-bg: #FDECEF;
+  --c-shell-bg: #00C4CC; --c-shell-text: #23221F;
+  --c-nav-bg: #FFFFFF; --c-nav-text: #23221F; --c-nav-selected-bg: #E5F3FB; --c-nav-selected-text: #00609F;
+  --c-env-bg: #FF9900; --c-env-text: #23221F;
+  --radius: 6px; --radius-field: 6px; --radius-panel: 8px; --radius-badge: 4px;
+  --field-style: outlined; --nav-layout: side;
+}
+
+/* ---------- S4 Lightning風 ---------- */
+[data-style="S4"] {
+  --c-primary: #0176D3; --c-primary-hover: #014486; --c-on-primary: #FFFFFF;
+  --c-secondary-bg: #FFFFFF; --c-on-secondary: #0176D3;
+  --c-text: #181818; --c-text-subtle: #5C5C5C;
+  --c-bg: #F3F3F3; --c-surface: #FFFFFF; --c-surface-subtle: #F3F3F3; --c-head: #F3F3F3;
+  --c-border: #C9C9C9; --c-field-border: #747474; --c-field-bg: #FFFFFF;
+  --c-selected: #EEF4FF; --c-hover: #F3F3F3; --c-focus: #0176D3;
+  --c-info: #014486; --c-success: #22683E; --c-warning: #8C4B02; --c-danger: #BA0517;
+  --c-info-bg: #EEF4FF; --c-success-bg: #EBF7E6; --c-warning-bg: #FEF1E6; --c-danger-bg: #FEF1EE;
+  --c-shell-bg: #FFFFFF; --c-shell-text: #181818;
+  --c-nav-bg: #FFFFFF; --c-nav-text: #181818; --c-nav-selected-bg: #FFFFFF; --c-nav-selected-text: #181818;
+  --c-env-bg: #FE9339; --c-env-text: #181818;
+  --radius: 4px; --radius-field: 4px; --radius-panel: 4px; --radius-badge: 4px;
+  --field-style: outlined; --nav-layout: top;
+}
+
+/* ---------- S5 デジタル庁風 ---------- */
+[data-style="S5"] {
+  --font-sans: "Noto Sans JP", "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  --c-primary: #005AC2; --c-primary-hover: #00408A; --c-on-primary: #FFFFFF;
+  --c-secondary-bg: #FFFFFF; --c-on-secondary: #005AC2;
+  --c-text: #1A1A1A; --c-text-subtle: #595959;
+  --c-bg: #FFFFFF; --c-surface: #FFFFFF; --c-surface-subtle: #F2F2F2; --c-head: #F2F2F2;
+  --c-border: #CCCCCC; --c-field-border: #767676; --c-field-bg: #FFFFFF;
+  --c-selected: #E8F1FF; --c-hover: #F2F2F2; --c-focus: #000000; --c-focus-halo: #FFD43D;
+  --c-info: #005AC2; --c-success: #197A4B; --c-warning: #8D5B00; --c-danger: #CE0000;
+  --c-info-bg: #E8F1FF; --c-success-bg: #E6F5EC; --c-warning-bg: #FFF4D6; --c-danger-bg: #FDEEEE;
+  --c-shell-bg: #FFFFFF; --c-shell-text: #1A1A1A;
+  --c-nav-bg: #FFFFFF; --c-nav-text: #1A1A1A; --c-nav-selected-bg: #E8F1FF; --c-nav-selected-text: #00408A;
+  --c-env-bg: #FFD43D; --c-env-text: #1A1A1A;
+  --radius: 8px; --radius-field: 8px; --radius-panel: 8px; --radius-badge: 4px;
+  --field-style: outlined; --nav-layout: side;
+}
+/* S3 は標準の行を高め、コンパクトの行も 36px（S3_smarthr.md「書体・密度・形」） */
+[data-style="S3"][data-density="standard"] { --h-row: 44px; }
+[data-style="S3"][data-density="compact"] { --h-row: 36px; }
+/* S5 の標準密度は大きめ */
+[data-style="S5"][data-density="standard"] { --h-row: 48px; --h-field: 48px; --fs-body: 16px; --pad-cell: 12px 14px; }
+
+/* ---------- S6 SmartCraft風（製造現場向けクラウドMESの公開画像を参考に再構成） ----------
+  値は公開画像（指示一覧ガント・設備稼働状況・作業画面ほか6枚）の色相を目で読み取り、
+  当方の対比の基準を満たすように濃くした独自の値。製品の公式値ではない。ロゴ・製品名は使わない。
+  トークン名は v2/styles/tokens.css と同じ（S6 で増やした役割は下の「S6 追加」）。
+
+  対比の確認（WCAG 2.x の相対輝度、python で計算。2026-11-29）
+  ■ 参考画面の色（目測）→ そのままでは不足するもの
+    明るい青の帯 #3D9BF3 に白文字   2.92:1 → #0D72D2 に濃くして 4.82:1
+    緑の見出し帯 #00C21E に白文字   2.40:1 → #007F14 に濃くして 5.19:1
+    水色の「開始する」#1FBDE3 に白   2.22:1 → #1499B9 で 3.34:1（24px 太字の大きな文字なので 3:1 の基準）
+    黄の停止帯 #E8B800 に白文字     1.86:1 → 色相を保って白で 4.5:1 は暗い黄土色になり停止の黄に見えないため、
+                                          地を #F2C200 にして文字を黒 #1C2326 に替えた（9.48:1）
+    オレンジ赤の停止帯 #E0582A に白 3.75:1 → #CD4A1E に濃くして 4.57:1
+    淡いオレンジ地の「中断する」#E8582A on #FCEDE6 3.14:1 → 文字 #C23F15 で 4.58:1
+  ■ 文字（白地 #FFFFFF に対して 4.5:1 以上）
+    --c-primary       #0D72D2  4.82:1（画面の地 #EEF2F7 の上は 4.29:1 のため、地の上の文字リンクは --c-primary-hover を使う）
+    --c-primary-hover #0A5DAD  6.60:1
+    --c-text          #1F2933 14.76:1（#EEF2F7 の上 13.12:1）
+    --c-text-subtle   #5A6675  5.85:1（#EEF2F7 の上 5.20:1）
+    --c-info          #0D6AC4  5.42:1（--c-info-bg の上 4.68:1）
+    --c-success       #0B7A20  5.50:1（--c-success-bg の上 4.84:1）
+    --c-warning       #8A6300  5.43:1（--c-warning-bg の上 4.94:1）
+    --c-danger        #C23F15  5.23:1（--c-danger-bg の上 4.58:1）
+    --c-nav-selected-text #0A5DAD on #FFFFFF 6.60:1、--c-nav-text #1F2933 on #F3F6FA 13.61:1
+    --c-shell-text #FFFFFF on --c-shell-bg #0D72D2 4.82:1
+    --c-env-text   #1C2326 on --c-env-bg   #FFC94D 10.41:1
+    --c-on-stop-tint #9A3412 on --c-stop-tint #FBE3DA 5.95:1（長い停止で淡く色づいたカード内の超過時間）
+    --c-finish（「終了する」）#0E3D78 に白 10.73:1
+  ■ 入力枠・図形（白地に対して 3:1 以上）
+    --c-field-border  #7A8899  3.61:1
+    --c-focus         #0A4FA0  7.96:1（3px の輪）
+  ■ 装飾のみ（対比の基準外）
+    --c-border #D5DCE5 1.38:1、--c-plan（計画の棒）#A9CCF2 1.67:1。計画の棒は必ず右に「品目 / 数量」の文字を添える。
+*/
+[data-style="S6"] {
+  --font-sans: "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  --font-mono: "Roboto", "Noto Sans JP", sans-serif;   /* 番号・数値は Roboto（等幅数字） */
+  --c-primary: #0D72D2; --c-primary-hover: #0A5DAD; --c-on-primary: #FFFFFF;
+  --c-secondary-bg: #FFFFFF; --c-on-secondary: #0A5DAD;
+  --c-text: #1F2933; --c-text-subtle: #5A6675;
+  --c-bg: #EEF2F7; --c-surface: #FFFFFF; --c-surface-subtle: #F3F6FA; --c-head: #F3F6FA;
+  --c-border: #D5DCE5; --c-field-border: #7A8899; --c-field-bg: #FFFFFF;
+  --c-selected: #E3F0FD; --c-hover: #F1F6FC; --c-focus: #0A4FA0;
+  --c-info: #0D6AC4; --c-success: #0B7A20; --c-warning: #8A6300; --c-danger: #C23F15;
+  --c-info-bg: #E3F0FD; --c-success-bg: #E6F4E8; --c-warning-bg: #FFF4D1; --c-danger-bg: #FCEDE6;
+  --c-shell-bg: #0D72D2; --c-shell-text: #FFFFFF;
+  --c-nav-bg: #F3F6FA; --c-nav-text: #1F2933; --c-nav-selected-bg: #FFFFFF; --c-nav-selected-text: #0A5DAD;
+  --c-env-bg: #FFC94D; --c-env-text: #1C2326;
+  --radius: 8px; --radius-field: 8px; --radius-panel: 12px; --radius-badge: 999px;
+  --field-style: outlined; --nav-layout: header-center;   /* 画面名は帯の中央、業務の切替はメニュー（引き出し） */
+  --shadow-card: 0 1px 2px rgba(25,45,80,.06), 0 4px 14px rgba(25,45,80,.08);
+  /* ---- S6 追加：状態の帯（色だけで伝えず、必ず「稼働中」「停止中（00:18）」等の文字を添える） ---- */
+  --c-band-run: #007F14;                               /* 稼働中・生産中（白文字 5.19:1） */
+  --c-band-pause: #F2C200; --c-on-band-pause: #1C2326; /* 短い停止・中断中（黒文字 9.48:1） */
+  --c-band-stop: #CD4A1E;                              /* 長い停止（白文字 4.57:1） */
+  --c-stop-tint: #FBE3DA; --c-on-stop-tint: #9A3412;   /* 長い停止のカード本体 */
+  --c-band-idle: #5A6675;                              /* 未開始（白文字 5.85:1） */
+  --c-start: #1499B9;                                  /* 斜めの大ボタン「開始する」「再開する」（24px 太字・白 3.34:1） */
+  --c-finish: #0E3D78;                                 /* 斜めの大ボタン「終了する」（白 10.73:1） */
+  /* ガント */
+  --c-plan: #A9CCF2; --c-plan-late: #F3B3AE;           /* 計画・遅れ（見込み） */
+  --c-act-done: #2B2F33; --c-act-run: #0B9A26; --c-act-warn: #D9A600;  /* 実績の細い棒：完了・進行中・注意 */
+}
+/* 現場端末は touch。斜めの大ボタンは帯の高さいっぱい（58〜64px）、状態の丸ボタンは 44px 以上 */
+[data-style="S6"][data-density="touch"] { --h-row: 52px; --h-field: 46px; --fs-body: 16px; --pad-cell: 10px 16px; }
+[data-style="S6"][data-density="standard"] { --h-row: 44px; --h-field: 40px; }

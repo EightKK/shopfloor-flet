@@ -1,0 +1,605 @@
+"""マスタの保守（登録・変更・削除・複製・版・一括取込）。表ごとの画面を作らず、表定義（docs_data.tables：
+schema.sql と設計の全テーブル定義から生成。列の日本語名・型・必須・参照先・区分値・一意キー）から汎用に扱う。
+
+- 対象の表は GROUPS（M_CODE は codes.py が正本なので除く）。主キーと共通7列は入力しない。
+- 参照（外部キー）の列は参照先の表の選択肢（hoshu_sentakushi）、区分の列はコード値、数値は Decimal、日付は YYYY-MM-DD。
+- 版のある定義（製品BOP・工程グループ）は「作成中」だけ変更でき、子の表（使用箇所・品目割当・遷移、ステップ・遷移）も
+  親の版が作成中のときだけ変更できる。新しい版は han_shinki（子ごとコピー）、承認は han_shounin（同じ対象の承認済を廃止に）。
+  検査規格は検査結果に使われた版を変更できない（新しい版を作る）。作業標準は最新の版だけ変更できる（旧版は新しい版がある版）。
+- 削除は論理削除。ほかの表（取引を含む）から参照されていれば断る（HOSHU_SANSHOU_ARI）。
+- 一括取込（torikomi）は見出し＝列の日本語名か物理名。一意キーが一致する行は変更、無ければ登録。1行でも失敗したら全部戻す。
+判断は docs/DESIGN_NOTES.md の「マスタの保守」。
+"""
+from __future__ import annotations
+
+import re
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+from genpin.db.base import D, Database, DatabaseError, insert, one, pk_column, update
+from genpin.docs_data.tables import TABLES as _TABLES
+from .errors import GyoumuError
+from .torikomi import write_csv
+
+S_HOZON = "HOSHU.HOZON"
+S_SAKUJO = "HOSHU.SAKUJO"
+S_HAN = "HOSHU.HAN"
+S_TORIKOMI = "HOSHU.TORIKOMI"
+
+GROUPS: list[tuple[str, list[str]]] = [
+    ("組織", ["M_HOUJIN", "M_KYOTEN", "M_SAGYOUKU", "M_HOKAN_BASHO", "M_TORIHIKISAKI", "M_SAGYOUSHA"]),
+    ("装置", ["M_SOUCHI_KATASHIKI", "M_SOUCHI"]),
+    ("品目", ["M_HINMOKU", "M_HINMOKU_TANI_KANSAN", "M_KYOUTSUU_HINMOKU", "M_HINMOKU_TAIOU"]),
+    ("工程", ["M_KOUTEI", "M_KOUTEI_SOUCHI_KATASHIKI", "M_KOUTEI_GROUP", "M_KOUTEI_GROUP_STEP", "M_KOUTEI_GROUP_SENI"]),
+    ("製品BOP", ["M_SEIHIN_BOP", "M_BOP_SHIYOU_KASHO", "M_BOP_STEP_KYOTEN", "M_BOP_HINMOKU_WARIATE", "M_BOP_SENI"]),
+    ("検査規格", ["M_KENSA_KIKAKU", "M_KENSA_KIKAKU_KOUMOKU"]),
+    ("作業標準", ["M_SAGYOU_HYOUJUN", "M_SAGYOU_HYOUJUN_TEJUN"]),
+    ("共通", ["M_SAIBAN_HANI", "M_KYOTEN_CALENDAR", "T_HENKOU_IRAI", "M_USER", "M_ROLE", "M_USER_ROLE", "M_ROLE_KENGEN",
+              "M_ALERT_RULE"]),
+]
+_T = {t["phys"]: t for t in _TABLES if t.get("kind") == "table"}
+_COMMON = {"TOUROKUSHA", "TOUROKU_NICHIJI", "TOUROKU_SHORI", "KOUSHINSHA", "KOUSHIN_NICHIJI", "KOUSHIN_SHORI", "SAKUJO_FLG"}
+HAN_TABLES = ("M_SEIHIN_BOP", "M_KOUTEI_GROUP", "M_KENSA_KIKAKU", "M_SAGYOU_HYOUJUN")   # 版を持つ親
+SHOUNIN_TABLES = ("M_SEIHIN_BOP", "M_KOUTEI_GROUP")                                     # 版に状態（作成中・承認済・廃止）がある親
+EIKYOU_TABLES = ("M_HINMOKU", "M_KOUTEI")                            # 影響確認（逆展開）ができる表
+
+# 参照先の選択肢の表示（表ごとに読みやすい形。無い表は「コード 名称［法人］」の汎用）
+_LABEL_SQL = {
+    "M_SEIHIN_BOP": """SELECT b.seihin_bop_id AS value, i.itm_cd || CASE WHEN i.sub1 <> '' THEN ' ' || i.sub1 ELSE '' END
+                              || ' 版' || b.han || '（' || b.joutai_kbn || '）' AS label, NULL AS cd
+                         FROM M_SEIHIN_BOP b JOIN M_HINMOKU i ON i.hinmoku_id = b.hinmoku_id WHERE b.sakujo_flg = 0""",
+    "M_BOP_SHIYOU_KASHO": """SELECT u.bop_shiyou_kasho_id AS value, i.itm_cd || ' 版' || b.han || ' #' || u.shiyou_jun || ' '
+                                    || g.koutei_group_cd || ' ' || COALESCE(g.koutei_group_mei, '') AS label, NULL AS cd
+                               FROM M_BOP_SHIYOU_KASHO u JOIN M_SEIHIN_BOP b ON b.seihin_bop_id = u.seihin_bop_id
+                               JOIN M_HINMOKU i ON i.hinmoku_id = b.hinmoku_id
+                               JOIN M_KOUTEI_GROUP g ON g.koutei_group_id = u.koutei_group_id WHERE u.sakujo_flg = 0""",
+    "M_KOUTEI_GROUP": """SELECT g.koutei_group_id AS value, g.koutei_group_cd || ' 版' || g.han || ' ' || COALESCE(g.koutei_group_mei, '')
+                               || '（' || g.joutai_kbn || '）' AS label, g.koutei_group_cd AS cd
+                          FROM M_KOUTEI_GROUP g WHERE g.sakujo_flg = 0""",
+    "M_KOUTEI_GROUP_STEP": """SELECT s.koutei_group_step_id AS value, g.koutei_group_cd || ' 版' || g.han || ' ' || s.step_no || ' '
+                                     || p.koutei_mei AS label, NULL AS cd
+                                FROM M_KOUTEI_GROUP_STEP s JOIN M_KOUTEI_GROUP g ON g.koutei_group_id = s.koutei_group_id
+                                JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id WHERE s.sakujo_flg = 0""",
+    "M_KENSA_KIKAKU": """SELECT s.kensa_kikaku_id AS value, i.itm_cd || CASE WHEN i.sub1 <> '' THEN ' ' || i.sub1 ELSE '' END
+                               || ' ' || p.koutei_mei || ' 版' || s.han AS label, NULL AS cd
+                          FROM M_KENSA_KIKAKU s JOIN M_HINMOKU i ON i.hinmoku_id = s.hinmoku_id
+                          JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id WHERE s.sakujo_flg = 0""",
+    "M_SAGYOU_HYOUJUN": """SELECT s.sagyou_hyoujun_id AS value, i.itm_cd || CASE WHEN i.sub1 <> '' THEN ' ' || i.sub1 ELSE '' END
+                                 || ' ' || p.koutei_mei || ' 版' || s.han AS label, NULL AS cd
+                            FROM M_SAGYOU_HYOUJUN s JOIN M_HINMOKU i ON i.hinmoku_id = s.hinmoku_id
+                            JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id WHERE s.sakujo_flg = 0""",
+    "M_HINMOKU": """SELECT x.hinmoku_id AS value, x.itm_cd || CASE WHEN x.sub1 <> '' THEN ' ' || x.sub1 ELSE '' END || ' '
+                          || x.hinmoku_mei || ' ［' || h.houjin_cd || '］' AS label,
+                          x.itm_cd || CASE WHEN x.sub1 <> '' THEN ' ' || x.sub1 ELSE '' END AS cd
+                     FROM M_HINMOKU x JOIN M_HOUJIN h ON h.houjin_id = x.houjin_id WHERE x.sakujo_flg = 0""",
+    "M_HOKAN_BASHO": """SELECT x.hokan_basho_id AS value, k.kyoten_cd || ' ' || x.hokan_basho_cd || ' ' || COALESCE(x.hokan_basho_mei, '')
+                              AS label, k.kyoten_cd || ' ' || x.hokan_basho_cd AS cd
+                         FROM M_HOKAN_BASHO x JOIN M_KYOTEN k ON k.kyoten_id = x.kyoten_id WHERE x.sakujo_flg = 0""",
+    "M_SAGYOUKU": """SELECT x.sagyouku_id AS value, k.kyoten_cd || ' ' || x.sagyouku_cd || ' ' || COALESCE(x.sagyouku_mei, '')
+                           AS label, x.sagyouku_cd AS cd
+                      FROM M_SAGYOUKU x JOIN M_KYOTEN k ON k.kyoten_id = x.kyoten_id WHERE x.sakujo_flg = 0""",
+    "M_USER": """SELECT user_id AS value, login_id || ' ' || hyouji_mei AS label, login_id AS cd FROM M_USER WHERE sakujo_flg = 0""",
+    "T_HENKOU_IRAI": """SELECT henkou_irai_id AS value, henkou_irai_no || '（' || joutai_kbn || '）' AS label, henkou_irai_no AS cd
+                         FROM T_HENKOU_IRAI WHERE sakujo_flg = 0""",
+}
+
+
+# ---------------------------------------------------------------------------
+# 表定義
+# ---------------------------------------------------------------------------
+def _tdef(table: str) -> dict:
+    t = _T.get(table)
+    if not t or not any(table in g for _, g in GROUPS):
+        raise GyoumuError("HOSHU_TAISHOU_GAI", table=table)
+    return t
+
+
+def _kind(c: dict) -> str:
+    if c["ref"]:
+        return "ref"
+    if c["codes"]:
+        return "code"
+    ty = c["type"].upper()
+    if ty.startswith("NUMERIC"):
+        return "num"
+    if ty in ("INTEGER", "BIGINT", "SMALLINT"):
+        return "int"
+    if ty == "DATE":
+        return "date"
+    if ty.startswith("TIMESTAMP"):
+        return "ts"
+    return "text"
+
+
+def _cols(table: str) -> list[dict]:
+    return [c for c in _tdef(table)["columns"] if c["key"] != "PK" and c["phys"] not in _COMMON]
+
+
+def _ref_table(c: dict) -> str:
+    return c["ref"].split(".")[0]
+
+
+def hoshu_tables() -> list[dict]:
+    """保守できる表の一覧（画面の左）。戻り値: [{'group','tables': [{'table','jp','note','han','eikyou'}]}]"""
+    return [{"group": g, "tables": [{"table": t, "jp": _T[t]["jp"], "note": _T[t].get("note") or "",
+                                     "han": t in HAN_TABLES, "eikyou": t in EIKYOU_TABLES} for t in ts]}
+            for g, ts in GROUPS]
+
+
+def hoshu_meta(table: str) -> dict:
+    """表の入力項目。戻り値: {'table','jp','note','han','eikyou','pk','uniques',
+    'columns': [{'col'（小文字）,'jp','kind'（text/int/num/date/ts/code/ref）,'required','ref_table','codes': [(code, 表示名)]}]}"""
+    t = _tdef(table)
+    cols = []
+    for c in _cols(table):
+        cols.append({"col": c["phys"].lower(), "jp": c["jp"], "kind": _kind(c),
+                     "required": bool(c["not_null"]) and c.get("default") in (None, ""),
+                     "ref_table": _ref_table(c) if c["ref"] else None,
+                     "codes": [(k[0], k[1]) for k in c["codes"]]})
+    return {"table": table, "jp": t["jp"], "note": t.get("note") or "", "han": table in HAN_TABLES,
+            "eikyou": table in EIKYOU_TABLES, "pk": pk_column(table), "columns": cols,
+            "uniques": [[u.lower() for u in us] for us in t.get("uniques") or []]}
+
+
+def _label_sql(table: str) -> str:
+    if table in _LABEL_SQL:
+        return f"SELECT * FROM ({_LABEL_SQL[table]}) q"
+    t = _T[table]
+    pk = pk_column(table)
+    names = [c["phys"] for c in t["columns"]]
+    cd = next((n for n in names if n.endswith(("_CD", "_NO")) and n != pk.upper()
+               and _kind(next(c for c in t["columns"] if c["phys"] == n)) == "text"), None)
+    mei = next((n for n in names if n.endswith("_MEI")), None)
+    parts = [f"x.{cd}" if cd else f"x.{pk}::text"]
+    if mei:
+        parts.append(f"COALESCE(' ' || x.{mei}, '')")
+    join = ""
+    if "HOUJIN_ID" in names and table != "M_HOUJIN":
+        join = " LEFT JOIN M_HOUJIN h ON h.houjin_id = x.houjin_id"
+        parts.append("COALESCE(' ［' || h.houjin_cd || '］', '')")
+    return (f"SELECT * FROM (SELECT x.{pk} AS value, {' || '.join(parts)} AS label, "
+            f"{('x.' + cd) if cd else 'NULL'} AS cd FROM {table} x{join} WHERE x.sakujo_flg = 0) q")
+
+
+async def hoshu_sentakushi(db: Database, table: str) -> list[dict]:
+    """参照先の表の選択肢。戻り値: [{'value': id, 'label', 'cd'}]（表示名順）"""
+    if table not in _T:
+        raise GyoumuError("HOSHU_TAISHOU_GAI", table=table)
+    return await db.query(_label_sql(table) + " ORDER BY label")
+
+
+async def _labels(db: Database, table: str, ids: set) -> dict:
+    if not ids:
+        return {}
+    rows = await db.query(_label_sql(table) + " WHERE value = ANY($1::bigint[])",
+                          ["{" + ",".join(str(int(i)) for i in ids) + "}"])
+    return {r["value"]: r["label"] for r in rows}
+
+
+# ---------------------------------------------------------------------------
+# 一覧
+# ---------------------------------------------------------------------------
+async def hoshu_ichiran(db: Database, table: str, *, kensaku: str | None = None, shibori: dict | None = None,
+                        limit: int = 300) -> dict:
+    """表の行（論理削除していないもの）。参照の列には '<列>__label'（参照先の表示）を付ける。
+
+    引数: kensaku＝文字の列の部分一致、shibori＝{列名: 値}（参照・区分の列で絞る）
+    戻り値: {'rows': [{'id', 列…, '<列>__label'…}], 'kensuu': 件数（limit で切る前）}
+    """
+    meta = hoshu_meta(table)
+    pk = meta["pk"]
+    cols = {c["col"]: c for c in meta["columns"]}
+    where, params = ["x.sakujo_flg = 0"], []
+    for k, v in (shibori or {}).items():
+        if k in cols and v not in (None, ""):
+            params.append(_conv(cols[k], v))
+            where.append(f"x.{k} = ${len(params)}")
+    if kensaku:
+        texts = [c for c in meta["columns"] if c["kind"] in ("text", "code")]
+        if texts:
+            params.append(f"%{kensaku}%")
+            where.append("(" + " OR ".join(f"x.{c['col']} ILIKE ${len(params)}" for c in texts) + ")")
+    w = " AND ".join(where)
+    n = await one(db, f"SELECT count(*)::int AS n FROM {table} x WHERE {w}", params)
+    rows = await db.query(f"SELECT x.* FROM {table} x WHERE {w} ORDER BY x.{pk} LIMIT {int(limit)}", params)
+    for c in meta["columns"]:
+        if c["kind"] == "ref":
+            lab = await _labels(db, c["ref_table"], {r[c["col"]] for r in rows if r[c["col"]] is not None})
+            for r in rows:
+                r[c["col"] + "__label"] = lab.get(r[c["col"]])
+    for r in rows:
+        r["id"] = r[pk]
+    return {"rows": rows, "kensuu": n["n"] if n else len(rows)}
+
+
+async def hoshu_ichigyou(db: Database, table: str, row_id: int) -> dict:
+    """1行（フォームの初期値）。参照の列には '<列>__label' を付ける。"""
+    meta = hoshu_meta(table)
+    r = await one(db, f"SELECT * FROM {table} WHERE {meta['pk']} = $1 AND sakujo_flg = 0", [int(row_id)])
+    if not r:
+        raise GyoumuError("MASTER_NASHI", taishou=meta["jp"], cd=row_id)
+    for c in meta["columns"]:
+        if c["kind"] == "ref" and r[c["col"]] is not None:
+            r[c["col"] + "__label"] = (await _labels(db, c["ref_table"], {r[c["col"]]})).get(r[c["col"]])
+    r["id"] = r[meta["pk"]]
+    return r
+
+
+# ---------------------------------------------------------------------------
+# 値の変換・検証
+# ---------------------------------------------------------------------------
+def _conv(c: dict, v):
+    """画面・ファイルの値を列の型にする（空は None）。"""
+    if v is None or (isinstance(v, str) and v.strip() == ""):
+        return None
+    k = c["kind"]
+    s = v.strip() if isinstance(v, str) else v
+    try:
+        if k in ("ref", "int"):
+            return int(Decimal(str(s)))
+        if k == "num":
+            return D(str(s).replace(",", ""))
+        if k == "date":
+            if isinstance(s, (int, float)) or re.fullmatch(r"\d{5}(\.\d+)?", str(s)):   # Excel のシリアル値
+                return date.fromordinal(date(1899, 12, 30).toordinal() + int(float(s))).isoformat()
+            return date.fromisoformat(str(s).replace("/", "-")[:10]).isoformat()
+        if k == "code":
+            codes = dict(c["codes"])
+            if s in codes:
+                return s
+            by_name = {ja: cd for cd, ja in c["codes"]}
+            if s in by_name:
+                return by_name[s]
+            raise GyoumuError("HOSHU_ATAI_FUSEI", koumoku=c["jp"], atai=s,
+                              riyuu="次のどれか：" + "・".join(f"{cd}（{ja}）" for cd, ja in c["codes"]))
+        return str(s)
+    except (InvalidOperation, ValueError) as ex:
+        raise GyoumuError("HOSHU_ATAI_FUSEI", koumoku=c["jp"], atai=s,
+                          riyuu={"ref": "番号", "int": "整数", "num": "数", "date": "日付（YYYY-MM-DD）"}.get(k, "値")) from ex
+
+
+def _db_error(ex: DatabaseError, jp: str) -> GyoumuError:
+    st = ex.sqlstate or ""
+    if st == "23505":
+        return GyoumuError("HOSHU_JUUFUKU", taishou=jp)
+    if st == "23503":
+        return GyoumuError("HOSHU_SANSHOU_NASHI", taishou=jp)
+    if st == "23P01":
+        return GyoumuError("HOSHU_KASANARI", taishou=jp)
+    if st.startswith("23") or st.startswith("22"):
+        return GyoumuError("HOSHU_CHECK", taishou=jp, riyuu=ex.message.split("\n")[0][:160])
+    return GyoumuError("HOSHU_CHECK", taishou=jp, riyuu=f"{st} {ex.message.splitlines()[0][:160]}")
+
+
+async def _han_oya(db: Database, table: str, vals: dict, row: dict | None) -> tuple[str, int] | None:
+    """版の親（M_SEIHIN_BOP／M_KOUTEI_GROUP／M_KENSA_KIKAKU／M_SAGYOU_HYOUJUN）と ID。版と関係ない表は None。"""
+    src = {**(row or {}), **{k: v for k, v in vals.items() if v is not None}}
+    if table in HAN_TABLES:
+        return (table, row[pk_column(table)]) if row else None
+    if table in ("M_BOP_SHIYOU_KASHO", "M_BOP_SENI") and src.get("seihin_bop_id"):
+        return "M_SEIHIN_BOP", src["seihin_bop_id"]
+    if table in ("M_BOP_STEP_KYOTEN", "M_BOP_HINMOKU_WARIATE") and src.get("bop_shiyou_kasho_id"):
+        u = await one(db, "SELECT seihin_bop_id FROM M_BOP_SHIYOU_KASHO WHERE bop_shiyou_kasho_id = $1",
+                      [src["bop_shiyou_kasho_id"]])
+        return ("M_SEIHIN_BOP", u["seihin_bop_id"]) if u else None
+    if table in ("M_KOUTEI_GROUP_STEP", "M_KOUTEI_GROUP_SENI") and src.get("koutei_group_id"):
+        return "M_KOUTEI_GROUP", src["koutei_group_id"]
+    if table == "M_KENSA_KIKAKU_KOUMOKU" and src.get("kensa_kikaku_id"):
+        return "M_KENSA_KIKAKU", src["kensa_kikaku_id"]
+    if table == "M_SAGYOU_HYOUJUN_TEJUN" and src.get("sagyou_hyoujun_id"):
+        return "M_SAGYOU_HYOUJUN", src["sagyou_hyoujun_id"]
+    return None
+
+
+async def _han_kenshou(db: Database, table: str, vals: dict, row: dict | None):
+    """版の親が変更できる状態か（作成中、検査規格は未使用、作業標準は最新の版）。"""
+    oya = await _han_oya(db, table, vals, row)
+    if not oya:
+        return
+    t, oid = oya
+    if t == "M_KENSA_KIKAKU":
+        used = await one(db, "SELECT count(*)::int AS n FROM T_KENSA_KEKKA WHERE kensa_kikaku_id = $1 AND sakujo_flg = 0",
+                         [oid])
+        if used and used["n"]:
+            raise GyoumuError("HOSHU_HAN_SHIYOU_ZUMI", taishou=_T[t]["jp"], kensuu=used["n"])
+        return
+    if t == "M_SAGYOU_HYOUJUN":
+        newer = await one(db, """SELECT count(*)::int AS n FROM M_SAGYOU_HYOUJUN s JOIN M_SAGYOU_HYOUJUN o
+                                   ON o.hinmoku_id = s.hinmoku_id AND o.koutei_id = s.koutei_id AND o.han > s.han
+                                  AND o.sakujo_flg = 0 WHERE s.sagyou_hyoujun_id = $1""", [oid])
+        if newer and newer["n"]:
+            raise GyoumuError("HOSHU_HAN_KOTEI", taishou=_T[t]["jp"], joutai="旧版")
+        return
+    p = await one(db, f"SELECT joutai_kbn FROM {t} WHERE {pk_column(t)} = $1", [oid])
+    if p and p["joutai_kbn"] != "DRAFT":
+        raise GyoumuError("HOSHU_HAN_KOTEI", taishou=_T[t]["jp"],
+                          joutai={"APPROVED": "承認済", "OBSOLETE": "廃止"}.get(p["joutai_kbn"], p["joutai_kbn"]))
+
+
+# ---------------------------------------------------------------------------
+# 登録・変更・削除・複製
+# ---------------------------------------------------------------------------
+async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int | None, shori: str) -> int:
+    meta = hoshu_meta(table)
+    cols = {c["col"]: c for c in meta["columns"]}
+    row = None
+    if row_id is not None:
+        row = await one(db, f"SELECT * FROM {table} WHERE {meta['pk']} = $1 AND sakujo_flg = 0", [int(row_id)])
+        if not row:
+            raise GyoumuError("MASTER_NASHI", taishou=meta["jp"], cd=row_id)
+    vals = {}
+    for k, v in values.items():
+        k = k.lower()
+        if k in cols:
+            vals[k] = _conv(cols[k], v)
+    if table in ("M_SEIHIN_BOP", "M_KOUTEI_GROUP"):   # 状態は承認（han_shounin）でだけ変える
+        vals["joutai_kbn"] = row["joutai_kbn"] if row else "DRAFT"
+    merged = {**{c: (row or {}).get(c) for c in cols}, **vals}
+    for c in meta["columns"]:
+        if c["required"] and merged.get(c["col"]) is None:
+            raise GyoumuError("HOSHU_HISSU", koumoku=c["jp"])
+    await _han_kenshou(db, table, vals, row)
+    if row is not None:
+        old = await _han_oya(db, table, {}, row)
+        new = await _han_oya(db, table, vals, None)
+        if new and new != old:
+            await _han_kenshou(db, table, vals, None)
+    try:
+        async with db.transaction():
+            if row is None:
+                return await insert(db, table, {k: v for k, v in vals.items() if v is not None}, user, shori)
+            await update(db, table, row[meta["pk"]], vals, user, shori)
+            return row[meta["pk"]]
+    except DatabaseError as ex:
+        raise _db_error(ex, meta["jp"]) from ex
+
+
+async def hoshu_hozon(db: Database, user: str, table: str, values: dict, row_id: int | None = None) -> dict:
+    """1行を登録（row_id なし）または変更する。値は {列名（小文字）: 値}（画面の文字列でよい。型は列に合わせて変換）。
+
+    製品BOP・工程グループの状態は登録時に作成中、変更では変えない（承認は han_shounin）。
+    戻り値: hoshu_ichigyou と同じ形（保存後の行）
+    例外: HOSHU_HISSU、HOSHU_ATAI_FUSEI、HOSHU_JUUFUKU（一意キーの重複）、HOSHU_SANSHOU_NASHI、HOSHU_KASANARI（採番範囲の重なり）、
+          HOSHU_CHECK、HOSHU_HAN_KOTEI（承認済・廃止の版）、HOSHU_HAN_SHIYOU_ZUMI（使われた検査規格）
+    """
+    async with db.transaction():
+        rid = await _hozon(db, user, table, values, row_id, S_HOZON)
+    return await hoshu_ichigyou(db, table, rid)
+
+
+async def hoshu_sakujo(db: Database, user: str, table: str, row_id: int) -> dict:
+    """1行を論理削除する。ほかの表から参照されていれば断る。戻り値: {'id'}
+    例外: HOSHU_SANSHOU_ARI（参照されている。detail に {'sanshou': [(表の日本語名, 件数)]}）、HOSHU_HAN_KOTEI ほか"""
+    meta = hoshu_meta(table)
+    async with db.transaction():
+        row = await one(db, f"SELECT * FROM {table} WHERE {meta['pk']} = $1 AND sakujo_flg = 0", [int(row_id)])
+        if not row:
+            raise GyoumuError("MASTER_NASHI", taishou=meta["jp"], cd=row_id)
+        await _han_kenshou(db, table, {}, row)
+        ref = f"{table}.{meta['pk'].upper()}"
+        found = []
+        for t in _T.values():
+            for c in t["columns"]:
+                if c["ref"] == ref:
+                    n = await one(db, f"SELECT count(*)::int AS n FROM {t['phys']} WHERE {c['phys']} = $1 AND sakujo_flg = 0",
+                                  [int(row_id)])
+                    if n and n["n"]:
+                        found.append((t["jp"], n["n"]))
+        if found:
+            raise GyoumuError("HOSHU_SANSHOU_ARI", taishou=meta["jp"],
+                              sanshou="、".join(f"{jp} {n}件" for jp, n in found[:5]))
+        await update(db, table, int(row_id), {"sakujo_flg": 1}, user, S_SAKUJO)
+    return {"id": int(row_id)}
+
+
+async def hoshu_fukusei(db: Database, table: str, row_id: int) -> dict:
+    """複製の下書き：行の値から主キーを除いたもの（画面は新規のフォームに入れて、一意キーを直して登録する）。
+    製品BOP・工程グループ・検査規格は子ごとの複製に han_shinki を使う。"""
+    r = await hoshu_ichigyou(db, table, row_id)
+    meta = hoshu_meta(table)
+    out = {c["col"]: r.get(c["col"]) for c in meta["columns"]}
+    for c in meta["columns"]:
+        if c["kind"] == "ref":
+            out[c["col"] + "__label"] = r.get(c["col"] + "__label")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 版
+# ---------------------------------------------------------------------------
+async def han_shinki(db: Database, user: str, table: str, row_id: int) -> dict:
+    """新しい版を作る（今の版を子ごとコピーし、版＝同じ対象の最大＋1、状態＝作成中）。
+
+    製品BOP：使用箇所・実施拠点の上書き・品目割当・遷移ルール。工程グループ：ステップ・グループ内遷移。検査規格：検査項目。
+    作業標準：手順（状態は持たないので、作った版がすぐ最新の版として使われる）。
+    戻り値: {'id': 新しい版の ID, 'han'}
+    """
+    if table not in HAN_TABLES:
+        raise GyoumuError("HOSHU_TAISHOU_GAI", table=table)
+    async with db.transaction():
+        src = await hoshu_ichigyou(db, table, row_id)
+        cols = [c["col"] for c in hoshu_meta(table)["columns"]]
+        base = {c: src[c] for c in cols}
+        if table == "M_SEIHIN_BOP":
+            key_sql, key = "hinmoku_id = $1", [src["hinmoku_id"]]
+        elif table == "M_KOUTEI_GROUP":
+            key_sql, key = "houjin_id = $1 AND koutei_group_cd = $2", [src["houjin_id"], src["koutei_group_cd"]]
+        else:
+            key_sql, key = "hinmoku_id = $1 AND koutei_id = $2", [src["hinmoku_id"], src["koutei_id"]]
+        m = await one(db, f"SELECT max(han) AS m FROM {table} WHERE {key_sql}", key)
+        han = int(m["m"] or 0) + 1
+        base["han"] = han
+        if "joutai_kbn" in base:
+            base["joutai_kbn"] = "DRAFT"
+        new_id = await insert(db, table, {k: v for k, v in base.items() if v is not None}, user, S_HAN)
+
+        async def copy(child: str, fk: str, old: int, new: int, remap: dict | None = None) -> dict:
+            mp = {}
+            ccols = [c["col"] for c in hoshu_meta(child)["columns"]]
+            for r in await db.query(f"SELECT * FROM {child} WHERE {fk} = $1 AND sakujo_flg = 0 ORDER BY {pk_column(child)}",
+                                    [old]):
+                v = {c: r[c] for c in ccols}
+                v[fk] = new
+                for col, m2 in (remap or {}).items():
+                    if v.get(col) in m2:
+                        v[col] = m2[v[col]]
+                mp[r[pk_column(child)]] = await insert(db, child, {k: x for k, x in v.items() if x is not None}, user, S_HAN)
+            return mp
+
+        if table == "M_SEIHIN_BOP":
+            um = await copy("M_BOP_SHIYOU_KASHO", "seihin_bop_id", row_id, new_id)
+            for child in ("M_BOP_STEP_KYOTEN", "M_BOP_HINMOKU_WARIATE"):
+                for old_u, new_u in um.items():
+                    await copy(child, "bop_shiyou_kasho_id", old_u, new_u)
+            await copy("M_BOP_SENI", "seihin_bop_id", row_id, new_id,
+                       {"seni_moto_bop_shiyou_kasho_id": um, "seni_saki_bop_shiyou_kasho_id": um})
+        elif table == "M_KOUTEI_GROUP":
+            sm = await copy("M_KOUTEI_GROUP_STEP", "koutei_group_id", row_id, new_id)
+            await copy("M_KOUTEI_GROUP_SENI", "koutei_group_id", row_id, new_id,
+                       {"seni_moto_koutei_group_step_id": sm, "seni_saki_koutei_group_step_id": sm})
+        elif table == "M_KENSA_KIKAKU":
+            await copy("M_KENSA_KIKAKU_KOUMOKU", "kensa_kikaku_id", row_id, new_id)
+        else:
+            await copy("M_SAGYOU_HYOUJUN_TEJUN", "sagyou_hyoujun_id", row_id, new_id)
+    return {"id": new_id, "han": han}
+
+
+async def han_shounin(db: Database, user: str, table: str, row_id: int) -> dict:
+    """作成中の版を承認する（製品BOP・工程グループ）。同じ対象の承認済の版は廃止にする。
+
+    検証: 製品BOPは使用箇所が1つ以上、工程グループはステップが1つ以上。
+    戻り値: {'id','haishi': [廃止にした版の ID]}
+    例外: HOSHU_HAN_KOTEI（作成中でない）、HOSHU_HAN_MIKANSEI
+    """
+    if table not in SHOUNIN_TABLES:
+        raise GyoumuError("HOSHU_TAISHOU_GAI", table=table)
+    async with db.transaction():
+        r = await hoshu_ichigyou(db, table, row_id)
+        if r["joutai_kbn"] != "DRAFT":
+            raise GyoumuError("HOSHU_HAN_KOTEI", taishou=_T[table]["jp"],
+                              joutai={"APPROVED": "承認済", "OBSOLETE": "廃止"}.get(r["joutai_kbn"], r["joutai_kbn"]))
+        if table == "M_SEIHIN_BOP":
+            n = await one(db, "SELECT count(*)::int AS n FROM M_BOP_SHIYOU_KASHO WHERE seihin_bop_id = $1 AND sakujo_flg = 0",
+                          [row_id])
+            if not n["n"]:
+                raise GyoumuError("HOSHU_HAN_MIKANSEI", riyuu="使用箇所がありません")
+            others = await db.query("SELECT seihin_bop_id AS id FROM M_SEIHIN_BOP WHERE hinmoku_id = $1 AND joutai_kbn = 'APPROVED' "
+                                    "AND sakujo_flg = 0 AND seihin_bop_id <> $2", [r["hinmoku_id"], row_id])
+        else:
+            n = await one(db, "SELECT count(*)::int AS n FROM M_KOUTEI_GROUP_STEP WHERE koutei_group_id = $1 AND sakujo_flg = 0",
+                          [row_id])
+            if not n["n"]:
+                raise GyoumuError("HOSHU_HAN_MIKANSEI", riyuu="ステップがありません")
+            others = await db.query("SELECT koutei_group_id AS id FROM M_KOUTEI_GROUP WHERE houjin_id = $1 AND koutei_group_cd = $2 "
+                                    "AND joutai_kbn = 'APPROVED' AND sakujo_flg = 0 AND koutei_group_id <> $3",
+                                    [r["houjin_id"], r["koutei_group_cd"], row_id])
+        for o in others:
+            await update(db, table, o["id"], {"joutai_kbn": "OBSOLETE"}, user, S_HAN)
+        await update(db, table, row_id, {"joutai_kbn": "APPROVED"}, user, S_HAN)
+    return {"id": row_id, "haishi": [o["id"] for o in others]}
+
+
+# ---------------------------------------------------------------------------
+# 一括取込・テンプレート
+# ---------------------------------------------------------------------------
+def _header_map(table: str, header: list[str]) -> tuple[dict[int, dict], list[str]]:
+    meta = hoshu_meta(table)
+    by = {}
+    for c in meta["columns"]:
+        by[c["jp"]] = c
+        by[re.sub(r"（.*?）", "", c["jp"])] = c
+        by[c["col"]] = c
+        by[c["col"].upper()] = c
+    mp, mushi = {}, []
+    for i, h in enumerate(header):
+        c = by.get((h or "").strip()) or by.get(re.sub(r"（.*?）", "", (h or "").strip()))
+        if c:
+            mp[i] = c
+        elif h:
+            mushi.append(h)
+    return mp, mushi
+
+
+async def _resolve_ref(db: Database, c: dict, v: str, cache: dict) -> int | None:
+    if v in (None, ""):
+        return None
+    if re.fullmatch(r"\d+", str(v)):
+        return int(v)
+    t = c["ref_table"]
+    if t not in cache:
+        cache[t] = await hoshu_sentakushi(db, t)
+    hits = [r for r in cache[t] if r["cd"] == v] or [r for r in cache[t] if r["label"] == v]
+    if len(hits) == 1:
+        return hits[0]["value"]
+    raise GyoumuError("HOSHU_ATAI_FUSEI", koumoku=c["jp"], atai=v,
+                      riyuu="同じコードが複数あります。ID か表示名で指定してください" if hits else "見つかりません")
+
+
+async def torikomi(db: Database, user: str, table: str, header: list[str], rows: list[list[str]]) -> dict:
+    """一括取込（Excel・CSV を torikomi.read_table で読んだもの）。見出し＝列の日本語名か物理名（知らない見出しは無視）。
+    参照の列は ID・コード（拠点コードなど）・表示名のどれでもよい。区分はコードか表示名。
+    一意キーの列がそろっていて既存の行と一致すれば変更、無ければ登録。1行でも失敗したら全部戻す。
+
+    戻り値: {'touroku','koushin','mushi': [無視した見出し]}
+    例外: HOSHU_TORIKOMI_ERR（detail の errors＝['3行目：…']。最初の10件）
+    """
+    meta = hoshu_meta(table)
+    mp, mushi = _header_map(table, header)
+    if not mp:
+        raise GyoumuError("HOSHU_TORIKOMI_ERR", kensuu=0, ichiran="見出しが表の項目と合いません", errors=[])
+    key = next((u for u in meta["uniques"] if all(any(c["col"] == k for c in mp.values()) for k in u)), None)
+    cache: dict = {}
+    errors: list[str] = []
+    n_new = n_upd = 0
+    async with db.transaction():
+        for i, r in enumerate(rows):
+            line = i + 2
+            try:
+                vals = {}
+                for idx, c in mp.items():
+                    v = r[idx] if idx < len(r) else ""
+                    vals[c["col"]] = await _resolve_ref(db, c, v, cache) if c["kind"] == "ref" else v
+                row_id = None
+                if key:
+                    conv = {k: _conv(next(c for c in meta["columns"] if c["col"] == k),
+                                     vals[k] if not isinstance(vals[k], str) else vals[k]) for k in key}
+                    if all(v is not None for v in conv.values()):
+                        cond = " AND ".join(f"{k} = ${j + 1}" for j, k in enumerate(key))
+                        ex = await one(db, f"SELECT {meta['pk']} AS id FROM {table} WHERE {cond} AND sakujo_flg = 0",
+                                       list(conv.values()))
+                        row_id = ex["id"] if ex else None
+                await _hozon(db, user, table, vals, row_id, S_TORIKOMI)
+                if row_id:
+                    n_upd += 1
+                else:
+                    n_new += 1
+            except GyoumuError as ge:
+                errors.append(f"{line}行目：{ge.message}")
+        if errors:
+            raise GyoumuError("HOSHU_TORIKOMI_ERR", kensuu=len(errors), ichiran=" ／ ".join(errors[:3]), errors=errors[:10])
+    return {"touroku": n_new, "koushin": n_upd, "mushi": mushi}
+
+
+async def template_csv(db: Database, table: str, *, data: bool = True) -> tuple[str, bytes]:
+    """取込用のテンプレート（見出し＝列の日本語名。data=True なら今の行も。参照はコードがあればコード、無ければ ID）。
+    戻り値: (ファイル名, CSV のバイト列 UTF-8 BOM つき)"""
+    meta = hoshu_meta(table)
+    header = [c["jp"] for c in meta["columns"]]
+    body = []
+    if data:
+        res = await hoshu_ichiran(db, table, limit=5000)
+        cache: dict = {}
+        for r in res["rows"]:
+            line = []
+            for c in meta["columns"]:
+                v = r.get(c["col"])
+                if c["kind"] == "ref" and v is not None:
+                    t = c["ref_table"]
+                    if t not in cache:
+                        cache[t] = {x["value"]: x for x in await hoshu_sentakushi(db, t)}
+                    x = cache[t].get(v)
+                    cds = [y for y in cache[t].values() if x and y["cd"] == x["cd"]]
+                    v = x["cd"] if x and x["cd"] and len(cds) == 1 else v
+                line.append(v)
+            body.append(line)
+    return f"{table}.csv", write_csv(header, body)

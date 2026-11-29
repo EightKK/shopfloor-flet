@@ -1,0 +1,295 @@
+"""管理：監査ログの照会、拠点カレンダー、連携（送信キューと再送・受信の一覧）、アラートの判定。
+
+- 監査ログ：DB のトリガー（db/migrate.ensure_kansa）が全表の登録・変更・論理削除を T_KANSA_LOG に書く。ここは照会だけ。
+- 連携：本番では会計・販売管理・購買へ送る（概要設計「データ提供」）。試作に外部システムは無いので、送信は模擬
+  （宛先を「停止」にすると失敗し、再送で送れる）。送るデータは renkei_sakusei が取引から作る（DESIGN_NOTES 64）。
+- アラート：M_ALERT_RULE（有効なもの）ごとに対象を数える。通知はアプリ内（ホーム・管理画面）だけ。
+"""
+from __future__ import annotations
+
+import calendar as _cal
+import json
+from datetime import date, timedelta
+from decimal import Decimal
+
+from genpin.db.base import D, Database, insert, norm, one, parse_ts, to_local, update, utcnow
+from genpin.schema.codes import label
+from ._common import get_kyoten
+from .errors import GyoumuError
+
+S_CAL = "KANRI.CALENDAR"
+S_RENKEI = "KANRI.RENKEI"
+
+ATESAKI = {"ACCOUNTING": "会計", "SALES": "販売管理", "PURCHASING": "購買"}
+_TEISHI: set[str] = set()   # 止めている宛先（模擬の障害。ブラウザのセッションの間だけ）
+
+
+# ---------------------------------------------------------------------------
+# 監査ログ
+# ---------------------------------------------------------------------------
+async def kansa_log_ichiran(db: Database, *, taishou_table: str | None = None, login_id: str | None = None,
+                            sousa: str | None = None, limit: int = 200) -> list[dict]:
+    """監査ログ（新しい順）。戻り値: [{'kansa_log_id','hassei_nichiji','login_id','hyouji_mei','sousa','taishou_table',
+    'taishou_id','henkou_naiyou'（JSON の文字列）}]"""
+    where, params = ["k.sakujo_flg = 0"], []
+    if taishou_table:
+        params.append(taishou_table.upper())
+        where.append(f"k.taishou_table = ${len(params)}")
+    if login_id:
+        params.append(login_id)
+        where.append(f"(u.login_id = ${len(params)} OR k.tourokusha = ${len(params)})")
+    if sousa:
+        params.append(f"{sousa}%")
+        where.append(f"k.sousa LIKE ${len(params)}")
+    return await db.query(f"""SELECT k.kansa_log_id, k.hassei_nichiji, COALESCE(u.login_id, k.tourokusha) AS login_id,
+                                     u.hyouji_mei, k.sousa, k.taishou_table, k.taishou_id, k.henkou_naiyou
+                                FROM T_KANSA_LOG k LEFT JOIN M_USER u ON u.user_id = k.user_id
+                               WHERE {' AND '.join(where)} ORDER BY k.hassei_nichiji DESC, k.kansa_log_id DESC LIMIT {int(limit)}""", params)
+
+
+# ---------------------------------------------------------------------------
+# 拠点カレンダー
+# ---------------------------------------------------------------------------
+async def calendar_tsuki(db: Database, kyoten_cd: str, nen: int, tsuki: int) -> dict:
+    """拠点の1か月のカレンダー。戻り値: {'kyoten_cd','nen','tsuki','hi': [{'hizuke','youbi'（0=月）,'kadoubi': 1|0|None（未登録）}],
+    'kadoubi_suu','mitouroku_suu'}"""
+    k = await get_kyoten(db, kyoten_cd)
+    first = date(nen, tsuki, 1)
+    last = date(nen, tsuki, _cal.monthrange(nen, tsuki)[1])
+    rows = {str(r["hizuke"])[:10]: r["kadoubi_flg"] for r in await db.query(
+        "SELECT hizuke, kadoubi_flg FROM M_KYOTEN_CALENDAR WHERE kyoten_id = $1 AND hizuke BETWEEN $2::date AND $3::date "
+        "AND sakujo_flg = 0", [k["kyoten_id"], first.isoformat(), last.isoformat()])}
+    hi = []
+    d = first
+    while d <= last:
+        hi.append({"hizuke": d.isoformat(), "youbi": d.weekday(), "kadoubi": rows.get(d.isoformat())})
+        d += timedelta(days=1)
+    return {"kyoten_cd": kyoten_cd, "nen": nen, "tsuki": tsuki, "hi": hi,
+            "kadoubi_suu": sum(1 for h in hi if h["kadoubi"] == 1),
+            "mitouroku_suu": sum(1 for h in hi if h["kadoubi"] is None)}
+
+
+async def calendar_settei(db: Database, user: str, kyoten_cd: str, hizuke: str, kadoubi: int) -> dict:
+    """1日の稼働日・非稼働日を決める（無ければ登録）。戻り値: {'hizuke','kadoubi'}"""
+    kadoubi = 1 if int(kadoubi) else 0
+    async with db.transaction():
+        k = await get_kyoten(db, kyoten_cd)
+        h = date.fromisoformat(hizuke[:10]).isoformat()
+        r = await one(db, "SELECT kyoten_calendar_id FROM M_KYOTEN_CALENDAR WHERE kyoten_id = $1 AND hizuke = $2::date "
+                          "AND sakujo_flg = 0", [k["kyoten_id"], h])
+        if r:
+            await update(db, "M_KYOTEN_CALENDAR", r["kyoten_calendar_id"], {"kadoubi_flg": kadoubi}, user, S_CAL)
+        else:
+            await insert(db, "M_KYOTEN_CALENDAR", {"houjin_id": k["houjin_id"], "kyoten_id": k["kyoten_id"], "hizuke": h,
+                                                   "kadoubi_flg": kadoubi}, user, S_CAL)
+    return {"hizuke": h, "kadoubi": kadoubi}
+
+
+async def calendar_tsuki_sakusei(db: Database, user: str, kyoten_cd: str, nen: int, tsuki: int) -> dict:
+    """未登録の日を登録する（土日＝非稼働、ほか＝稼働）。戻り値: {'tsuika': 足した日数}"""
+    c = await calendar_tsuki(db, kyoten_cd, nen, tsuki)
+    n = 0
+    async with db.transaction():
+        for h in c["hi"]:
+            if h["kadoubi"] is None:
+                await calendar_settei(db, user, kyoten_cd, h["hizuke"], 0 if h["youbi"] >= 5 else 1)
+                n += 1
+    return {"tsuika": n}
+
+
+# ---------------------------------------------------------------------------
+# 連携
+# ---------------------------------------------------------------------------
+async def renkei_sakusei(db: Database, user: str) -> dict:
+    """送るデータを取引から作り、送信キュー（T_RENKEI_SOUSHIN、送信待ち）に入れる。作ったことのあるものは作らない
+    （メッセージIDで判定）。
+      販売管理 SAL-<出荷番号>：顧客への出荷（出荷済）とロット・数量
+      購買     PUR-<受入番号>：仕入先からの受入
+      会計     ACC-<拠点>-<日付>：拠点・日ごとの受払の集計と工数。日は拠点のタイムゾーンの暦日で、拠点の前日までの日
+    戻り値: {'sakusei': {宛先: 件数}}
+    """
+    out = {k: 0 for k in ATESAKI}
+    async with db.transaction():
+        have = {r["message_id"] for r in await db.query("SELECT message_id FROM T_RENKEI_SOUSHIN WHERE sakujo_flg = 0")}
+
+        async def put(houjin_id, mid, atesaki, naiyou):
+            if mid in have:
+                return
+            await insert(db, "T_RENKEI_SOUSHIN", {"houjin_id": houjin_id, "message_id": mid, "atesaki_shubetsu": atesaki,
+                                                  "naiyou": json.dumps(naiyou, ensure_ascii=False, default=str),
+                                                  "joutai_kbn": "PENDING", "saisou_kaisuu": 0}, user, S_RENKEI)
+            have.add(mid)
+            out[atesaki] += 1
+
+        for s in await db.query("""SELECT s.shukka_id, s.shukka_no, s.houjin_id, s.gaibu_denpyou_no, s.shukka_nichiji,
+                                          t.torihikisaki_cd, t.gaibu_cd
+                                     FROM T_SHUKKA s LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = s.torihikisaki_id
+                                    WHERE s.joutai_kbn = 'SHIPPED' AND s.shukkasaki_kbn = 'CUSTOMER' AND s.sakujo_flg = 0"""):
+            m = await db.query("""SELECT l.genpinhyo_no, i.itm_cd, i.sub1, x.suuryou FROM T_SHUKKA_MEISAI x
+                                    JOIN T_LOT l ON l.lot_id = x.lot_id JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
+                                   WHERE x.shukka_id = $1 AND x.sakujo_flg = 0""", [s["shukka_id"]])
+            await put(s["houjin_id"], f"SAL-{s['shukka_no']}", "SALES",
+                      {"shukka_no": s["shukka_no"], "shukka_nichiji": s["shukka_nichiji"], "kokyaku": s["gaibu_cd"],
+                       "sanshou_no": s["gaibu_denpyou_no"],
+                       "meisai": [{"lot": x["genpinhyo_no"], "hinmoku": f"{x['itm_cd']} {x['sub1']}".strip(),
+                                   "suuryou": str(norm(x["suuryou"]))} for x in m]})
+        for u in await db.query("""SELECT u.ukeire_no, u.houjin_id, u.ukeire_nichiji, u.suuryou, u.gaibu_denpyou_no,
+                                          u.shiiresaki_lot_no, t.gaibu_cd, i.itm_cd, l.genpinhyo_no
+                                     FROM T_UKEIRE u LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = u.torihikisaki_id
+                                     JOIN T_LOT l ON l.lot_id = u.lot_id JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
+                                    WHERE u.ukeiremoto_kbn = 'SUPPLIER' AND u.sakujo_flg = 0"""):
+            await put(u["houjin_id"], f"PUR-{u['ukeire_no']}", "PURCHASING",
+                      {"ukeire_no": u["ukeire_no"], "ukeire_nichiji": u["ukeire_nichiji"], "shiiresaki": u["gaibu_cd"],
+                       "nouhinsho_no": u["gaibu_denpyou_no"], "hinmoku": u["itm_cd"], "suuryou": str(norm(u["suuryou"])),
+                       "lot": u["genpinhyo_no"], "shiiresaki_lot": u["shiiresaki_lot_no"]})
+        # 会計：拠点・日ごと。日は拠点のタイムゾーンでの暦日（JST の 0:00〜9:00 も その日に入れる。DESIGN_NOTES 96）。
+        # 送るのは拠点のその日が終わった日だけ（拠点の今日は除く）。
+        kyoten = {r["kyoten_id"]: r for r in await db.query("SELECT kyoten_id, kyoten_cd, timezone FROM M_KYOTEN")}
+        now = utcnow()
+        kyou = {kid: to_local(now, r["timezone"]).date() for kid, r in kyoten.items()}
+
+        def hi_of(kid, ts) -> date:
+            return to_local(parse_ts(ts), kyoten[kid]["timezone"]).date()
+
+        acc: dict[tuple, dict] = {}
+        for x in await db.query("""SELECT x.shoyuu_houjin_id AS houjin_id, x.kyoten_id, x.hassei_nichiji, x.ukeharai_kbn,
+                                          i.itm_cd, x.zougen_suuryou
+                                     FROM T_LOT_UKEHARAI x JOIN M_HINMOKU i ON i.hinmoku_id = x.hinmoku_id
+                                    WHERE x.sakujo_flg = 0"""):
+            hi = hi_of(x["kyoten_id"], x["hassei_nichiji"])
+            if hi >= kyou[x["kyoten_id"]]:
+                continue
+            a = acc.setdefault((kyoten[x["kyoten_id"]]["kyoten_cd"], hi), {"kyoten_id": x["kyoten_id"], "houjin": set(), "ukeharai": {}})
+            a["houjin"].add((x["ukeharai_kbn"], x["itm_cd"], x["houjin_id"]))
+            key = (x["ukeharai_kbn"], x["itm_cd"])
+            a["ukeharai"][key] = a["ukeharai"].get(key, Decimal(0)) + D(x["zougen_suuryou"])
+        fun: dict[tuple, Decimal] = {}
+        for j in await db.query("""SELECT j.jisshi_kyoten_id, j.kanryou_nichiji, COALESCE(sum(w.kousuu_fun), 0) AS fun
+                                     FROM T_KOUTEI_JISSEKI j
+                                     JOIN T_KOUTEI_JISSEKI_SAGYOUSHA w ON w.koutei_jisseki_id = j.koutei_jisseki_id
+                                    WHERE j.joutai_kbn = 'DONE'
+                                    GROUP BY j.koutei_jisseki_id, j.jisshi_kyoten_id, j.kanryou_nichiji"""):
+            key = (kyoten[j["jisshi_kyoten_id"]]["kyoten_cd"], hi_of(j["jisshi_kyoten_id"], j["kanryou_nichiji"]))
+            fun[key] = fun.get(key, Decimal(0)) + D(j["fun"])
+        for (kyoten_cd, hi), a in sorted(acc.items()):
+            mid = f"ACC-{kyoten_cd}-{hi.strftime('%Y%m%d')}"
+            if mid in have:
+                continue
+            await put(min(a["houjin"])[2], mid, "ACCOUNTING",
+                      {"kyoten": kyoten_cd, "hi": hi.isoformat(), "kousuu_fun": str(norm(fun.get((kyoten_cd, hi), 0))),
+                       "ukeharai": [{"kbn": kbn, "hinmoku": itm, "suuryou": str(norm(q))}
+                                    for (kbn, itm), q in sorted(a["ukeharai"].items())]})
+    return {"sakusei": out}
+
+
+def renkei_teishi_settei(atesaki: str, teishi: bool) -> list[str]:
+    """宛先を止める／戻す（模擬の障害）。止めている宛先の list を返す。"""
+    if atesaki not in ATESAKI:
+        raise GyoumuError("SHOCHI_FUSEI", shochi_kbn=atesaki)
+    (_TEISHI.add if teishi else _TEISHI.discard)(atesaki)
+    return sorted(_TEISHI)
+
+
+def renkei_teishi() -> list[str]:
+    return sorted(_TEISHI)
+
+
+async def renkei_soushin(db: Database, user: str, *, saisou: bool = False, message_id: str | None = None) -> dict:
+    """送信（模擬）。送信待ち（saisou=True なら失敗も、message_id を渡せばその1件）を送り、止めている宛先は失敗にする。
+    再送のときは再送回数を1足す。戻り値: {'sent','failed'}"""
+    where = ["sakujo_flg = 0"]
+    params: list = []
+    if message_id:
+        params.append(message_id)
+        where.append(f"message_id = ${len(params)}")
+    else:
+        where.append("joutai_kbn IN ('PENDING','FAILED')" if saisou else "joutai_kbn = 'PENDING'")
+    sent = failed = 0
+    async with db.transaction():
+        for r in await db.query(f"SELECT * FROM T_RENKEI_SOUSHIN WHERE {' AND '.join(where)} ORDER BY renkei_soushin_id",
+                                params):
+            vals = {"joutai_kbn": "FAILED" if r["atesaki_shubetsu"] in _TEISHI else "SENT"}
+            if r["joutai_kbn"] == "FAILED":
+                vals["saisou_kaisuu"] = int(r["saisou_kaisuu"] or 0) + 1
+            await update(db, "T_RENKEI_SOUSHIN", r["renkei_soushin_id"], vals, user, S_RENKEI)
+            if vals["joutai_kbn"] == "SENT":
+                sent += 1
+            else:
+                failed += 1
+    return {"sent": sent, "failed": failed}
+
+
+async def renkei_ichiran(db: Database, *, joutai: str | None = None, atesaki: str | None = None, limit: int = 200) -> dict:
+    """送信キューと受信の一覧。戻り値: {'soushin': [{'message_id','atesaki_shubetsu','joutai_kbn','saisou_kaisuu',
+    'naiyou','koushin_nichiji'}], 'kensuu': {状態: 件数}, 'jushin': [...], 'teishi': [宛先]}"""
+    where, params = ["sakujo_flg = 0"], []
+    if joutai:
+        params.append(joutai)
+        where.append(f"joutai_kbn = ${len(params)}")
+    if atesaki:
+        params.append(atesaki)
+        where.append(f"atesaki_shubetsu = ${len(params)}")
+    rows = await db.query(f"""SELECT message_id, atesaki_shubetsu, joutai_kbn, saisou_kaisuu, naiyou, koushin_nichiji
+                                FROM T_RENKEI_SOUSHIN WHERE {' AND '.join(where)}
+                               ORDER BY renkei_soushin_id DESC LIMIT {int(limit)}""", params)
+    cnt = {r["joutai_kbn"]: r["n"] for r in await db.query(
+        "SELECT joutai_kbn, count(*)::int AS n FROM T_RENKEI_SOUSHIN WHERE sakujo_flg = 0 GROUP BY 1")}
+    jushin = await db.query("""SELECT message_id, soushinmoto_kbn, joutai_kbn, naiyou, touroku_nichiji FROM T_RENKEI_JUSHIN
+                                WHERE sakujo_flg = 0 ORDER BY renkei_jushin_id DESC LIMIT 100""")
+    return {"soushin": rows, "kensuu": cnt, "jushin": jushin, "teishi": renkei_teishi()}
+
+
+# ---------------------------------------------------------------------------
+# アラート
+# ---------------------------------------------------------------------------
+async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]:
+    """有効なアラート条件ごとに、いま当てはまる対象を数える。
+      STAGNATION 滞留（標準LT超過の仕掛。zaiko.tairyuu_ichiran）／LONG_HOLD 長い保留（条件 {"nissuu": N} 日を超えて解除されて
+      いない保留）／STOCK_DIFF 棚卸差異（最後に確定した棚卸の差異）／INTEG_ERROR 連携エラー（送信の失敗）
+    戻り値: [{'alert_rule_cd','taishou_kbn','taishou_mei','tsuuchisaki','houjin_cd','kensuu','items': [文字列]}]
+    """
+    from . import zaiko
+
+    rules = await db.query("""SELECT r.*, h.houjin_cd FROM M_ALERT_RULE r JOIN M_HOUJIN h ON h.houjin_id = r.houjin_id
+                               WHERE r.yuukou_flg = 1 AND r.sakujo_flg = 0 AND ($1::text IS NULL OR h.houjin_cd = $1)
+                               ORDER BY r.alert_rule_cd""", [houjin_cd])
+    now = utcnow()
+    out = []
+    for r in rules:
+        try:
+            jouken = json.loads(r["jouken"] or "{}")
+        except ValueError:
+            jouken = {}
+        items: list[str] = []
+        kbn = r["taishou_kbn"]
+        if kbn == "STAGNATION":
+            kyo = {k["kyoten_cd"] for k in await db.query(
+                "SELECT k.kyoten_cd FROM M_KYOTEN k WHERE k.houjin_id = $1 AND k.sakujo_flg = 0", [r["houjin_id"]])}
+            for t in await zaiko.tairyuu_ichiran(db):
+                if t["kyoten_cd"] in kyo:
+                    items.append(f"{t['genpinhyo_no']}　{t['koutei_mei']}　{t['keika_nissuu']}日／標準{t['hyoujun_lt']}日")
+        elif kbn == "LONG_HOLD":
+            n = int(jouken.get("nissuu", 3))
+            for h in await db.query("""SELECT l.genpinhyo_no, h.horyuu_riyuu_kbn, h.bikou, h.horyuu_nichiji FROM T_LOT_HORYUU h
+                                         JOIN T_LOT l ON l.lot_id = h.lot_id
+                                        WHERE h.kaijo_nichiji IS NULL AND h.sakujo_flg = 0 AND l.shoyuu_houjin_id = $1
+                                          AND h.horyuu_nichiji < $2::timestamptz ORDER BY h.horyuu_nichiji""",
+                                    [r["houjin_id"], (now - timedelta(days=n)).isoformat()]):
+                items.append(f"{h['genpinhyo_no']}　{h['bikou'] or label('HORYUU_RIYUU_KBN', h['horyuu_riyuu_kbn'])}"
+                             f"　{str(h['horyuu_nichiji'])[:10]} から")
+        elif kbn == "STOCK_DIFF":
+            for m in await db.query("""SELECT t.tanaoroshi_no, l.genpinhyo_no, m.sai_suuryou FROM T_TANAOROSHI t
+                                         JOIN T_TANAOROSHI_MEISAI m ON m.tanaoroshi_id = t.tanaoroshi_id AND m.sakujo_flg = 0
+                                         JOIN T_LOT l ON l.lot_id = m.lot_id
+                                        WHERE t.houjin_id = $1 AND t.joutai_kbn = 'CONFIRMED' AND m.sai_suuryou <> 0
+                                          AND t.tanaoroshi_id IN (SELECT max(tanaoroshi_id) FROM T_TANAOROSHI
+                                                                   WHERE joutai_kbn = 'CONFIRMED' GROUP BY kyoten_id)""",
+                                    [r["houjin_id"]]):
+                items.append(f"{m['tanaoroshi_no']}　{m['genpinhyo_no']}　差異 {norm(m['sai_suuryou'])}")
+        elif kbn == "INTEG_ERROR":
+            for m in await db.query("SELECT message_id, saisou_kaisuu FROM T_RENKEI_SOUSHIN WHERE joutai_kbn = 'FAILED' "
+                                    "AND houjin_id = $1 AND sakujo_flg = 0 ORDER BY message_id", [r["houjin_id"]]):
+                items.append(f"{m['message_id']}　再送 {m['saisou_kaisuu']} 回")
+        out.append({"alert_rule_cd": r["alert_rule_cd"], "taishou_kbn": kbn, "taishou_mei": label("M_ALERT_RULE.TAISHOU_KBN", kbn),
+                    "tsuuchisaki": r["tsuuchisaki"], "houjin_cd": r["houjin_cd"], "kensuu": len(items), "items": items})
+    return out

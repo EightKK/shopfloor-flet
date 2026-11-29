@@ -1,0 +1,69 @@
+"""権限：利用者のロール（M_USER_ROLE）とロールの機能権限（M_ROLE_KENGEN）から、機能ごとの権限の強さを求める。
+
+画面は「必要な権限」（機能コードと READ／WRITE／APPROVE）を宣言し、シェルが左ナビ・ホームの入口・画面を開く操作で確かめる
+（設定画面の「権限で画面を出し分ける」が入のとき）。認証は無い（利用者は上部バーで切り替える）。
+ロール ADMIN（システム管理者）はすべての機能を持つものとする（サンプルの権限表は MASTER だけなので補った。DESIGN_NOTES 62）。
+"""
+from __future__ import annotations
+
+from genpin.db.base import Database
+
+LEVEL = {"READ": 1, "WRITE": 2, "APPROVE": 3}
+LEVEL_MEI = {"READ": "参照", "WRITE": "登録", "APPROVE": "承認"}
+KINOU = {
+    "GENPINHYO": "現品票発行",
+    "KOUTEI_JISSEKI": "工程実績（完了の取消は承認）",
+    "LOT_HENKAN": "分割・統合",
+    "HORYUU": "品質（保留・処置・検査）",
+    "ZAIKO": "在庫照会",
+    "IDOU": "移動・出荷・受入・倉庫",
+    "TRACE": "トレース",
+    "MASTER": "マスタ",
+    "KANRI": "管理（監査ログ・連携・カレンダー・アラート）",
+}
+ZENKEN_ROLES = ("ADMIN",)
+
+
+async def riyousha_kengen(db: Database, login_id: str) -> dict:
+    """利用者の権限。戻り値: {'roles': [ROLE_CD], 'role_mei': [ロール名（上部バー・利用者切替の表示用。ROLE_CD の順）],
+    'kengen': {機能コード: 'READ'|'WRITE'|'APPROVE'}（ロールの中で最も強いもの）, 'zenken': bool（ADMIN＝すべての機能）}"""
+    rows = await db.query("""SELECT r.role_cd, r.role_mei, k.kinou_cd, k.kengen_kbn FROM M_USER u
+                               JOIN M_USER_ROLE x ON x.user_id = u.user_id AND x.sakujo_flg = 0
+                               JOIN M_ROLE r ON r.role_id = x.role_id AND r.sakujo_flg = 0
+                               LEFT JOIN M_ROLE_KENGEN k ON k.role_id = r.role_id AND k.sakujo_flg = 0
+                              WHERE u.login_id = $1 AND u.sakujo_flg = 0""", [login_id])
+    roles = sorted({r["role_cd"] for r in rows})
+    kengen: dict[str, str] = {}
+    for r in rows:
+        if r["kinou_cd"] and LEVEL.get(r["kengen_kbn"], 0) > LEVEL.get(kengen.get(r["kinou_cd"]), 0):
+            kengen[r["kinou_cd"]] = r["kengen_kbn"]
+    mei = {r["role_cd"]: r["role_mei"] or r["role_cd"] for r in rows}
+    return {"roles": roles, "role_mei": [mei[c] for c in roles], "kengen": kengen,
+            "zenken": any(r in ZENKEN_ROLES for r in roles)}
+
+
+def kengen_ari(k: dict | None, hitsuyou: list[tuple[str, str]] | None) -> bool:
+    """必要な権限（[(機能コード, 強さ)] のどれか1つ）を持つか。hitsuyou が空なら誰でもよい。"""
+    if not hitsuyou:
+        return True
+    if not k:
+        return False
+    if k.get("zenken"):
+        return True
+    have = k.get("kengen") or {}
+    return any(LEVEL.get(have.get(kinou), 0) >= LEVEL[lv] for kinou, lv in hitsuyou)
+
+
+def hitsuyou_mei(hitsuyou: list[tuple[str, str]]) -> str:
+    """必要な権限の表示（例「現品票発行の登録」）。"""
+    return "、または".join(f"{KINOU.get(k, k)}の{LEVEL_MEI.get(lv, lv)}" for k, lv in hitsuyou)
+
+
+async def kengen_hyou(db: Database) -> dict:
+    """ロール×機能の権限表（管理画面の表示用）。戻り値: {'roles': [{'role_cd','role_mei'}], 'kinou': [(コード, 名前)],
+    'hyou': {(role_cd, kinou_cd): kengen_kbn}} を JSON にできる形（'hyou' は 'ROLE:KINOU' キー）"""
+    roles = await db.query("SELECT role_cd, role_mei FROM M_ROLE WHERE sakujo_flg = 0 ORDER BY role_id")
+    rows = await db.query("""SELECT r.role_cd, k.kinou_cd, k.kengen_kbn FROM M_ROLE_KENGEN k JOIN M_ROLE r ON r.role_id = k.role_id
+                              WHERE k.sakujo_flg = 0 AND r.sakujo_flg = 0""")
+    return {"roles": roles, "kinou": list(KINOU.items()),
+            "hyou": {f"{r['role_cd']}:{r['kinou_cd']}": r["kengen_kbn"] for r in rows}}

@@ -1,0 +1,187 @@
+"""業務例外。UI はコードで分岐し、message をそのまま画面に出す。
+
+メッセージ文は工程実績入力画面 第3版（06章）の文言に合わせる。
+msg_no は06章のメッセージ一覧の No（06章に無い、本実装で補ったメッセージは None）。
+level は 'ERROR'（止める。赤）か 'WARN'（続けられる。橙）。
+"""
+from __future__ import annotations
+
+
+class GyoumuError(Exception):
+    """業務例外。
+
+    属性:
+        code    … 英大文字のエラーコード（下の MESSAGES のキー）
+        message … 日本語のメッセージ（「何が起きたか」＋「次にすること」）
+        msg_no  … 06章の No（無ければ None）
+        level   … 'ERROR' / 'WARN'
+        detail  … 補足の dict（画面で使う値。例 {'nokori': -4}）
+    """
+
+    def __init__(self, code: str, message: str | None = None, *, msg_no: int | None = None,
+                 level: str | None = None, **detail):
+        spec = MESSAGES.get(code, {})
+        if message is None:
+            message = spec.get("text", code)
+            try:
+                message = message.format(**detail)
+            except (KeyError, IndexError):
+                pass
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.msg_no = msg_no if msg_no is not None else spec.get("no")
+        self.level = level or spec.get("level", "ERROR")
+        self.detail = detail
+
+    def to_dict(self) -> dict:
+        return {"code": self.code, "message": self.message, "msg_no": self.msg_no, "level": self.level,
+                "detail": self.detail}
+
+
+# コード → 06章の No・強さ・文言（{name} は detail で置き換える）
+MESSAGES: dict[str, dict] = {
+    # ---- 06章 ----
+    "KOUTEI_MIKANRYOU": {"no": 1, "level": "ERROR",
+                         "text": "前の工程がまだ終わっていません。このロットは「{step_no} {koutei_mei}」が{joutai}のままです。"
+                                 "{koutei_mei}の班長に、完了の登録を頼んでください。"},
+    "JISSHI_KYOTEN_CHIGAI": {"no": 2, "level": "ERROR",
+                             "text": "この拠点ではできない工程です。「{koutei_mei}」は{kyoten_mei}で行います。"
+                                     "現物を戻し、班長に移動の予定を確かめてください。"},
+    "HORYUU_CHUU": {"no": 3, "level": "ERROR",
+                    "text": "このロットは保留中です（{riyuu}）。現物を保留置場に戻し、品質管理に連絡してください。"},
+    "FUGOUKAKU": {"no": 4, "level": "ERROR",
+                  "text": "このロットは不合格です。処置が決まるまで先の工程に進めません。保留置場に置いてください。"},
+    "SOUCHI_KATASHIKI_CHIGAI": {"no": 5, "level": "ERROR",
+                                "text": "この装置は使えません。{souchi_cd} は型式 {katashiki_cd} です。"
+                                        "型式 {hitsuyou_katashiki} の装置をスキャンしてください。"},
+    "SOUCHI_KADOU_FUKA": {"no": 6, "level": "ERROR",
+                          "text": "{souchi_cd} は{kadou_joutai}です。別の装置をスキャンするか、班長に確かめてください。"},
+    "BUZAI_HINMOKU_CHIGAI": {"no": 7, "level": "ERROR",
+                             "text": "品目が違います。読んだのは {yonda_itm_cd}。必要なのは {hitsuyou_mei} {hitsuyou_itm_cd}。"
+                                     "棚に戻してください。"},
+    "BUZAI_SHIYOU_FUKA": {"no": 7, "level": "ERROR",
+                          "text": "この部材は使えません。{genpinhyo_no} は{riyuu}です。棚に戻してください。"},
+    "BUZAI_SHIYOU_CHUU": {"text": "ロット {genpinhyo_no} は作業中の工程実績 {koutei_jisseki_no} の部材として読み込まれています。"
+                                  "その作業を完了するか、着手を取り消してから操作してください。"},
+    "BUZAI_KANRYOU_FUKA": {"text": "部材 {genpinhyo_no} が{riyuu}のため、完了できません。"
+                                   "着手を取り消してから部材を読み直してください。"},
+    "BUZAI_FUSOKU": {"no": 8, "level": "WARN", "text": "あと {fusoku} {tani}。もう1本スキャンしてください"},
+    "SUURYOU_CHOUKA": {"no": 9, "level": "ERROR",
+                       "text": "残り {nokori}。入力済の合計が投入数を超えています。数え直して数量を直してください。"},
+    "TACHAKUSHU": {"no": 10, "level": "WARN",
+                   "text": "このロットは{sagyousha_mei}さんが {chakushu_jikoku} から作業中です。"
+                           "一緒に作業するなら「作業に加わる」を押してください。"},
+    "IDOU_HITSUYOU": {"no": 12, "level": "WARN", "text": "{kyoten_mei}へ移動"},
+    "HYOUJUN_CHOUKA": {"no": 13, "level": "WARN", "text": "標準超過"},
+    "TORIKESHI_KANRYOU_ZUMI": {"no": 14, "level": "ERROR",
+                               "text": "完了を登録したあとは、ここでは取り消せません。班長に訂正を頼んでください。"},
+    # ---- 補ったもの（06章に無い） ----
+    "LOT_NASHI": {"text": "現品票 {genpinhyo_no} が見つかりません。番号を確かめてください。"},
+    "SHOZAI_CHIGAI": {"text": "このロットは{kyoten_mei}にあります。現物の所在を確かめ、移動の到着を登録してから着手してください。"},
+    "YUSOU_CHUU": {"text": "このロットは輸送中です（{kyoten_mei}へ移動中）。到着を登録してから作業してください。"},
+    "LOT_SHIYOU_FUKA": {"text": "このロットは{joutai}のため、この操作はできません。"},
+    "KOUTEI_SUBETE_KANRYOU": {"text": "このロットは工程がすべて完了しています。"},
+    "SOUCHI_NASHI": {"text": "装置 {souchi_cd} はこの拠点に登録されていません。装置の番号を確かめてください。"},
+    "SOUCHI_MI_SCAN": {"text": "装置をスキャンしてください（型式 {hitsuyou_katashiki}）。"},
+    "SAGYOUSHA_NASHI": {"text": "作業者 {sagyousha_cd} が見つかりません。作業者カードを確かめてください。"},
+    "SAGYOUSHA_JUUFUKU": {"text": "{sagyousha_mei}さんはすでにこの作業に入っています。"},
+    "JISSEKI_NASHI": {"text": "工程実績が見つかりません。"},
+    "JISSEKI_JOUTAI": {"text": "この工程実績は{joutai}のため、この操作はできません。"},
+    "BUZAI_JUUFUKU": {"text": "この部材の現品票（{genpinhyo_no}）はすでに読みました。"},
+    "BUZAI_HITSUYOU_NASHI": {"text": "この工程では部材を使いません。"},
+    "BUZAI_SUMI": {"text": "{hitsuyou_mei} {hitsuyou_itm_cd} は必要量に達しています。"},
+    "BUZAI_MI_SCAN": {"text": "部材があと{nokori_tensuu}点あります。すべての部材をスキャンしてから完了を入力してください。"},
+    "SUURYOU_FUSOKU": {"text": "残り {nokori}。入力済の合計が投入数と一致しません。残りの数量を入れてください。"},
+    "FURYOU_RIYUU_FUMEI": {"text": "不良理由 {riyuu_cd} はこの工程では使えません。"},
+    "SUURYOU_FUSEI": {"text": "数量が正しくありません（{suuryou}）。0以上の数を入れてください。"},
+    "RANK_FUMEI": {"text": "ランク {rank_cd} はこの工程の産出品目にありません。"},
+    "CHUUDAN_RIYUU_HITSUYOU": {"text": "中断の理由を選んでください。"},
+    "HOUJINKAN_STEP": {"text": "「{koutei_mei}」は法人間の出荷で終えるステップです。工程実績入力では着手できません。"
+                               "移動・出荷・受入で法人間の出荷を登録してください。"},
+    "IKISAKI_FUMEI": {"text": "選んだ行き先はこのロットの行き先の候補にありません。"},
+    "IKISAKI_HENKOU_FUKA": {"text": "このロットはすでに次の工程に着手しているため、行き先を変えられません。"},
+    "KASHU_SHIYOU_ZUMI": {"text": "この完了で作ったロット {genpinhyo_no} は、すでに後の工程・移動・出荷で使われています。"
+                                  "後の取引から順に取り消してください。"},
+    "HIKITSUGI_FUKA": {"text": "ロット {genpinhyo_no} は工程の途中にあるため、次の製品を選べません。"
+                               "製品BOP の工程がすべて終わり、在庫になったロットで選んでください。"},
+    "HIKITSUGI_SAKI_FUMEI": {"text": "選んだ製品は、このロットの次の製品の候補にありません。"},
+    "HIKITSUGI_TORIKESHI_FUKA": {"text": "ロット {genpinhyo_no} は次の製品の工程に着手したか移動したため、"
+                                         "次の製品を未定に戻せません。"},
+    "HIKITSUGI_ZUMI": {"text": "ロット {genpinhyo_no} は次の製品に引き継いでいます。先に次の製品を未定に戻してください。"},
+    "SAIBAN_HANI_NASHI": {"text": "拠点 {kyoten_cd} に使える現品票番号の範囲がありません。システム管理者に範囲の割り当てを頼んでください。"},
+    "GENPINHYO_NO_FUSEI": {"text": "現品票番号 {genpinhyo_no} はこの拠点の番号範囲に無いか、すでに使われています。"},
+    "BOP_MI_SHOUNIN": {"text": "製品BOP {itm_cd} 版{han} は承認済ではないため、仕掛を始められません。"},
+    "BOP_HINMOKU_CHIGAI": {"text": "品目 {itm_cd} は製品BOPの最初のステップで扱わない品目です。"},
+    "MASTER_NASHI": {"text": "{taishou} {cd} が見つかりません。"},
+    "BUNKATSU_SUURYOU_FUSEI": {"text": "切り出す数量の合計（{goukei}）がロットの数量（{genzai}）以上です。残す数量が必要です。"},
+    "KONSAI_FUKA": {"text": "混載できません：{riyuu}。"},
+    "HENKAN_RIYUU_FUSEI": {"text": "{shubetsu}の理由を選んでください（{eraberu}）。"},
+    "SUURYOU_FUICCHI": {"text": "入力の合計（{nyuuryoku}）と出力の合計（{shutsuryoku}）が一致しません。"},
+    "HORYUU_LOT_SOUSA_FUKA": {"text": "保留中のロットはこの操作ができません。先に保留を解除してください。"},
+    "HOUJIN_CHIGAI_IDOU": {"text": "法人が違う拠点へは移動伝票で動かせません。出荷と受入で登録してください。"},
+    "IDOU_SAKI_ONAJI": {"text": "移動先が今の所在と同じです。"},
+    "IDOU_JOUTAI": {"text": "移動伝票 {idou_denpyou_no} は{joutai}のため、この操作はできません。"},
+    "SHUKKA_SUURYOU_CHOUKA": {"text": "出荷数量（{suuryou}）がロットの数量（{genzai}）を超えています。"},
+    "SHUKKA_SAKI_FUMEI": {"text": "出荷先を指定してください（{shukkasaki_kbn}）。"},
+    "UKEIRE_ZUMI": {"text": "この出荷明細はすでに受入済みです（受入 {ukeire_no}）。"},
+    "UKEIRE_MOTO_FUSEI": {"text": "受入元の指定が正しくありません：{riyuu}。"},
+    "HINMOKU_TAIOU_NASHI": {"text": "品目 {itm_cd} に対応する受入法人の品目がありません（グループ共通品目の対応を登録してください）。"},
+    "REWORK_SENI_NASHI": {"text": "このロットの工程にはリワークの遷移ルールがありません。"},
+    "HORYUU_NASHI": {"text": "解除できる保留がありません。"},
+    "KENSA_KIKAKU_NASHI": {"text": "品目 {itm_cd} の工程 {koutei_cd} の検査規格がありません。"},
+    # ---- 形態の変化（換算・一緒に加工する対象） ----
+    "TANI_KANSAN_NASHI": {"text": "{moto_tani} から {saki_tani} への換算がありません。品目 {itm_cd} の単位換算を登録してください。"},
+    "TANI_FUITCHI": {"text": "この工程の産出品目の単位がそろっていません（{tani}）。製品BOPの品目割当を確かめてください。"},
+    "TAISHOU_HINMOKU_CHIGAI": {"text": "{genpinhyo_no} は品目 {itm_cd} です。一緒に加工できるのは {hitsuyou_itm_cd} だけです。"},
+    "TAISHOU_TSUIKA_FUKA": {"text": "{genpinhyo_no} は一緒に加工できません（{riyuu}）。"},
+    "TAISHOU_TSUIKA_ZUMI": {"text": "{genpinhyo_no} はすでにこの作業の対象です。"},
+    # ---- マスタの保守（services/hoshu.py）・取込（services/torikomi.py） ----
+    "HOSHU_TAISHOU_GAI": {"text": "{table} は保守できる表ではありません。"},
+    "HOSHU_HISSU": {"text": "「{koumoku}」を入れてください。"},
+    "HOSHU_ATAI_FUSEI": {"text": "「{koumoku}」の値 {atai} が正しくありません（{riyuu}）。"},
+    "HOSHU_JUUFUKU": {"text": "同じキーの{taishou}がすでにあります。コードなどを変えてください。"},
+    "HOSHU_SANSHOU_NASHI": {"text": "{taishou}の参照先が見つかりません。"},
+    "HOSHU_KASANARI": {"text": "{taishou}の範囲がほかの行と重なっています。"},
+    "HOSHU_CHECK": {"text": "{taishou}を保存できません（{riyuu}）。"},
+    "HOSHU_SANSHOU_ARI": {"text": "この{taishou}は使われているため削除できません（{sanshou}）。"},
+    "HOSHU_HAN_KOTEI": {"text": "{taishou}の版が{joutai}のため変更できません。「新しい版」を作って変更してください。"},
+    "HOSHU_HAN_SHIYOU_ZUMI": {"text": "この{taishou}の版は検査結果（{kensuu}件）に使われているため変更できません。新しい版を作ってください。"},
+    "HOSHU_HAN_MIKANSEI": {"text": "承認できません（{riyuu}）。"},
+    "HOSHU_TORIKOMI_ERR": {"text": "取込めませんでした（{kensuu}件のエラー。何も登録していません）：{ichiran}"},
+    "TORIKOMI_FILE_FUSEI": {"text": "ファイルを読めません：{riyuu}"},
+    # ---- 倉庫：出荷の配分・ピッキング、棚卸（services/souko.py） ----
+    "HAIBUN_ZUMI": {"text": "{genpinhyo_no} は出荷準備 {shukka_no} に配分済みです。その出荷を確定するか、配分を取り消してください。"},
+    "HAIBUN_ZAIKO_FUSOKU": {"text": "{itm_cd} の配分できる在庫が足りません（必要 {hitsuyou}、配分できる {kanou}）。"},
+    "HAIBUN_GYOU_NASHI": {"text": "配分する品目と数量を入れてください。"},
+    "SHUKKA_JOUTAI": {"text": "出荷 {shukka_no} は{joutai}のため、この操作はできません。"},
+    "PICKING_TAISHOU_GAI": {"text": "{genpinhyo_no} はこの出荷に配分されていません。配分したロット（{kouho}）を取ってください。"},
+    "PICKING_MI": {"text": "ピッキングが終わっていません（残り {nokori} ロット）。出荷場にそろえてから確定してください。"},
+    "SHUKKABA_NASHI": {"text": "拠点 {kyoten_cd} に出荷場（保管場所の区分＝出荷場）がありません。"},
+    "TANAOROSHI_JISSHI_CHUU": {"text": "拠点 {kyoten_cd} では棚卸 {tanaoroshi_no} を実施中です。先に確定してください。"},
+    "TANAOROSHI_TAISHOU_GAI": {"text": "{genpinhyo_no} はこの棚卸の拠点（{kyoten_cd}）のロットではありません。"},
+    # ---- 品質の後処理（services/hinshitsu.py） ----
+    "FUTEKIGOU_KIHYOU_ZUMI": {"text": "このロットには処置が終わっていない不適合 {futekigou_no} があります。その不適合の処置を決めてください。"},
+    "FUTEKIGOU_SHOCHI_ZUMI": {"text": "不適合 {futekigou_no} はすでに処置（{shochi}）が決まっています。"},
+    "SAGYOU_CHUU_SHOCHI": {"text": "ロット {genpinhyo_no} は作業中です（工程実績 {koutei_jisseki_no}）。"
+                                   "工程実績入力で着手を取り消してから処置してください。"},
+    "LOT_SHOCHI_FUKA": {"text": "ロット {genpinhyo_no} は{joutai}のため、処置できません。"},
+    "SHOCHI_FUSEI": {"text": "処置の区分が正しくありません（{shochi_kbn}）。"},
+    "HORYUU_KAIJO_FUKA": {"text": "ロット {genpinhyo_no} は不合格か、処置前の不適合があるため、保留だけを解除できません。"
+                                  "処置（特別採用・リワーク・廃棄）を決めてください。"},
+    "KENSA_MI_NYUURYOKU": {"text": "判定していない検査項目があります（項目 {koumoku}）。測定値か OK・NG を入れてください。"},
+}
+
+
+# 着手時の検証で NG が複数あるときの重要度（前ほど重要）。画面は先頭の1つだけを見せる（DESIGN_NOTES の判断 34）。
+# ロットそのものの状態（不合格・保留＝現物を保留置場へ）→ 所在（輸送中・使えない状態）→ 場所（拠点違い）→ 工程の順番。
+JUUYOUDO = ["FUGOUKAKU", "HORYUU_CHUU", "YUSOU_CHUU", "LOT_SHIYOU_FUKA", "BUZAI_SHIYOU_CHUU", "JISSHI_KYOTEN_CHIGAI", "SHOZAI_CHIGAI",
+            "HOUJINKAN_STEP", "KOUTEI_MIKANRYOU", "KOUTEI_SUBETE_KANRYOU"]
+
+
+def juuyou_jun(errors: list) -> list:
+    """NG（GyoumuError か to_dict() の dict）の list を重要度の順に並べ替えた新しい list（同じ重要度は元の順）。"""
+    def code(e):
+        return e.get("code") if isinstance(e, dict) else getattr(e, "code", "")
+    rank = {c: i for i, c in enumerate(JUUYOUDO)}
+    return sorted(errors, key=lambda e: rank.get(code(e), len(JUUYOUDO)))

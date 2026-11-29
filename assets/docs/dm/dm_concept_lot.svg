@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1447.2" height="408" viewBox="0 0 1447.2 408" font-family="NotoSansJP">
+<rect x="0" y="0" width="1447.2" height="408" fill="#ffffff"/>
+<text x="16" y="30" font-family="NotoSansJP" font-size="13" fill="#5b6470" text-anchor="start">矢印＝系譜の辺（入力ロット → 出力ロット）。紫の箱がロット変換、緑の箱がロット（現品票）。</text>
+<path d="M182.4 219 L209.4 219" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="218.4,219 208.4,222.8 208.4,215.2" fill="#5b6470"/>
+<path d="M368.4 219 L395.4 219" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="404.4,219 394.4,222.8 394.4,215.2" fill="#5b6470"/>
+<path d="M654.4 219 L681.4 219" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="690.4,219 680.4,222.8 680.4,215.2" fill="#5b6470"/>
+<path d="M840.4 219 L867.4 219" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="876.4,219 866.4,222.8 866.4,215.2" fill="#5b6470"/>
+<path d="M840.4 233 L858.4 233 L858.4 349 L867.4 349" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="876.4,349 866.4,352.8 866.4,345.2" fill="#5b6470"/>
+<path d="M1042.8 219 L1069.8 219" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="1078.8,219 1068.8,222.8 1068.8,215.2" fill="#5b6470"/>
+<path d="M1042.8 89 L1153.8 89 L1153.8 167" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="1153.8,176 1150,166 1157.5,166" fill="#5b6470"/>
+<path d="M1228.8 219 L1255.8 219" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="1264.8,219 1254.8,222.8 1254.8,215.2" fill="#5b6470"/>
+<path d="M765.4 306 L765.4 262" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round" stroke-dasharray="5 4"/>
+<text x="770.4" y="300" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<text x="770.4" y="277" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">0..N</text>
+<rect x="876.4" y="46" width="166.4" height="86" rx="6" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="959.6" y="75" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">JP1-0004821655</text>
+<text x="959.6" y="95" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">SEMI-2045</text>
+<text x="959.6" y="113" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">108個 → 消費済</text>
+<rect x="16" y="176" width="166.4" height="86" rx="6" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="99.2" y="205" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">JP1-0004821736</text>
+<text x="99.2" y="225" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">SEMI-2040</text>
+<text x="99.2" y="243" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">1,000個 → 残600個</text>
+<rect x="218.4" y="176" width="150" height="86" rx="6" fill="#efeaf7" stroke="#6b4fa0" stroke-width="1.5"/>
+<text x="293.4" y="205" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">分割</text>
+<text x="293.4" y="225" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">400を切り出す</text>
+<text x="293.4" y="243" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">工程実績なし</text>
+<rect x="404.4" y="176" width="250" height="86" rx="6" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="529.4" y="205" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">JP1-0004821737</text>
+<text x="529.4" y="225" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">SEMI-2040</text>
+<text x="529.4" y="243" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">400個 → 消費済</text>
+<rect x="690.4" y="176" width="150" height="86" rx="6" fill="#efeaf7" stroke="#6b4fa0" stroke-width="1.5"/>
+<text x="765.4" y="205" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">加工</text>
+<text x="765.4" y="225" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">品目が変わる</text>
+<text x="765.4" y="243" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">良品392・不良8</text>
+<rect x="876.4" y="176" width="166.4" height="86" rx="6" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="959.6" y="205" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">JP1-0004821790</text>
+<text x="959.6" y="225" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">SEMI-2045</text>
+<text x="959.6" y="243" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">392個 → 消費済</text>
+<rect x="1078.8" y="176" width="150" height="86" rx="6" fill="#efeaf7" stroke="#6b4fa0" stroke-width="1.5"/>
+<text x="1153.8" y="205" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">統合</text>
+<text x="1153.8" y="225" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">2→1・品目同じ</text>
+<text x="1153.8" y="243" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">392＋108＝500</text>
+<rect x="1264.8" y="176" width="166.4" height="86" rx="6" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="1348" y="205" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">JP1-0004821802</text>
+<text x="1348" y="225" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">SEMI-2045</text>
+<text x="1348" y="243" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">500個 在庫</text>
+<text x="408.4" y="324" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">工程実績1件にロット変換0..N件。</text>
+<text x="408.4" y="345" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">分割・統合は工程実績なしでもよい。</text>
+<rect x="690.4" y="306" width="150" height="86" rx="6" fill="#ffffff" stroke="#5b6470" stroke-width="1.5"/>
+<text x="765.4" y="335" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">工程実績</text>
+<text x="765.4" y="355" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">WR-000193</text>
+<text x="765.4" y="373" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">人・装置・時間</text>
+<rect x="876.4" y="306" width="166.4" height="86" rx="6" fill="#ffffff" stroke="#b42318" stroke-width="1.5"/>
+<text x="959.6" y="335" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">JP1-0004821791</text>
+<text x="959.6" y="355" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">SEMI-2045</text>
+<text x="959.6" y="373" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">8個 不良 → 不適合</text>
+</svg>

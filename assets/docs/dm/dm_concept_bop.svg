@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1044" height="569" viewBox="0 0 1044 569" font-family="NotoSansJP">
+<rect x="0" y="0" width="1044" height="569" fill="#ffffff"/>
+<rect x="16" y="16" width="1012" height="142" rx="10" fill="#e3f1f2"/>
+<text x="32" y="42" font-family="NotoSansJP" font-size="15" fill="#0b6b73" text-anchor="start" font-weight="bold">共通定義</text>
+<text x="32" y="61" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="start">複数製品で共有</text>
+<rect x="16" y="228" width="1012" height="325" rx="10" fill="#efeaf7"/>
+<text x="32" y="254" font-family="NotoSansJP" font-size="15" fill="#6b4fa0" text-anchor="start" font-weight="bold">製品別定義</text>
+<text x="32" y="273" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="start">製品BOP（版あり・法人ごと）</text>
+<path d="M443 110 L507 110" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="475" y="128" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">含む</text>
+<path d="M700 110 L764 110" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="732" y="128" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">指す</text>
+<path d="M352 144 L352 288" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="360" y="221" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">使う</text>
+<path d="M603.5 144 L603.5 288" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="611.5" y="221" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">ステップを指す</text>
+<path d="M197 322 L261 322" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="229" y="340" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">持つ</text>
+<path d="M443 322 L507 322" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="475" y="340" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">属する</text>
+<path d="M261 336 L229 336 L229 505 L197 505" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M352 356 L352 471" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="360" y="418.5" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">使用箇所間をつなぐ</text>
+<path d="M603.5 356 L603.5 471" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="611.5" y="418.5" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">投入・産出</text>
+<text x="448" y="105" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<text x="502" y="105" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">N</text>
+<text x="705" y="105" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="759" y="105" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">1</text>
+<text x="357" y="159" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<text x="357" y="282" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="608.5" y="159" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<text x="608.5" y="282" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="202" y="317" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<text x="256" y="317" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">N</text>
+<text x="448" y="317" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<text x="502" y="317" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">N</text>
+<text x="256" y="331" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">1</text>
+<text x="202" y="500" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="357" y="371" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<text x="357" y="465" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="608.5" y="371" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="608.5" y="465" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<rect x="261" y="76" width="182" height="68" rx="6" fill="#ffffff" stroke="#0b6b73" stroke-width="1.5"/>
+<text x="352" y="105" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">工程グループ</text>
+<text x="352" y="125" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">複数製品で共有</text>
+<rect x="507" y="76" width="193" height="68" rx="6" fill="#ffffff" stroke="#0b6b73" stroke-width="1.5"/>
+<text x="603.5" y="105" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">グループ内ステップ</text>
+<text x="603.5" y="125" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">順序・種別・支給形態</text>
+<rect x="764" y="76" width="250" height="68" rx="6" fill="#ffffff" stroke="#0b6b73" stroke-width="1.5"/>
+<text x="889" y="105" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">工程</text>
+<text x="889" y="125" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">作業の種類</text>
+<rect x="30" y="288" width="167" height="68" rx="6" fill="#ffffff" stroke="#6b4fa0" stroke-width="1.5"/>
+<text x="113.5" y="317" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">製品BOP</text>
+<text x="113.5" y="337" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">最終品目×版</text>
+<rect x="261" y="288" width="182" height="68" rx="6" fill="#ffffff" stroke="#6b4fa0" stroke-width="1.5"/>
+<text x="352" y="317" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">グループ使用</text>
+<text x="352" y="337" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">使用箇所・既定拠点・LT</text>
+<rect x="507" y="288" width="193" height="68" rx="6" fill="#ffffff" stroke="#6b4fa0" stroke-width="1.5"/>
+<text x="603.5" y="317" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">品目割当</text>
+<text x="603.5" y="337" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">使用箇所×ステップ×IN/OUT</text>
+<text x="768" y="306" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">品目割当で、工程グループの途中で品目</text>
+<text x="768" y="327" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">コードが変わることや 1→N・N→1 を</text>
+<text x="768" y="348" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">表す。</text>
+<text x="768" y="369" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">多段の部品構成（BOM）はここからビュ</text>
+<text x="768" y="390" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">ーで導出する。</text>
+<rect x="30" y="471" width="167" height="68" rx="6" fill="#ffffff" stroke="#6b4fa0" stroke-width="1.5"/>
+<text x="113.5" y="500" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">ステップ拠点上書き</text>
+<text x="113.5" y="520" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">既定と違う拠点だけ</text>
+<rect x="261" y="471" width="182" height="68" rx="6" fill="#ffffff" stroke="#6b4fa0" stroke-width="1.5"/>
+<text x="352" y="500" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">遷移ルール</text>
+<text x="352" y="520" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">通常・リワーク・特別工程</text>
+<rect x="507" y="471" width="193" height="68" rx="6" fill="#ffffff" stroke="#5b6470" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="603.5" y="500" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">品目</text>
+<text x="603.5" y="520" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">投入品目・産出品目</text>
+</svg>

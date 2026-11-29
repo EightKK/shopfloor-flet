@@ -1,0 +1,634 @@
+"""tools/check_web.py のシナリオ。部品は表示されている文字（Flutter のセマンティクス）で探してクリックする。
+
+e2e：初回起動（スキーマとサンプルデータ）→ 工程実績入力（JP1-0004821802：前処理→メッキ・膜厚選別→登録結果）
+     → 在庫照会で新しいロット → 法人間出荷 → 利用者切替（法人B）→ 受入 → トレース照会で系譜
+     → 分割1件（理由つき）→ 設計閲覧の7画面 → 設定でエクスポート→初期化→インポート。
+"""
+from __future__ import annotations
+
+import time
+
+from check_web import UI, open_app
+
+# ---------------------------------------------------------------------------
+# 小道具
+# ---------------------------------------------------------------------------
+
+
+def tenkey(ui: UI, digits: str, wait: int = 250):
+    """テンキー（1キー 96×62 前後）を文字で探して押す。"""
+    for ch in digits:
+        hits = [h for h in ui.find(ch, exact=True) if 70 <= h["w"] <= 120 and 45 <= h["h"] <= 75]
+        if not hits:
+            raise RuntimeError(f"tenkey {ch!r} not found")
+        hits.sort(key=lambda h: (h["y"], h["x"]))
+        h = hits[-1]
+        ui.click(h["x"] + h["w"] / 2, h["y"] + h["h"] / 2, wait)
+
+
+def plus(ui: UI, row: int, times: int, wait: int = 180):
+    """理由の行（上から row 番目）の「＋」を times 回押す。"""
+    hits = sorted(ui.find("＋", exact=True), key=lambda h: h["y"])
+    h = hits[row]
+    for _ in range(times):
+        ui.click(h["x"] + h["w"] / 2, h["y"] + h["h"] / 2, wait)
+
+
+def focus_scan(ui: UI):
+    """スキャン欄にフォーカスを戻す（「一覧」ボタンの左隣の欄をクリック）。"""
+    k = sorted(ui.find("一覧", exact=True), key=lambda h: h["y"])
+    if not k:
+        raise RuntimeError("scan field (一覧) not found")
+    h = k[0]
+    ui.click(h["x"] - 80, h["y"] + h["h"] / 2, 300)
+
+
+def last_json(ui: UI, needle: str, start: int = 0):
+    lines = ui.logs(needle, start)
+    return UI.log_json(lines[-1]) if lines else None
+
+
+def switch_user(ui: UI, login: str, area_cd: str):
+    """上部バー右の利用者を押し、利用者と作業区を選んで切り替える。"""
+    w = ui.page.viewport_size["width"]
+    top = [h for h in ui.find("") if h["y"] < 50 and h["x"] > w * 0.55 and h["h"] < 56]
+    top.sort(key=lambda h: -(h["w"] * h["h"]))
+    h = top[0]
+    ui.click(h["x"] + h["w"] / 2, h["y"] + h["h"] / 2, 1500)
+    ui.click_text(login)
+    ui.click_text(area_cd)
+    i = ui.mark()
+    ui.click_text("切り替える" if ui.has("切り替える", exact=True) else "Switch", exact=True)   # 英語表示の利用者のとき Switch
+    ui.wait_log("[GENPIN] screen", i)
+    ui.wait(1200)
+    ui.semantics()
+
+
+# ---------------------------------------------------------------------------
+# 工程実績入力の通し
+# ---------------------------------------------------------------------------
+
+
+def koutei_flow(ui: UI):
+    ui.go("/koutei-jisseki", settle=1500)
+    ui.shot("koutei_list")
+    # ---- 前処理（良品496・不良4） ----
+    ln = ui.scan("JP1-0004821802", "[GENPIN] lot")
+    ui.shot("koutei_p_open")
+    ui.act("[GENPIN] kaishi", lambda: ui.click_text("開始", exact=True, pick="right"))
+    ui.click_text("不良", exact=True, pick="right", wait=1200)
+    plus(ui, 0, 3)
+    plus(ui, 1, 1)
+    ui.shot("koutei_p_furyou_dialog")
+    ui.act("[GENPIN] furyou", lambda: ui.click_text("登録", exact=True, pick="bottom"))
+    ui.shot("koutei_p_working")
+    ui.click_text("完了入力", pick="right", wait=1500)
+    tenkey(ui, "496")
+    ui.shot("koutei_p_kanryou")
+    ln = ui.act("[GENPIN] kanryou", lambda: ui.click_text("完了を登録", exact=True), settle=1500)
+    ui.facts["maeshori_kanryou"] = ln.split("[GENPIN] ", 1)[1][:300]
+    ui.shot("koutei_p_result")
+    # ---- メッキ・膜厚選別（装置・作業者・部材4点・中断と再開、ランクA 300・B 170・不良26） ----
+    ui.scan("JP1-0004821802", "[GENPIN] lot")
+    ui.shot("koutei_m_open")
+    i = ui.mark()
+    ui.type("CL-120-02", wait=1500)            # 型式違いの装置（赤）
+    ui.facts["souchi_ng_shown"] = ui.has("この装置は使えません")
+    ui.shot("koutei_m_souchi_ng")
+    ui.scan("PL-300-07", "[GENPIN] souchi")
+    ui.act("[GENPIN] kaishi", lambda: ui.click_text("開始", exact=True, pick="right"))
+    ui.scan("S1002", "[GENPIN] sagyousha")
+    for no in ["JP1-0004790301", "JP1-0004790355"]:
+        ui.scan(no, "[GENPIN] buzai")
+    ui.scan("JP1-0004790455", "[GENPIN] buzai-ng")
+    ui.shot("koutei_m_buzai_ng")
+    for no in ["JP1-0004790356", "JP1-0004790461", "JP1-0004790268"]:
+        ui.scan(no, "[GENPIN] buzai")
+    ui.shot("koutei_m_buzai_all")
+    ui.click_text("中断", exact=True, pick="right", wait=1200)
+    ui.act("[GENPIN] chuudan", lambda: ui.click_text("休憩", exact=True))
+    ui.act("[GENPIN] saikai", lambda: ui.click_text("再開", exact=True, pick="right"))
+    ui.click_text("完了入力", pick="right", wait=1500)
+    tenkey(ui, "300")                           # 最初の項目（ランクA）
+    ui.click_text("不良", within=(0, 100, 500, 800), wait=900)  # 左の欄（左ナビを開いていると右に寄る）
+    plus(ui, 0, 20, 120)                        # 膜厚不足
+    plus(ui, 1, 6, 120)                         # めっきムラ
+    ui.shot("koutei_m_kanryou_furyou")
+    ui.click_text("ランクB", within=(0, 100, 500, 800), wait=900)  # 左の欄（左ナビを開いていると右に寄る）
+    ui.click_text("残り全部", wait=900)
+    ui.shot("koutei_m_kanryou")
+    ln = ui.act("[GENPIN] kanryou", lambda: ui.click_text("完了を登録", exact=True), settle=1800)
+    ui.facts["mekki_kanryou"] = ln.split("[GENPIN] ", 1)[1][:400]
+    ui.shot("koutei_m_result")
+    ln = ui.act("[GENPIN] ikisaki", lambda: ui.click_text("追加膜厚測定"), timeout=30)
+    ui.facts["ikisaki"] = ln.split("[GENPIN] ", 1)[1][:200]
+    ui.shot("koutei_m_result_ikisaki")
+    return ln
+
+
+# ---------------------------------------------------------------------------
+# 在庫照会 → 移動 → 受入 → トレース
+# ---------------------------------------------------------------------------
+
+
+def zaiko_step(ui: UI, no: str = "JP1-0004821804", itm: str = "SEMI-2040"):
+    """在庫照会で品目を絞り、集計の行を選んでロット明細に新しいロットが出ること。明細から トレース照会 へ。"""
+    ui.go(f"/zaiko?itm={itm}&kyoten=JP1", needle="[GENPIN] r2a-zaiko")
+    ui.shot("zaiko_filtered")
+    found = False
+    rows = sorted([h for h in ui.find("仕掛中") if h["h"] < 80], key=lambda h: h["y"])
+    for h in rows:
+        i = ui.mark()
+        ui.click(h["x"] + h["w"] / 2, h["y"] + h["h"] / 2, 300)
+        ui.wait_log("[GENPIN] r2a-meisai", i, 30)
+        ui.wait(900)
+        if ui.has(no[-4:]):
+            found = True
+            break
+    ui.facts["zaiko_new_lot_visible"] = found
+    ui.shot("zaiko_meisai")
+    if not found:
+        raise RuntimeError(f"{no} not in zaiko meisai")
+    ui.click_text(no, wait=900)
+    ui.shot("zaiko_lot_selected")
+    ln = ui.act("[GENPIN] trace-graph", lambda: ui.click_text("トレース照会", exact=True, pick="bottom"), timeout=60,
+                settle=2000)
+    t = last_json(ui, "[GENPIN] trace ")
+    ui.facts["zaiko_to_trace"] = t
+    ui.shot("zaiko_to_trace")
+
+
+def idou_houjinnai(ui: UI, no: str = "JP1-0004821804"):
+    """法人内移動 JP1 → JP2（新しいロット）→ JP2 の担当に切り替えて到着。"""
+    ui.go("/idou", needle="[GENPIN] idou-list")
+    ui.click_text("新規（出発を登録）")
+    ui.click_text("法人内移動")
+    ui.click_text("JP2　第二工場")
+    ui.scan(no, "[GENPIN] idou-tsumi")
+    ui.shot("idou_new_loaded")
+    ln = ui.act("[GENPIN] idou-shuppatsu", lambda: ui.click_text("出発を登録", pick="bottom"), settle=1500)
+    dno = UI.log_json(ln)["denpyou_nos"][0]
+    ui.facts["idou_houjinnai_denpyou"] = dno
+    ui.shot("idou_shuppatsu_result")
+    switch_user(ui, "takahashi", "KK1")
+    ui.go("/idou", needle="[GENPIN] idou-list")
+    ui.click_text(dno)
+    ui.shot("idou_detail_jp2")
+    ui.click_text("到着を登録")
+    ln = ui.act("[GENPIN] idou-receive", lambda: ui.click_text("到着を登録", exact=True, pick="bottom"), settle=1500)
+    ui.facts["idou_houjinnai_touchaku"] = ln.split("[GENPIN] ", 1)[1][:300]
+    ui.shot("idou_touchaku_result")
+
+
+def idou_houjinkan(ui: UI, no: str = "JP1-0004821772"):
+    """法人間出荷（JP2 → タイ法人B）→ 法人Bの担当に切り替えて受入 → トレース照会（法人をまたぐ系譜）。"""
+    ui.go("/idou", needle="[GENPIN] idou-list")
+    ui.click_text("新規（出発を登録）")
+    ui.click_text("法人間出荷")
+    ui.scan(no, "[GENPIN] idou-tsumi")
+    hits = [h for h in ui.find("") if h["label"] == "" and 40 <= h["h"] <= 60 and h["w"] >= 250 and h["x"] < 620]
+    if hits:   # 相手伝票番号（左の欄の入力）
+        h = sorted(hits, key=lambda h: -h["y"])[0]
+        ui.click(h["x"] + h["w"] / 2, h["y"] + h["h"] / 2, 400)
+        ui.type("TH-PO-26-0999", enter=False)
+    ui.shot("houjinkan_new_loaded")
+    ln = ui.act("[GENPIN] idou-shuppatsu", lambda: ui.click_text("出発を登録", pick="bottom"), settle=1500)
+    sno = UI.log_json(ln)["denpyou_nos"][0]
+    ui.facts["houjinkan_shukka"] = sno
+    ui.shot("houjinkan_shuppatsu_result")
+    switch_user(ui, "somchai", "AS1")
+    ui.go("/idou", needle="[GENPIN] idou-list")
+    ui.click_text(sno)
+    ui.shot("houjinkan_detail_B")
+    # タイの利用者は英語表示（サンプルの表示言語。DESIGN_NOTES 65）。ボタンは英語名で探す
+    btn = "Register receipt" if ui.has("Register receipt") else "受入を登録"
+    ui.facts["houjinkan_lang_en"] = btn != "受入を登録"
+    ui.click_text(btn)
+    ui.shot("houjinkan_ukeire_dialog")
+    ln = ui.act("[GENPIN] idou-receive", lambda: ui.click_text(btn, exact=True, pick="bottom"), settle=1500)
+    r = UI.log_json(ln)
+    ui.facts["houjinkan_ukeire"] = r
+    ui.shot("houjinkan_ukeire_result")
+    i = ui.mark()
+    ui.click_text("トレース照会で見る" if ui.has("トレース照会で見る") else "Open in traceability", pick="bottom")   # 英語表示の利用者
+    t = UI.log_json(ui.wait_log("[GENPIN] trace ", i, 60))
+    ui.wait_log("[GENPIN] trace-graph", i, 60)
+    ui.facts["houjinkan_trace"] = t
+    ui.shot("houjinkan_trace", 2500)
+    return r, t
+
+
+# ---------------------------------------------------------------------------
+# 分割（工程実績入力の「一部だけ処理」から）・在庫照会 → 分割
+# ---------------------------------------------------------------------------
+
+
+def bunkatsu_step(ui: UI, no: str = "JP1-0004821810", kiri: str = "100"):
+    ui.go("/koutei-jisseki", settle=1200)
+    ui.scan(no, "[GENPIN] lot")
+    ui.click_text("その他", exact=True, pick="right", wait=1200)
+    ln = ui.act("[GENPIN] r2a-moto", lambda: ui.click_text("一部だけ処理"), timeout=60, settle=1500)
+    ui.facts["koutei_to_bunkatsu"] = ln.split("[GENPIN] ", 1)[1]
+    ui.shot("bunkatsu_open_from_koutei")
+    ui.click_text("サンプル抜き取り", exact=True, wait=700)
+    tenkey(ui, kiri)
+    ui.shot("bunkatsu_input")
+    ln = ui.act("[GENPIN] r2a-bunkatsu", lambda: ui.click_text("分割して現品票を発行", exact=True), settle=1800)
+    ui.facts["bunkatsu"] = ln.split("[GENPIN] ", 1)[1]
+    ui.facts["bunkatsu_riyuu_shown"] = ui.has("サンプル抜き取り")
+    ui.shot("bunkatsu_result")
+    # 統合の画面（理由の選択つき）を開いて撮るだけ
+    ui.click_text("統合", exact=True, pick="top", wait=1200)
+    ui.shot("tougou_empty")
+
+
+def zaiko_to_bunkatsu(ui: UI, itm: str = "SEMI-2030"):
+    """在庫照会でロットを選び「分割・統合」→ 分割の画面がそのロットで開くこと。"""
+    ui.go(f"/zaiko?itm={itm}&kyoten=JP1", needle="[GENPIN] r2a-zaiko")
+    rows = sorted([h for h in ui.find("仕掛中") if h["h"] < 80], key=lambda h: h["y"])
+    h = rows[0]
+    i = ui.mark()
+    ui.click(h["x"] + h["w"] / 2, h["y"] + h["h"] / 2, 300)
+    ui.wait_log("[GENPIN] r2a-meisai", i, 30)
+    ui.wait(900)
+    lots = sorted([h for h in ui.find("JP1-") if h["h"] < 70 and h["label"].startswith("JP1-")], key=lambda h: h["y"])
+    no = lots[0]["label"].split()[0]
+    ui.click_text(no, wait=900)
+    ln = ui.act("[GENPIN] r2a-moto", lambda: ui.click_text("分割・統合", exact=True, pick="bottom"), settle=1500)
+    ui.facts["zaiko_to_bunkatsu"] = {"selected": no, "opened": ln.split("[GENPIN] ", 1)[1]}
+    if no not in ln:
+        raise RuntimeError(f"zaiko -> bunkatsu opened another lot: {ln}")
+    ui.shot("bunkatsu_open_from_zaiko")
+
+
+# ---------------------------------------------------------------------------
+# 設計閲覧・設定
+# ---------------------------------------------------------------------------
+
+DOC_TABS = [("home", "入口"), ("overview", "システム概要"), ("functions", "機能一覧"), ("glossary", "用語集"),
+            ("bpmn", "業務フロー"), ("concept", "概念データモデル"), ("er", "ER図・テーブル定義")]
+
+
+def docs_step(ui: UI, shots: bool = True):
+    opened = []
+    for key, name in DOC_TABS:
+        ln = ui.go(f"/sekkei?tab={key}", settle=2500)
+        opened.append(key)
+        if shots:
+            ui.shot(f"sekkei_{key}", 1500)
+    ui.facts["sekkei_tabs_opened"] = opened
+    # 機能一覧 → 各画面（実装済みの画面へのリンク）
+    ui.go("/sekkei?tab=functions", settle=2000)
+    links = []
+    for name in ["マスタ保守を開く", "現品票発行を開く", "工程実績入力を開く"]:   # マスタ系の機能はマスタ保守を指す
+        ui.go("/sekkei?tab=functions", settle=2000)
+        ui.scroll_to(name)
+        ln = ui.act("[GENPIN] screen", lambda: ui.click_text(name), settle=1200)
+        links.append([name, UI.log_json(ln)["route"]])
+    ui.facts["functions_links"] = links
+
+
+def settei_step(ui: UI, probe: str = "JP1-0004821804"):
+    """エクスポート（ダウンロード）→ 初期化（probe のロットが無くなる）→ インポート（probe が戻る）。"""
+    page = ui.page
+    ui.go("/settei")
+    ui.shot("settei")
+    with page.expect_download(timeout=90000) as dl:
+        ui.click_text("エクスポート", exact=True)
+    d = dl.value
+    path = ui.out / d.suggested_filename
+    d.save_as(str(path))
+    ui.facts["export"] = {"name": d.suggested_filename, "bytes": path.stat().st_size}
+    ui.wait(1500)
+    ui.click_text("初期化", exact=True, pick="largest", wait=1200)
+    ln = ui.act("[GENPIN] reset-done", lambda: ui.click_text("初期化する", exact=True), timeout=240, settle=1500)
+    ui.shot("settei_after_reset")
+    ui.facts["after_reset_probe"] = probe_lot(ui, probe)
+    ui.go("/settei")
+    i = ui.mark()
+    with page.expect_file_chooser(timeout=30000) as fc:
+        ui.click_text("インポート", exact=True)
+    fc.value.set_files(str(path))
+    ui.wait_log("[GENPIN] import-picked", i, 60)
+    ui.wait(1000)
+    ui.click_text("置き換える", exact=True, wait=500)
+    ln = ui.wait_log("[GENPIN] import-done", i, 240)
+    ui.facts["import_done"] = ln.split("[GENPIN] ", 1)[1]
+    ui.wait(1500)
+    ui.shot("settei_after_import")
+    ui.facts["after_import_probe"] = probe_lot(ui, probe)
+
+
+def probe_lot(ui: UI, no: str) -> str:
+    """工程実績入力でロットを読んでみる（'found' / 'not found'）。"""
+    ui.go("/koutei-jisseki", settle=1000)
+    i = ui.mark()
+    ui.type(no, wait=100)
+    t = time.time()
+    while time.time() - t < 30:
+        if ui.logs("[GENPIN] lot ", i):
+            return "found"
+        if any("見つかりません" in c for c in ui.logs("[GENPIN] notify", i)) or ui.has("見つかりません"):
+            return "not found"
+        ui.wait(300)
+    return "unknown"
+
+
+# ---------------------------------------------------------------------------
+# 通し
+# ---------------------------------------------------------------------------
+
+
+def e2e(ui: UI):
+    ui.facts["first_open"] = open_app(ui)
+    ui.shot("home")
+    koutei_flow(ui)
+    zaiko_step(ui)
+    idou_houjinnai(ui)
+    idou_houjinkan(ui)
+    switch_user(ui, "takahashi", "PL1")
+    bunkatsu_step(ui)
+    zaiko_to_bunkatsu(ui)
+    docs_step(ui, shots=False)
+    settei_step(ui)
+    ui.facts["e2e"] = "completed"
+
+
+# ---------------------------------------------------------------------------
+# 例外の受け皿（#/_shindan）
+# ---------------------------------------------------------------------------
+
+SAFETY_BUTTONS = [("部品のボタンで例外", "unhandled"), ("部品のボタンで例外（async）", "unhandled"),
+                  ("直接の on_click で例外", "unhandled"), ("別タスクで例外（spawn）", "unhandled"),
+                  ("別タスクで例外（ensure_future）", "unhandled"), ("業務エラー", "gyoumu-error"),
+                  ("大きさの通知で例外", "unhandled")]
+
+
+def safety(ui: UI):
+    open_app(ui)
+    ui.go("/_shindan")
+    ui.shot("shindan")
+    res = []
+    n_ok = 0
+    for label, kind in SAFETY_BUTTONS:
+        i = ui.mark()
+        ui.click_text(label, exact=True, wait=300)
+        try:
+            ln = ui.wait_log(f"[GENPIN] {kind}", i, 20)
+            notified = bool(ui.logs("[GENPIN] notify error", i) or ui.logs("[GENPIN] notify warn", i))
+        except TimeoutError:
+            ln, notified = None, False
+        ui.wait(500)
+        if label == "部品のボタンで例外":
+            ui.shot("shindan_after_exception", 300)
+        # まだ動いているか（ボタンが反応して数が増える）
+        j = ui.mark()
+        ui.click_text("生きている確認", exact=True, wait=200)
+        try:
+            ui.wait_log("[GENPIN] shindan-ok", j, 15)
+            n_ok += 1
+            alive = True
+        except TimeoutError:
+            alive = False
+        crashed = ui.has("Error running app")   # flet がセッションを落としたときの画面（受け皿が無いとこうなる）
+        alive = alive and not crashed
+        res.append({"button": label, "caught": bool(ln), "notified": notified, "alive_after": alive,
+                    "log": (ln or "").split("[GENPIN] ", 1)[-1][:120]})
+        print(res[-1], flush=True)
+    # on_change（入力欄に1文字）
+    h = ui.find("直接の on_click で例外", exact=True)[0]     # 入力欄はその右隣（幅300）
+    i = ui.mark()
+    ui.click(h["x"] + h["w"] + 10 + 150, h["y"] + h["h"] / 2, 300)
+    ui.type("a", enter=False, wait=300)
+    try:
+        ln = ui.wait_log("[GENPIN] unhandled", i, 20)
+    except TimeoutError:
+        ln = None
+    j = ui.mark()
+    ui.click_text("生きている確認", exact=True, wait=200)
+    try:
+        ui.wait_log("[GENPIN] shindan-ok", j, 15)
+        alive = True
+    except TimeoutError:
+        alive = False
+    res.append({"button": "on_change", "caught": bool(ln), "alive_after": alive,
+                "log": (ln or "").split("[GENPIN] ", 1)[-1][:120]})
+    ui.shot("shindan_end")
+    # ほかの画面へ移れる（アプリ全体が止まっていない）
+    ui.go("/koutei-jisseki")
+    ui.facts["safety"] = res
+    ui.facts["safety_all_ok"] = all(r["caught"] and r["alive_after"] for r in res)
+    ui.facts["error_running_app_seen"] = any("Error running app" in c for c in ui.console)
+    ui.shot("after_safety_koutei")
+
+
+# ---------------------------------------------------------------------------
+# 経過時間の自動更新（約75秒待つ）
+# ---------------------------------------------------------------------------
+
+
+def ticker(ui: UI, no: str = "JP1-0004821802"):
+    open_app(ui)
+    ui.go("/koutei-jisseki", settle=1200)
+    ui.scan(no, "[GENPIN] lot")
+    ui.act("[GENPIN] kaishi", lambda: ui.click_text("開始", exact=True, pick="right"))
+    ui.shot("ticker_0")
+    i = ui.mark()
+    t0 = time.time()
+    ln = ui.wait_log("[GENPIN] keika-tick", i, 100)
+    ui.facts["ticker_first"] = {"after_s": round(time.time() - t0, 1), "log": ln.split("[GENPIN] ", 1)[1]}
+    ui.shot("ticker_1", 300)
+    i = ui.mark()
+    ln = ui.wait_log("[GENPIN] keika-tick", i, 100)
+    ui.facts["ticker_second"] = {"after_s": round(time.time() - t0, 1), "log": ln.split("[GENPIN] ", 1)[1]}
+    # 画面を離れたら止まる（次の1分にログが出ない）
+    ui.go("/zaiko")
+    i = ui.mark()
+    ui.wait(70000)
+    ui.facts["ticker_after_leave"] = len(ui.logs("[GENPIN] keika-tick", i))
+
+
+# ---------------------------------------------------------------------------
+# スクリーンショット（主要な画面。docs/screenshots に置く）
+# ---------------------------------------------------------------------------
+
+
+def shots(ui: UI):
+    """全部（前半＋後半）。"""
+    shots_a(ui)
+    shots_b(ui)
+
+
+def shots_a(ui: UI):
+    """初回起動から主要な画面を撮る（工程実績入力は通しの一部を操作して作業中・完了入力・登録結果も撮る）。"""
+    ui.facts["first_open"] = open_app(ui)
+    ui.shot("home")
+    ui.go("/genpinhyo-hakkou")
+    ui.shot("genpinhyo_hakkou")
+    ui.go("/koutei-jisseki", settle=1500)
+    ui.shot("koutei_jisseki_list")
+    ui.scan("JP1-0004821802", "[GENPIN] lot")
+    ui.shot("koutei_jisseki_open")
+    ui.act("[GENPIN] kaishi", lambda: ui.click_text("開始", exact=True, pick="right"))
+    ui.click_text("不良", exact=True, pick="right", wait=1200)
+    plus(ui, 0, 3)
+    plus(ui, 1, 1)
+    ui.shot("koutei_jisseki_furyou")
+    ui.act("[GENPIN] furyou", lambda: ui.click_text("登録", exact=True, pick="bottom"))
+    ui.shot("koutei_jisseki_working")
+    ui.click_text("完了入力", pick="right", wait=1500)
+    tenkey(ui, "496")
+    ui.shot("koutei_jisseki_kanryou")
+    ui.act("[GENPIN] kanryou", lambda: ui.click_text("完了を登録", exact=True), settle=1500)
+    ui.shot("koutei_jisseki_result")
+    ui.go("/koutei-jisseki", settle=1200)
+    ui.scan("JP1-0004821771", "[GENPIN] lot")      # 不良ロット：見せるのは最も重要な1つ（不合格）
+    ui.shot("koutei_jisseki_furyou_lot")
+    ui.go("/bunkatsu-tougou?no=JP1-0004821810", needle="[GENPIN] r2a-moto")
+    ui.click_text("サンプル抜き取り", exact=True, wait=600)
+    tenkey(ui, "100")
+    ui.shot("bunkatsu")
+    ui.go("/bunkatsu-tougou?mode=tougou")
+    ui.scan("JP1-0004821814", "[GENPIN] r2a-tougou-add")
+    ui.scan("JP1-0004821816", "[GENPIN] r2a-tougou-add")
+    ui.click_text("出荷単位調整", exact=True, wait=600)
+    ui.shot("tougou")
+    for v, name in [(0, "zaiko_ichiran"), (1, "zaiko_koutei_betsu"), (4, "zaiko_keika_tairyuu")]:
+        ui.go(f"/zaiko?view={v}", needle="[GENPIN] r2a-zaiko")
+        ui.shot(name)
+    ui.go("/idou", needle="[GENPIN] idou-list")
+    ui.shot("idou_list")
+
+
+def shots_b(ui: UI):
+    """shots の後半（移動の新規から）。前半と同じプロファイルで続ける（--profile）。"""
+    ui.go("/idou", needle="[GENPIN] idou-list")
+    ui.click_text("新規（出発を登録）")
+    ui.scan("JP1-0004821808", "[GENPIN] idou-tsumi")
+    ui.shot("idou_new")
+    ui.go("/trace?genpinhyo_no=JP1-0004821780", needle="[GENPIN] trace-graph", settle=2500)
+    ui.shot("trace_koukou")
+    ui.go("/master?tab=bop", needle="[GENPIN] screen", settle=1500)
+    ui.shot("master_bop")
+    ui.go("/master?tab=hinmoku", needle="[GENPIN] screen", settle=1500)
+    ui.shot("master_hinmoku")
+    kousei_step(ui)
+    for key in ["functions", "bpmn", "er"]:
+        ui.go(f"/sekkei?tab={key}", settle=3000)
+        ui.shot(f"sekkei_{key}")
+    ui.go("/settei")
+    ui.shot("settei")
+    switch_user_dialog_only(ui)
+    ui.shot("user_dialog")
+
+
+def kousei_step(ui: UI, shots: bool = True):
+    """製品構成（BOM・BOP）：一覧 → 製品の構成（工程を選ぶ・部材表）→ 工程グループ → 作成中の版に工程グループを足す。"""
+    shot = ui.shot if shots else (lambda *a, **k: None)
+    ui.go("/kousei", needle="[GENPIN] kousei-load", settle=1500)
+    shot("kousei_ichiran")
+    ui.act("[GENPIN] kousei-view", lambda: ui.click_text("構成を開く", exact=True, pick="top"))
+    ui.act("[GENPIN] kousei-pick", lambda: ui.click_text("リード加工", pick="bottom"))   # 最後の工程が上に並ぶ
+    shot("kousei_seihin")
+    ui.click_text("部材表", exact=True, wait=1200)
+    shot("kousei_buzai")
+    ui.go("/kousei?view=group", needle="[GENPIN] kousei-load", settle=1500)
+    shot("kousei_group")
+    bops = last_json(ui, "[GENPIN] kousei-load")["bops"]
+    ui.go("/kousei?view=seihin", needle="[GENPIN] kousei-load", settle=1200)
+    ui.click_text("承認済", pick="top", wait=1200)                 # 製品の切替ボタン（版・状態つき）
+    ui.act("[GENPIN] kousei-view", lambda: ui.click_text("版3　作成中"))
+    ui.act("[GENPIN] kousei-form", lambda: ui.click_text("工程グループを足す"))
+    ui.click_text("選ぶ", exact=True, pick="top", wait=1200)
+    ui.click_text("G-KK", wait=1200)
+    shot("kousei_form")
+    ui.act("[GENPIN] kousei-hozon", lambda: ui.click_text("保存", exact=True), settle=1500)
+    shot("kousei_hozon")
+    ui.facts["kousei"] = {"bops": bops, "tsuika": ui.has("この工程グループを外す")}
+
+
+def switch_user_dialog_only(ui: UI):
+    w = ui.page.viewport_size["width"]
+    top = [h for h in ui.find("") if h["y"] < 50 and h["x"] > w * 0.55 and h["h"] < 56]
+    top.sort(key=lambda h: -(h["w"] * h["h"]))
+    h = top[0]
+    ui.click(h["x"] + h["w"] / 2, h["y"] + h["h"] / 2, 1500)
+
+
+def narrow(ui: UI):
+    """狭い画面（--width 960 --height 768 など）で主な画面を撮る。"""
+    open_app(ui)
+    for route, name, needle in [("/", "home", "[GENPIN] screen"), ("/kousei", "kousei_ichiran", "[GENPIN] kousei-load"),
+                                ("/kousei?view=seihin", "kousei_seihin", "[GENPIN] kousei-load"),
+                                ("/koutei-jisseki", "koutei_list", "[GENPIN] screen")]:
+        ui.go(route, needle=needle)
+        ui.shot(name)
+    ui.scan("JP1-0004821802", "[GENPIN] lot")
+    ui.shot("koutei_open")
+    ui.act("[GENPIN] kaishi", lambda: ui.click_text("開始", exact=True, pick="right"))
+    ui.click_text("完了入力", pick="right", wait=1500)
+    ui.shot("koutei_kanryou")
+    ui.click_text("戻る", exact=True, wait=1200)
+    ui.go("/bunkatsu-tougou?no=JP1-0004821810", needle="[GENPIN] r2a-moto")
+    ui.shot("bunkatsu")
+    ui.go("/bunkatsu-tougou?mode=tougou")
+    ui.shot("tougou")
+    ui.go("/genpinhyo-hakkou")
+    ui.shot("hakkou")
+    for v in (0, 4):
+        ui.go(f"/zaiko?view={v}", needle="[GENPIN] r2a-zaiko")
+        ui.shot(f"zaiko_{v}")
+    ui.go("/idou", needle="[GENPIN] idou-list")
+    ui.shot("idou")
+    ui.click_text("新規（出発を登録）")
+    ui.shot("idou_new")
+    ui.go("/trace?genpinhyo_no=JP1-0004821780", needle="[GENPIN] trace-graph", settle=2500)
+    ui.shot("trace")
+    ui.go("/master?tab=bop")
+    ui.shot("master")
+    ui.go("/sekkei?tab=functions", settle=2500)
+    ui.shot("sekkei")
+    ui.go("/settei")
+    ui.shot("settei")
+
+
+# ---------------------------------------------------------------------------
+# 時間の計測
+# ---------------------------------------------------------------------------
+
+TIMED = [("/koutei-jisseki", "工程実績入力（作業リスト）"), ("/genpinhyo-hakkou", "現品票発行"),
+         ("/bunkatsu-tougou", "分割・統合"), ("/zaiko", "在庫照会（一覧）"), ("/zaiko?view=1", "在庫照会（工程別仕掛）"),
+         ("/zaiko?view=4", "在庫照会（経過期間別・滞留）"), ("/idou", "移動・出荷・受入"),
+         ("/trace?genpinhyo_no=JP1-0004821780", "トレース照会（JP1-0004821780 後方）"), ("/master", "マスタ参照"),
+         ("/sekkei?tab=er", "設計情報（ER図）"), ("/settei", "設定")]
+
+
+def measure_screens(ui: UI) -> list:
+    out = []
+    for route, name in TIMED:
+        t = time.time()
+        ln = ui.go(route, settle=300)
+        wall = time.time() - t - 0.3
+        out.append({"screen": name, "route": route, "build_ms": UI.log_json(ln)["ms"], "wall_s": round(wall, 2)})
+        print(out[-1], flush=True)
+    # 工程実績入力でロットを読む（読込）
+    ui.go("/koutei-jisseki", settle=500)
+    t = time.time()
+    ui.scan("JP1-0004821802", "[GENPIN] lot", settle=0)
+    out.append({"screen": "工程実績入力：現品票を読む（JP1-0004821802）", "wall_s": round(time.time() - t, 2)})
+    return out
+
+
+def timing(ui: UI, p, ctx, profile, relaunch):
+    """1回目（キャッシュも IndexedDB も空）→ 画面を開く時間 → ブラウザを閉じて同じプロファイルで2回目。"""
+    ui.facts["open_1st"] = open_app(ui)
+    ui.facts["screens_1st"] = measure_screens(ui)
+    ctx.close()
+    ctx2 = relaunch()
+    page = ctx2.pages[0] if ctx2.pages else ctx2.new_page()
+    ui2 = UI(page, ui.out, ui.base)
+    ui2.facts = ui.facts
+    ui.facts["open_2nd"] = open_app(ui2)
+    ui.facts["screens_2nd"] = measure_screens(ui2)
+    ui.console.extend(ui2.console)
+    return ctx2

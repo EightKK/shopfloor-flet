@@ -1,0 +1,58 @@
+# shopfloor-flet — 現品・工程実績管理（試作・要件確認用）
+
+**Live demo: https://eightkk.github.io/shopfloor-flet/**
+
+現品票（ロットに付けるラベル）を中心に、現品票の発行、工程実績の入力、ロットの分割・統合、在庫照会、移動・出荷・受入、トレース（系譜）照会を **ブラウザだけで** 試せるアプリです。Python の [Flet](https://flet.dev) 1.1.4 で画面を作り、静的サイトとして出力します（Python はブラウザ内の Pyodide で動き、DB は [PGlite](https://pglite.dev)＝WebAssembly 版 PostgreSQL を IndexedDB に保存）。サーバーは不要で、実行時に CDN 等の外部へも取りに行きません。
+
+> **English.** A prototype shop-floor production tracking app (lot labels, process results, lot split/merge, inventory, shipping, traceability) built with Flet 1.1.4 and exported as a fully static site: Python runs in the browser on Pyodide, and the database is PGlite persisted in IndexedDB. No server, no CDN at run time. The UI and docs are in Japanese. Sample data loads on first start, and your data stays in your own browser.
+
+![工程実績入力](docs/screenshots/04_koutei_jisseki_open.png)
+
+## できること
+
+| 画面 | 内容 |
+|---|---|
+| ホーム | 拠点の状況、業務の流れ（段階ごとの入口と待ちの件数） |
+| 現品票発行・工程実績入力・分割・統合 | 現場端末の画面。スキャン、着手時の検証、装置・作業者・部材の照合、中断・再開、不良、完了 |
+| 品質・訂正 | 不適合の起票と処置（リワーク・特別採用・廃棄）、保留の解除、検査記録、完了の取消 |
+| 在庫照会・移動・出荷・受入・倉庫 | 5つの見方の在庫、法人内移動・外注支給・法人間出荷・受入、出荷のピッキング、棚卸 |
+| トレース照会 | 前方・後方の系譜図、影響ロットの一括保留 |
+| マスタ参照・製品構成・マスタ保守 | 品目・工程・製品BOP・組織、BOM／BOP の木、版の管理、Excel・CSV の一括取込 |
+| 設計情報 | システム概要、機能一覧、用語集、BPMN の業務フロー、概念データモデル、ER 図 |
+| 管理・設定 | 監査ログ、連携（模擬）、カレンダー、権限、エクスポート・インポート・初期化 |
+
+どの画面も、上部バーの「使い方」で目的と手順を見られます。サンプルデータ（法人A 日本・法人B タイ）は初回起動時に自動で入ります。
+
+## 動かす
+
+```bash
+tools/fetch_vendor.sh            # 一度だけ：ビルドの入力（vendor/・node_modules/）をそろえる
+python tools/build_web.py        # → dist/
+python -m http.server -d dist 8000   # → http://127.0.0.1:8000/
+```
+
+Windows では `start.bat`（初回は環境作成とビルドも行う）／`stop.bat`。`file://` で直接開いても動きません。テストは `npm ci && pip install -r requirements-dev.txt && python -m pytest`。
+
+## 主な制約
+
+- データはブラウザ（オリジン）ごとで、端末間で共有しません。残したいデータは設定画面でエクスポートしてください。
+- 確認したブラウザは Chrome だけです。配信物は約 75 MB で、初回起動に十数秒かかります。
+- 認証、ラベルの実際の印刷、外部システムとの連携はありません。
+
+詳細は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §8。
+
+## ドキュメント
+
+| 文書 | 内容 |
+|---|---|
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 構成、層、DB 契約と値の型、既知の制約、Flet 静的出力の制約 |
+| [UI_GUIDELINES.md](docs/UI_GUIDELINES.md) | 画面の作り方・見た目・案内の出し方 |
+| [DEVELOPMENT.md](docs/DEVELOPMENT.md) | ビルド、テスト、画面の確認、生成物の作り直し |
+| [DEPLOY.md](docs/DEPLOY.md) | GitHub Pages・Amazon S3 への配置 |
+| [DATA_MODEL.md](docs/DATA_MODEL.md)・[DIAGRAMS.md](docs/DIAGRAMS.md) | 表・列の定義と図の正本（スキーマと図はここから生成） |
+| [SERVICE_API.md](docs/SERVICE_API.md) | 業務ロジックの関数一覧（生成物） |
+| [DESIGN_NOTES.md](docs/DESIGN_NOTES.md) | 設計書に無く実装で補った判断 |
+
+## ライセンス
+
+[MIT License](LICENSE)。配信物に同梱する第三者のソフトウェア（Flet、Pyodide、PGlite、Noto Sans JP ほか）は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

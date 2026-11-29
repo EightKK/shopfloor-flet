@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="973.7" height="462" viewBox="0 0 973.7 462" font-family="NotoSansJP">
+<rect x="0" y="0" width="973.7" height="462" fill="#ffffff"/>
+<rect x="16" y="16" width="234.6" height="430" rx="10" fill="#e3f1f2"/>
+<text x="32" y="42" font-family="NotoSansJP" font-size="15" fill="#0b6b73" text-anchor="start" font-weight="bold">法人A（日本・マザー工場）</text>
+<rect x="334.6" y="16" width="304.5" height="430" rx="10" fill="#f3f4f6"/>
+<text x="350.6" y="42" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="start" font-weight="bold">法人の境界をまたぐ要素</text>
+<rect x="723.1" y="16" width="234.6" height="430" rx="10" fill="#e6f3ea"/>
+<text x="739.1" y="42" font-family="NotoSansJP" font-size="15" fill="#2e7d4f" text-anchor="start" font-weight="bold">法人B（海外グループ会社）</text>
+<path d="M236.6 96 L348.6 96" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="292.6" y="89" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">品目対応</text>
+<text x="292.6" y="115" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">換算係数</text>
+<path d="M625.1 96 L737.1 96" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="681.1" y="89" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">品目対応</text>
+<text x="681.1" y="115" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">換算係数</text>
+<path d="M133.3 130 L133.3 186" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="141.3" y="163" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">品目</text>
+<path d="M840.4 130 L840.4 186" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="848.4" y="163" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">品目</text>
+<path d="M236.6 229 L348.6 229" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="292.6" y="222" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">出荷側</text>
+<path d="M625.1 229 L737.1 229" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="681.1" y="222" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">受入側</text>
+<path d="M133.3 272 L133.3 328" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<text x="141.3" y="305" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">載せる</text>
+<path d="M840.4 328 L840.4 281" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="840.4,272 844.2,282 836.7,282" fill="#5b6470"/>
+<text x="848.4" y="305" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">新しいロットを作る</text>
+<path d="M236.6 380 L728.1 380" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<polygon points="737.1,380 727.1,383.8 727.1,376.2" fill="#5b6470"/>
+<text x="486.9" y="373" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">物が法人の境界を越える</text>
+<text x="486.9" y="399" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">受発注の伝票は本システムに無い</text>
+<rect x="30" y="62" width="206.6" height="68" rx="6" fill="#ffffff" stroke="#0b6b73" stroke-width="1.5"/>
+<text x="133.3" y="91" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">法人Aの品目</text>
+<text x="133.3" y="111" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">SEMI-2045</text>
+<rect x="348.6" y="62" width="276.5" height="68" rx="6" fill="#ffffff" stroke="#5b6470" stroke-width="1.5"/>
+<text x="486.9" y="91" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">グループ共通品目</text>
+<text x="486.9" y="111" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">G-2045（ハブ）</text>
+<rect x="737.1" y="62" width="206.6" height="68" rx="6" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="840.4" y="91" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">法人Bの品目</text>
+<text x="840.4" y="111" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">BX-8812</text>
+<rect x="30" y="186" width="206.6" height="86" rx="6" fill="#ffffff" stroke="#0b6b73" stroke-width="1.5"/>
+<text x="133.3" y="215" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">出荷ロット（法人A所有）</text>
+<text x="133.3" y="235" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">JP1-0004821802</text>
+<text x="133.3" y="253" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">SEMI-2045 500個 出荷済</text>
+<rect x="348.6" y="186" width="276.5" height="86" rx="6" fill="#ffffff" stroke="#5b6470" stroke-width="1.5"/>
+<text x="486.9" y="215" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">法人間ロット対応</text>
+<text x="486.9" y="235" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">JP1-0004821802 → OV2-0000310044</text>
+<text x="486.9" y="253" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">出荷明細と受入の両方を指す</text>
+<rect x="737.1" y="186" width="206.6" height="86" rx="6" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="840.4" y="215" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">受入ロット（法人B所有）</text>
+<text x="840.4" y="235" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">OV2-0000310044</text>
+<text x="840.4" y="253" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">BX-8812 500個 在庫</text>
+<rect x="30" y="328" width="206.6" height="104" rx="6" fill="#ffffff" stroke="#0b6b73" stroke-width="1.5"/>
+<text x="133.3" y="357" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">出荷（法人A）</text>
+<text x="133.3" y="377" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">SH-A-0031552</text>
+<text x="133.3" y="395" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">出荷先区分＝グループ法人</text>
+<text x="133.3" y="413" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">相手伝票番号は参照のみ</text>
+<rect x="737.1" y="328" width="206.6" height="104" rx="6" fill="#ffffff" stroke="#2e7d4f" stroke-width="1.5"/>
+<text x="840.4" y="357" font-family="NotoSansJP" font-size="15" fill="#1f2328" text-anchor="middle" font-weight="bold">受入（法人B）</text>
+<text x="840.4" y="377" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">RC-B-0007710</text>
+<text x="840.4" y="395" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">受入元区分＝グループ法人</text>
+<text x="840.4" y="413" font-family="NotoSansJP" font-size="12.5" fill="#5b6470" text-anchor="middle">相手伝票番号は参照のみ</text>
+</svg>

@@ -1,0 +1,26 @@
+# 依存物
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# ビルド生成物
+build/
+dist/
+
+# ビルド入力（tools/fetch_vendor.sh で再取得可能）
+vendor/
+
+# ツール・OS
+.playwright-mcp/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# 機密情報
+.env
+.env.*
+*.pem
+*.key

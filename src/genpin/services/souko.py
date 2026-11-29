@@ -1,0 +1,426 @@
+"""倉庫：出荷のロット配分とピッキング、棚卸。
+
+出荷の配分（設計書に無い機能。DESIGN_NOTES 53〜56）：
+  出荷予定（出荷先・品目・数量・参照番号）に在庫ロットを先入れ先出しで配分し、出荷を「準備」（T_SHUKKA.JOUTAI_KBN＝PREP）で
+  作る。配分したロットと数量は出荷明細。ピッキング＝配分したロットをスキャンして拠点の出荷場（保管場所の区分＝SHIP）へ移す
+  （一部の数量だけ配分したロットはその場で分割する。理由＝出荷単位調整）。全部が出荷場にそろったら出荷を確定する
+  （idou.shukka と同じ受払・状態の更新。法人間なら相手法人で受入できる）。受注は参照番号（相手伝票番号）の文字列だけで照合しない。
+棚卸：拠点の在庫・仕掛のロットの帳簿数量を写して始め、実棚数量を入れ、確定で差異を受払（棚卸調整、発生元＝棚卸）にする。
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+
+from genpin.db.base import D, Database, insert, norm, one, update, utcnow
+from genpin.schema.codes import label
+from ._common import BUZAI_SHIYOU_CHUU_SQL, LOT_SELECT, get_kyoten, get_lot, int_array, lot_summary, next_doc_no, add_ukeharai
+from .errors import GyoumuError
+from . import idou
+from .lot_henkan import bunkatsu
+
+S_HAIBUN = "SOUKO.HAIBUN"
+S_PICKING = "SOUKO.PICKING"
+S_KAKUTEI = "SOUKO.SHUKKA_KAKUTEI"
+S_HAIBUN_TORIKESHI = "SOUKO.HAIBUN_TORIKESHI"
+S_TANA_KAISHI = "SOUKO.TANAOROSHI_KAISHI"
+S_TANA_NYUURYOKU = "SOUKO.TANAOROSHI_NYUURYOKU"
+S_TANA_KAKUTEI = "SOUKO.TANAOROSHI_KAKUTEI"
+
+SHUKKASAKI = {"CUSTOMER": "顧客", "GROUP": "グループ法人", "SUBCON": "外注先（有償支給）"}
+
+
+# ---------------------------------------------------------------------------
+# 内部の部品
+# ---------------------------------------------------------------------------
+async def _shukkaba(db: Database, k: dict) -> dict:
+    r = await one(db, "SELECT hokan_basho_id, hokan_basho_cd, hokan_basho_mei FROM M_HOKAN_BASHO WHERE kyoten_id = $1 "
+                      "AND hokan_basho_kbn = 'SHIP' AND sakujo_flg = 0 ORDER BY hokan_basho_id LIMIT 1", [k["kyoten_id"]])
+    if not r:
+        raise GyoumuError("SHUKKABA_NASHI", kyoten_cd=k["kyoten_cd"])
+    return r
+
+
+async def _shukka(db: Database, shukka_no: str, joutai: tuple = ("PREP",)) -> dict:
+    s = await one(db, "SELECT * FROM T_SHUKKA WHERE shukka_no = $1 AND sakujo_flg = 0", [shukka_no])
+    if not s:
+        raise GyoumuError("MASTER_NASHI", taishou="出荷", cd=shukka_no)
+    if s["joutai_kbn"] not in joutai:
+        raise GyoumuError("SHUKKA_JOUTAI", shukka_no=shukka_no, joutai=label("T_SHUKKA.JOUTAI_KBN", s["joutai_kbn"]))
+    return s
+
+
+_KANOU = """ AND l.genzai_suuryou > 0 AND l.butsuri_joutai_kbn = 'STOCK' AND l.horyuu_flg = 0
+             AND l.hinshitsu_joutai_kbn <> 'FAIL'
+             AND NOT EXISTS (""" + BUZAI_SHIYOU_CHUU_SQL.replace("SELECT min(bj.koutei_jisseki_no)", "SELECT 1") + """)
+             AND NOT EXISTS (SELECT 1 FROM T_SHUKKA_MEISAI m JOIN T_SHUKKA s ON s.shukka_id = m.shukka_id
+                              WHERE m.lot_id = l.lot_id AND m.sakujo_flg = 0 AND s.joutai_kbn = 'PREP' AND s.sakujo_flg = 0)"""
+
+
+# ---------------------------------------------------------------------------
+# 出荷の配分
+# ---------------------------------------------------------------------------
+async def haibun_kanou_zaiko(db: Database, kyoten_cd: str) -> list[dict]:
+    """拠点で配分できる在庫（在庫・数量あり・保留でも不合格でもない・ほかの出荷準備に配分されていない）を品目ごとに。
+
+    戻り値: [{'hinmoku_id','itm_cd','sub1','hinmoku_mei','tani','lot_suu','suuryou'}]（品目コード順）
+    """
+    k = await get_kyoten(db, kyoten_cd)
+    return await db.query("""SELECT i.hinmoku_id, i.itm_cd, i.sub1, i.hinmoku_mei, l.tani, count(*)::int AS lot_suu,
+                                    sum(l.genzai_suuryou) AS suuryou
+                               FROM T_LOT l JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
+                              WHERE l.sakujo_flg = 0 AND l.shozai_kyoten_id = $1""" + _KANOU + """
+                              GROUP BY i.hinmoku_id, i.itm_cd, i.sub1, i.hinmoku_mei, l.tani
+                              ORDER BY i.itm_cd, i.sub1""", [k["kyoten_id"]])
+
+
+async def haibun(db: Database, user: str, *, kyoten_cd: str, shukkasaki_kbn: str, gyou: list[dict],
+                 torihikisaki_cd: str | None = None, aite_houjin_cd: str | None = None,
+                 gaibu_denpyou_no: str | None = None) -> dict:
+    """出荷予定にロットを配分し、出荷を準備（PREP）で作る。
+
+    引数: gyou＝[{'hinmoku_id', 'suuryou'}]（品目ごとの出荷数量）、shukkasaki_kbn＝CUSTOMER/GROUP/SUBCON（idou.shukka と同じ）、
+          gaibu_denpyou_no＝参照番号（受注番号など。照合しない）
+    配分: 拠点の配分できる在庫（haibun_kanou_zaiko の条件）を、ロットの登録（現品票発行・受入）が古い順に全量ずつ取り、
+          最後のロットは必要な数量だけ（ピッキングで分割する）。
+    記録: T_SHUKKA（準備、出荷日時なし）、T_SHUKKA_MEISAI（配分したロットと数量）。受払・ロットはまだ動かさない。
+    戻り値: shukka_junbi_shousai と同じ形
+    例外: HAIBUN_GYOU_NASHI、HAIBUN_ZAIKO_FUSOKU、SUURYOU_FUSEI、SHUKKA_SAKI_FUMEI、MASTER_NASHI
+    """
+    gyou = [g for g in gyou or [] if g.get("hinmoku_id")]
+    if not gyou:
+        raise GyoumuError("HAIBUN_GYOU_NASHI")
+    async with db.transaction():
+        k = await get_kyoten(db, kyoten_cd)
+        tori_id, aite_id = await idou._shukkasaki(db, k, shukkasaki_kbn, torihikisaki_cd, aite_houjin_cd)
+        plan = []
+        for g in gyou:
+            need = D(g["suuryou"])
+            if need <= 0:
+                raise GyoumuError("SUURYOU_FUSEI", suuryou=g["suuryou"])
+            lots = await db.query(LOT_SELECT + " AND l.shozai_kyoten_id = $1 AND l.hinmoku_id = $2"
+                                  + _KANOU
+                                  + " ORDER BY l.touroku_nichiji, l.genpinhyo_no", [k["kyoten_id"], int(g["hinmoku_id"])])
+            kanou = sum((D(x["genzai_suuryou"]) for x in lots), Decimal(0))
+            if kanou < need:
+                item = await one(db, "SELECT itm_cd, sub1 FROM M_HINMOKU WHERE hinmoku_id = $1", [int(g["hinmoku_id"])])
+                raise GyoumuError("HAIBUN_ZAIKO_FUSOKU", itm_cd=f"{item['itm_cd']} {item['sub1'] or ''}".strip() if item else "",
+                                  hitsuyou=norm(need), kanou=norm(kanou))
+            rest = need
+            for x in lots:
+                if rest <= 0:
+                    break
+                q = min(rest, D(x["genzai_suuryou"]))
+                plan.append((x, q))
+                rest -= q
+        now = utcnow()
+        no = await next_doc_no(db, "T_SHUKKA", "shukka_no", "SH", k, now)
+        sid = await insert(db, "T_SHUKKA", {"houjin_id": k["houjin_id"], "shukka_no": no, "shukkasaki_kbn": shukkasaki_kbn,
+                                            "kyoten_id": k["kyoten_id"], "torihikisaki_id": tori_id,
+                                            "aite_houjin_id": aite_id, "gaibu_denpyou_no": gaibu_denpyou_no,
+                                            "shukka_nichiji": None, "joutai_kbn": "PREP"}, user, S_HAIBUN)
+        for x, q in plan:
+            await insert(db, "T_SHUKKA_MEISAI", {"shukka_id": sid, "lot_id": x["lot_id"], "suuryou": q}, user, S_HAIBUN)
+    return await shukka_junbi_shousai(db, no)
+
+
+async def shukka_junbi_ichiran(db: Database, kyoten_cd: str | None = None) -> list[dict]:
+    """準備中の出荷（配分済み・未確定）。進み具合つき。新しい順。
+
+    戻り値: [{'shukka_no','shukkasaki_kbn','saki_mei','gaibu_denpyou_no','kyoten_cd','touroku_nichiji',
+              'lot_suu','picking_zumi','hinmoku': '品目の要約'}]
+    """
+    rows = await db.query("""SELECT s.shukka_no, s.shukkasaki_kbn, s.gaibu_denpyou_no, s.touroku_nichiji, k.kyoten_cd,
+                                    COALESCE(t.torihikisaki_mei, '法人' || a.houjin_cd || ' ' || a.houjin_mei) AS saki_mei,
+                                    count(m.shukka_meisai_id)::int AS lot_suu,
+                                    count(m.shukka_meisai_id) FILTER (WHERE b.hokan_basho_kbn = 'SHIP'
+                                          AND m.suuryou = l.genzai_suuryou)::int AS picking_zumi,
+                                    string_agg(DISTINCT i.itm_cd || CASE WHEN i.sub1 <> '' THEN ' ' || i.sub1 ELSE '' END, '・')
+                                        AS hinmoku
+                               FROM T_SHUKKA s JOIN M_KYOTEN k ON k.kyoten_id = s.kyoten_id
+                               LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = s.torihikisaki_id AND s.shukkasaki_kbn <> 'GROUP'
+                               LEFT JOIN M_HOUJIN a ON a.houjin_id = s.aite_houjin_id
+                               LEFT JOIN T_SHUKKA_MEISAI m ON m.shukka_id = s.shukka_id AND m.sakujo_flg = 0
+                               LEFT JOIN T_LOT l ON l.lot_id = m.lot_id
+                               LEFT JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
+                               LEFT JOIN M_HOKAN_BASHO b ON b.hokan_basho_id = l.shozai_hokan_basho_id
+                              WHERE s.joutai_kbn = 'PREP' AND s.sakujo_flg = 0 AND ($1::text IS NULL OR k.kyoten_cd = $1)
+                              GROUP BY s.shukka_id, s.shukka_no, s.shukkasaki_kbn, s.gaibu_denpyou_no, s.touroku_nichiji,
+                                       k.kyoten_cd, t.torihikisaki_mei, a.houjin_cd, a.houjin_mei
+                              ORDER BY s.touroku_nichiji DESC, s.shukka_no DESC""", [kyoten_cd])
+    return rows
+
+
+async def shukka_junbi_shousai(db: Database, shukka_no: str) -> dict:
+    """出荷準備の明細（配分したロット・数量・置き場所・ピッキング済みか）。
+
+    戻り値: {'shukka_no','joutai_kbn','shukkasaki_kbn','saki_mei','gaibu_denpyou_no','kyoten_cd',
+             'meisai': [{'genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou'（配分）,'lot_suuryou'（ロットの現在数量）,'tani',
+                         'hokan_basho_mei','picking_zumi': bool,'bunkatsu': bool（一部の配分でピッキング時に分割する）}],
+             'picking_zumi': int, 'lot_suu': int, 'goukei': [{'itm_cd','sub1','hinmoku_mei','suuryou','tani'}]}
+    """
+    s = await one(db, """SELECT s.*, k.kyoten_cd, COALESCE(t.torihikisaki_mei, '法人' || a.houjin_cd || ' ' || a.houjin_mei) AS saki_mei
+                          FROM T_SHUKKA s JOIN M_KYOTEN k ON k.kyoten_id = s.kyoten_id
+                          LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = s.torihikisaki_id AND s.shukkasaki_kbn <> 'GROUP'
+                          LEFT JOIN M_HOUJIN a ON a.houjin_id = s.aite_houjin_id
+                         WHERE s.shukka_no = $1 AND s.sakujo_flg = 0""", [shukka_no])
+    if not s:
+        raise GyoumuError("MASTER_NASHI", taishou="出荷", cd=shukka_no)
+    rows = await db.query("""SELECT l.genpinhyo_no, i.itm_cd, i.sub1, i.hinmoku_mei, m.suuryou, l.genzai_suuryou AS lot_suuryou,
+                                    l.tani, b.hokan_basho_mei, b.hokan_basho_kbn
+                               FROM T_SHUKKA_MEISAI m JOIN T_LOT l ON l.lot_id = m.lot_id
+                               JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
+                               LEFT JOIN M_HOKAN_BASHO b ON b.hokan_basho_id = l.shozai_hokan_basho_id
+                              WHERE m.shukka_id = $1 AND m.sakujo_flg = 0
+                              ORDER BY i.itm_cd, i.sub1, m.shukka_meisai_id""", [s["shukka_id"]])
+    meisai, goukei = [], {}
+    for r in rows:
+        bunk = D(r["suuryou"]) < D(r["lot_suuryou"])
+        done = r["hokan_basho_kbn"] == "SHIP" and not bunk if s["joutai_kbn"] == "PREP" else True
+        meisai.append({"genpinhyo_no": r["genpinhyo_no"], "itm_cd": r["itm_cd"], "sub1": r["sub1"],
+                       "hinmoku_mei": r["hinmoku_mei"], "suuryou": D(r["suuryou"]), "lot_suuryou": D(r["lot_suuryou"]),
+                       "tani": r["tani"], "hokan_basho_mei": r["hokan_basho_mei"], "picking_zumi": done,
+                       "bunkatsu": bunk and s["joutai_kbn"] == "PREP"})
+        key = (r["itm_cd"], r["sub1"])
+        g = goukei.setdefault(key, {"itm_cd": r["itm_cd"], "sub1": r["sub1"], "hinmoku_mei": r["hinmoku_mei"],
+                                    "suuryou": Decimal(0), "tani": r["tani"]})
+        g["suuryou"] += D(r["suuryou"])
+    return {"shukka_no": s["shukka_no"], "joutai_kbn": s["joutai_kbn"], "shukkasaki_kbn": s["shukkasaki_kbn"],
+            "saki_mei": s["saki_mei"], "gaibu_denpyou_no": s["gaibu_denpyou_no"], "kyoten_cd": s["kyoten_cd"],
+            "meisai": meisai, "picking_zumi": sum(1 for m in meisai if m["picking_zumi"]), "lot_suu": len(meisai),
+            "goukei": list(goukei.values())}
+
+
+async def picking(db: Database, user: str, shukka_no: str, genpinhyo_no: str) -> dict:
+    """ピッキング：配分したロットをスキャンして出荷場へ移す。一部の数量だけ配分したロットは配分の数量を切り出し
+    （分割、理由＝出荷単位調整）、切り出したロットを出荷場へ移して明細を付け替える。
+
+    戻り値: {'genpinhyo_no'（出荷場へ移したロット。分割したら新しい現品票）,'bunkatsu_moto': 元の現品票|None,
+             'suuryou','sumi': bool（すでにピッキング済みだった）,'shousai': shukka_junbi_shousai}
+    例外: SHUKKA_JOUTAI、PICKING_TAISHOU_GAI、SHUKKABA_NASHI、分割の例外
+    """
+    async with db.transaction():
+        s = await _shukka(db, shukka_no)
+        k = await get_kyoten(db, kyoten_id=s["kyoten_id"])
+        ship = await _shukkaba(db, k)
+        lot = await get_lot(db, genpinhyo_no)
+        m = await one(db, "SELECT * FROM T_SHUKKA_MEISAI WHERE shukka_id = $1 AND lot_id = $2 AND sakujo_flg = 0",
+                      [s["shukka_id"], lot["lot_id"]])
+        if not m:
+            rest = await db.query("""SELECT l.genpinhyo_no FROM T_SHUKKA_MEISAI x JOIN T_LOT l ON l.lot_id = x.lot_id
+                                      LEFT JOIN M_HOKAN_BASHO b ON b.hokan_basho_id = l.shozai_hokan_basho_id
+                                     WHERE x.shukka_id = $1 AND x.sakujo_flg = 0
+                                       AND (b.hokan_basho_kbn IS DISTINCT FROM 'SHIP' OR x.suuryou < l.genzai_suuryou)
+                                     ORDER BY l.genpinhyo_no""", [s["shukka_id"]])
+            raise GyoumuError("PICKING_TAISHOU_GAI", genpinhyo_no=genpinhyo_no,
+                              kouho="、".join(r["genpinhyo_no"] for r in rest[:3]) or "なし")
+        q = D(m["suuryou"])
+        moto = None
+        if q < D(lot["genzai_suuryou"]):
+            r = await bunkatsu(db, user, lot["genpinhyo_no"], [q], k["kyoten_cd"], henkan_riyuu_kbn="SHIP_UNIT")
+            new_no = r["shin_lots"][0]["genpinhyo_no"]
+            moto = lot["genpinhyo_no"]
+            lot = await get_lot(db, new_no)
+            await update(db, "T_SHUKKA_MEISAI", m["shukka_meisai_id"], {"lot_id": lot["lot_id"]}, user, S_PICKING)
+        sumi = lot["shozai_hokan_basho_id"] == ship["hokan_basho_id"] and moto is None
+        if not sumi:
+            await update(db, "T_LOT", lot["lot_id"], {"shozai_hokan_basho_id": ship["hokan_basho_id"]}, user, S_PICKING)
+    return {"genpinhyo_no": lot["genpinhyo_no"], "bunkatsu_moto": moto, "suuryou": q, "sumi": sumi,
+            "shousai": await shukka_junbi_shousai(db, shukka_no)}
+
+
+async def shukka_kakutei(db: Database, user: str, shukka_no: str) -> dict:
+    """出荷を確定する（全部のロットが出荷場にそろっていること）。idou.shukka と同じ受払（出荷−）・ロットの更新をし、
+    出荷を出荷済（出荷日時＝今）にする。法人間なら相手法人の拠点で受入できる。
+
+    戻り値: {'shukka_no','meisai': [{'genpinhyo_no','suuryou'}]}
+    例外: SHUKKA_JOUTAI、PICKING_MI、出荷の検証（保留・不合格など）
+    """
+    async with db.transaction():
+        s = await _shukka(db, shukka_no)
+        d = await shukka_junbi_shousai(db, shukka_no)
+        nokori = d["lot_suu"] - d["picking_zumi"]
+        if nokori or not d["meisai"]:
+            raise GyoumuError("PICKING_MI", nokori=nokori)
+        k = await get_kyoten(db, kyoten_id=s["kyoten_id"])
+        now = utcnow()
+        out = []
+        for m in await db.query("SELECT lot_id, suuryou FROM T_SHUKKA_MEISAI WHERE shukka_id = $1 AND sakujo_flg = 0 "
+                                "ORDER BY shukka_meisai_id", [s["shukka_id"]]):
+            lot = await get_lot(db, lot_id=m["lot_id"])
+            await idou.ship_lot(db, user, S_KAKUTEI, k, s["shukka_id"], lot, m["suuryou"], now)
+            out.append({"genpinhyo_no": lot["genpinhyo_no"], "suuryou": D(m["suuryou"])})
+        await update(db, "T_SHUKKA", s["shukka_id"], {"joutai_kbn": "SHIPPED", "shukka_nichiji": now}, user, S_KAKUTEI)
+    return {"shukka_no": shukka_no, "meisai": out}
+
+
+async def haibun_torikeshi(db: Database, user: str, shukka_no: str) -> dict:
+    """配分を取り消す（出荷＝取消）。出荷場へ移したロットは置き場所を空ける（棚へ戻すのは現物の運用）。
+
+    戻り値: {'shukka_no','lots': [現品票番号]}
+    """
+    async with db.transaction():
+        s = await _shukka(db, shukka_no)
+        k = await get_kyoten(db, kyoten_id=s["kyoten_id"])
+        ship = await _shukkaba(db, k)
+        lots = await db.query("""SELECT l.lot_id, l.genpinhyo_no, l.shozai_hokan_basho_id FROM T_SHUKKA_MEISAI m
+                                  JOIN T_LOT l ON l.lot_id = m.lot_id WHERE m.shukka_id = $1 AND m.sakujo_flg = 0""",
+                              [s["shukka_id"]])
+        for l in lots:
+            if l["shozai_hokan_basho_id"] == ship["hokan_basho_id"]:
+                await update(db, "T_LOT", l["lot_id"], {"shozai_hokan_basho_id": None}, user, S_HAIBUN_TORIKESHI)
+        await update(db, "T_SHUKKA", s["shukka_id"], {"joutai_kbn": "CANCELLED"}, user, S_HAIBUN_TORIKESHI)
+    return {"shukka_no": shukka_no, "lots": [l["genpinhyo_no"] for l in lots]}
+
+
+# ---------------------------------------------------------------------------
+# 棚卸
+# ---------------------------------------------------------------------------
+async def tanaoroshi_kaishi(db: Database, user: str, kyoten_cd: str) -> dict:
+    """棚卸を始める：拠点の在庫・仕掛のロット（数量あり、着手中でない）の帳簿数量を写す。拠点ごとに実施中は1つ。
+
+    記録: T_TANAOROSHI（実施中、基準日時＝今）、T_TANAOROSHI_MEISAI（帳簿数量）
+    戻り値: tanaoroshi_shousai と同じ形
+    例外: TANAOROSHI_JISSHI_CHUU
+    """
+    async with db.transaction():
+        k = await get_kyoten(db, kyoten_cd)
+        cur = await one(db, "SELECT tanaoroshi_no FROM T_TANAOROSHI WHERE kyoten_id = $1 AND joutai_kbn IN ('PREP','RUNNING') "
+                            "AND sakujo_flg = 0 LIMIT 1", [k["kyoten_id"]])
+        if cur:
+            raise GyoumuError("TANAOROSHI_JISSHI_CHUU", kyoten_cd=kyoten_cd, tanaoroshi_no=cur["tanaoroshi_no"])
+        now = utcnow()
+        no = await next_doc_no(db, "T_TANAOROSHI", "tanaoroshi_no", "TN", k, now)
+        tid = await insert(db, "T_TANAOROSHI", {"houjin_id": k["houjin_id"], "tanaoroshi_no": no, "kyoten_id": k["kyoten_id"],
+                                                "kijun_nichiji": now, "joutai_kbn": "RUNNING"}, user, S_TANA_KAISHI)
+        lots = await db.query("""SELECT lot_id, genzai_suuryou FROM T_LOT WHERE shozai_kyoten_id = $1 AND sakujo_flg = 0
+                                    AND genzai_suuryou > 0 AND butsuri_joutai_kbn IN ('WIP','STOCK')
+                                    AND koutei_joutai_kbn IS DISTINCT FROM 'RUN' ORDER BY genpinhyo_no""", [k["kyoten_id"]])
+        for l in lots:
+            await insert(db, "T_TANAOROSHI_MEISAI", {"tanaoroshi_id": tid, "lot_id": l["lot_id"],
+                                                     "choubo_suuryou": D(l["genzai_suuryou"])}, user, S_TANA_KAISHI)
+    return await tanaoroshi_shousai(db, no)
+
+
+async def tanaoroshi_ichiran(db: Database, kyoten_cd: str | None = None) -> list[dict]:
+    """棚卸の一覧（新しい順）。戻り値: [{'tanaoroshi_no','kyoten_cd','kijun_nichiji','joutai_kbn','lot_suu','nyuuryoku_zumi','sai_suu'}]"""
+    return await db.query("""SELECT t.tanaoroshi_no, k.kyoten_cd, t.kijun_nichiji, t.joutai_kbn,
+                                    count(m.tanaoroshi_meisai_id)::int AS lot_suu,
+                                    count(m.jitsudana_suuryou)::int AS nyuuryoku_zumi,
+                                    count(*) FILTER (WHERE m.sai_suuryou <> 0)::int AS sai_suu
+                               FROM T_TANAOROSHI t JOIN M_KYOTEN k ON k.kyoten_id = t.kyoten_id
+                               LEFT JOIN T_TANAOROSHI_MEISAI m ON m.tanaoroshi_id = t.tanaoroshi_id AND m.sakujo_flg = 0
+                              WHERE t.sakujo_flg = 0 AND ($1::text IS NULL OR k.kyoten_cd = $1)
+                              GROUP BY t.tanaoroshi_id, t.tanaoroshi_no, k.kyoten_cd, t.kijun_nichiji, t.joutai_kbn
+                              ORDER BY t.kijun_nichiji DESC, t.tanaoroshi_no DESC""", [kyoten_cd])
+
+
+async def tanaoroshi_shousai(db: Database, tanaoroshi_no: str) -> dict:
+    """棚卸の明細。戻り値: {'tanaoroshi_no','kyoten_cd','joutai_kbn','kijun_nichiji',
+    'meisai': [{'genpinhyo_no','itm_cd','sub1','hinmoku_mei','tani','hokan_basho_mei','butsuri_joutai_kbn',
+                'choubo_suuryou','jitsudana_suuryou'|None,'sai_suuryou'|None}], 'lot_suu','nyuuryoku_zumi','sai_suu'}"""
+    t = await one(db, """SELECT t.*, k.kyoten_cd FROM T_TANAOROSHI t JOIN M_KYOTEN k ON k.kyoten_id = t.kyoten_id
+                          WHERE t.tanaoroshi_no = $1 AND t.sakujo_flg = 0""", [tanaoroshi_no])
+    if not t:
+        raise GyoumuError("MASTER_NASHI", taishou="棚卸", cd=tanaoroshi_no)
+    rows = await db.query("""SELECT l.genpinhyo_no, i.itm_cd, i.sub1, i.hinmoku_mei, l.tani, b.hokan_basho_mei,
+                                    l.butsuri_joutai_kbn, m.choubo_suuryou, m.jitsudana_suuryou, m.sai_suuryou
+                               FROM T_TANAOROSHI_MEISAI m JOIN T_LOT l ON l.lot_id = m.lot_id
+                               JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
+                               LEFT JOIN M_HOKAN_BASHO b ON b.hokan_basho_id = l.shozai_hokan_basho_id
+                              WHERE m.tanaoroshi_id = $1 AND m.sakujo_flg = 0
+                              ORDER BY i.itm_cd, i.sub1, l.genpinhyo_no""", [t["tanaoroshi_id"]])
+    return {"tanaoroshi_no": t["tanaoroshi_no"], "kyoten_cd": t["kyoten_cd"], "joutai_kbn": t["joutai_kbn"],
+            "kijun_nichiji": t["kijun_nichiji"], "meisai": rows, "lot_suu": len(rows),
+            "nyuuryoku_zumi": sum(1 for r in rows if r["jitsudana_suuryou"] is not None),
+            "sai_suu": sum(1 for r in rows if r["sai_suuryou"] not in (None, 0) and D(r["sai_suuryou"]) != 0)}
+
+
+async def jitsudana_nyuuryoku(db: Database, user: str, tanaoroshi_no: str, genpinhyo_no: str, suuryou) -> dict:
+    """実棚数量を入れる（数え直しは上書き）。明細に無いロットでも、その拠点のロットなら行を足す（帳簿数量＝今の数量）。
+
+    戻り値: {'genpinhyo_no','choubo_suuryou','jitsudana_suuryou','sai_suuryou','tsuika': bool}
+    例外: SHUKKA_JOUTAI に準じる TANAOROSHI 状態、TANAOROSHI_TAISHOU_GAI、SUURYOU_FUSEI
+    """
+    q = D(suuryou)
+    if q < 0:
+        raise GyoumuError("SUURYOU_FUSEI", suuryou=suuryou)
+    async with db.transaction():
+        t = await one(db, """SELECT t.*, k.kyoten_cd FROM T_TANAOROSHI t JOIN M_KYOTEN k ON k.kyoten_id = t.kyoten_id
+                              WHERE t.tanaoroshi_no = $1 AND t.sakujo_flg = 0""", [tanaoroshi_no])
+        if not t:
+            raise GyoumuError("MASTER_NASHI", taishou="棚卸", cd=tanaoroshi_no)
+        if t["joutai_kbn"] != "RUNNING":
+            raise GyoumuError("SHUKKA_JOUTAI", shukka_no=tanaoroshi_no,
+                              joutai=label("T_TANAOROSHI.JOUTAI_KBN", t["joutai_kbn"]))
+        lot = await get_lot(db, genpinhyo_no)
+        m = await one(db, "SELECT * FROM T_TANAOROSHI_MEISAI WHERE tanaoroshi_id = $1 AND lot_id = $2 AND sakujo_flg = 0",
+                      [t["tanaoroshi_id"], lot["lot_id"]])
+        tsuika = False
+        if not m:
+            if lot["shozai_kyoten_id"] != t["kyoten_id"]:
+                raise GyoumuError("TANAOROSHI_TAISHOU_GAI", genpinhyo_no=genpinhyo_no, kyoten_cd=t["kyoten_cd"])
+            mid = await insert(db, "T_TANAOROSHI_MEISAI", {"tanaoroshi_id": t["tanaoroshi_id"], "lot_id": lot["lot_id"],
+                                                           "choubo_suuryou": D(lot["genzai_suuryou"])}, user, S_TANA_NYUURYOKU)
+            m = await one(db, "SELECT * FROM T_TANAOROSHI_MEISAI WHERE tanaoroshi_meisai_id = $1", [mid])
+            tsuika = True
+        sai = q - D(m["choubo_suuryou"])
+        await update(db, "T_TANAOROSHI_MEISAI", m["tanaoroshi_meisai_id"], {"jitsudana_suuryou": q, "sai_suuryou": sai},
+                     user, S_TANA_NYUURYOKU)
+    return {"genpinhyo_no": lot["genpinhyo_no"], "choubo_suuryou": D(m["choubo_suuryou"]), "jitsudana_suuryou": q,
+            "sai_suuryou": sai, "tsuika": tsuika}
+
+
+async def tanaoroshi_kakutei(db: Database, user: str, tanaoroshi_no: str) -> dict:
+    """棚卸を確定する。実棚を入れた行は、ロットの今の数量との差を受払（棚卸調整、発生元＝棚卸）にしてロットを実棚数量にする
+    （開始後に動いたロットも実棚に合わせる）。実棚を入れていない行は帳簿どおり（調整しない）。着手中・出荷済などに
+    なったロットは調整しない（件数を返す）。
+
+    戻り値: {'tanaoroshi_no','chousei': [{'genpinhyo_no','zougen'}],'mi_nyuuryoku': 件数,'tobashi': [現品票番号]}
+    """
+    async with db.transaction():
+        t = await one(db, "SELECT * FROM T_TANAOROSHI WHERE tanaoroshi_no = $1 AND sakujo_flg = 0", [tanaoroshi_no])
+        if not t:
+            raise GyoumuError("MASTER_NASHI", taishou="棚卸", cd=tanaoroshi_no)
+        if t["joutai_kbn"] != "RUNNING":
+            raise GyoumuError("SHUKKA_JOUTAI", shukka_no=tanaoroshi_no,
+                              joutai=label("T_TANAOROSHI.JOUTAI_KBN", t["joutai_kbn"]))
+        now = utcnow()
+        chousei, tobashi, mi = [], [], 0
+        for m in await db.query("SELECT * FROM T_TANAOROSHI_MEISAI WHERE tanaoroshi_id = $1 AND sakujo_flg = 0 "
+                                "ORDER BY tanaoroshi_meisai_id", [t["tanaoroshi_id"]]):
+            if m["jitsudana_suuryou"] is None:
+                mi += 1
+                continue
+            lot = await get_lot(db, lot_id=m["lot_id"])
+            if lot["butsuri_joutai_kbn"] not in ("WIP", "STOCK") or lot["koutei_joutai_kbn"] == "RUN" \
+                    or lot["buzai_shiyou_jisseki_no"]:
+                tobashi.append(lot["genpinhyo_no"])
+                continue
+            z = D(m["jitsudana_suuryou"]) - D(lot["genzai_suuryou"])
+            if z == 0:
+                continue
+            await add_ukeharai(db, user, S_TANA_KAKUTEI, lot_id=lot["lot_id"], houjin_id=lot["shoyuu_houjin_id"],
+                               hinmoku_id=lot["hinmoku_id"], kyoten_id=lot["shozai_kyoten_id"], kbn="ADJUST",
+                               suuryou=z, src_kbn="TANAOROSHI", src_id=t["tanaoroshi_id"], now=now)
+            await update(db, "T_LOT", lot["lot_id"], {"genzai_suuryou": D(m["jitsudana_suuryou"])}, user, S_TANA_KAKUTEI)
+            chousei.append({"genpinhyo_no": lot["genpinhyo_no"], "zougen": z})
+        await update(db, "T_TANAOROSHI", t["tanaoroshi_id"], {"joutai_kbn": "CONFIRMED"}, user, S_TANA_KAKUTEI)
+    return {"tanaoroshi_no": tanaoroshi_no, "chousei": chousei, "mi_nyuuryoku": mi, "tobashi": tobashi}
+
+
+# ---------------------------------------------------------------------------
+# 仕入先からの受入（登録は idou.ukeire を ukeiremoto_kbn＝SUPPLIER で呼ぶ）
+# ---------------------------------------------------------------------------
+async def shiire_ukeire_ichiran(db: Database, kyoten_cd: str, limit: int = 30) -> list[dict]:
+    """拠点の仕入先からの受入（新しい順）。
+
+    戻り値: [{'ukeire_no','ukeire_nichiji','torihikisaki_mei','genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani',
+              'shiiresaki_lot_no','gaibu_denpyou_no'}]
+    """
+    return await db.query(f"""SELECT u.ukeire_no, u.ukeire_nichiji, t.torihikisaki_mei, l.genpinhyo_no, i.itm_cd, i.sub1,
+                                     i.hinmoku_mei, u.suuryou, l.tani, u.shiiresaki_lot_no, u.gaibu_denpyou_no
+                                FROM T_UKEIRE u JOIN M_KYOTEN k ON k.kyoten_id = u.kyoten_id
+                                JOIN T_LOT l ON l.lot_id = u.lot_id JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
+                                LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = u.torihikisaki_id
+                               WHERE u.ukeiremoto_kbn = 'SUPPLIER' AND u.sakujo_flg = 0 AND k.kyoten_cd = $1
+                               ORDER BY u.ukeire_nichiji DESC NULLS LAST, u.ukeire_no DESC LIMIT {int(limit)}""", [kyoten_cd])

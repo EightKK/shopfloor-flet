@@ -1,0 +1,1281 @@
+"""共通部品（各画面で使い回す）。見た目は theme.py、取り決めは docs/UI_GUIDELINES.md。
+
+ハンドラの約束：部品に渡す on_click などは「引数なし」の関数か async 関数（例 `on_click=lambda: ctx.navigate("/")`、
+`on_click=self.kaishi`）。部品の中で await し、処理中は同じボタンの2度押しを無視する（二重登録の防止）。
+
+一覧（詳しくは各関数の docstring）
+- 書式: fmt_qty, fmt_fun, fmt_hm, fmt_dt, no_parts
+- 文字: genpin_no（現品票番号）, txt, label_value, qty_line, section_title
+- ボタン: button, primary_button, outline_button, icon_button
+- 入力: ScanField（スキャン欄。demo_mode の「一覧」つき）, Tenkey（テンキー）, text_input
+- 一覧: list_row, Table（表）, SelTable（選択の印つきの表）, tabs（タブ）, filter_bar（絞り込みの帯。テーマで形が変わる）
+- 状態: message_panel（赤・橙の面）, status_line（緑・赤・橙の1行）, next_step（次にすることの1行）, step_strip（工程の順路）,
+        badge（状態の小札）, loading, loading_center, empty_state
+- 面: card（白いカード）
+- SAP Fiori の型（is_fiori() のとき）: fiori_page, fcl, fcl_wide, list_column, select_list, column_page, object_page,
+        object_header, obj_section, list_toolbar, footer_bar, empty_page, filter_field
+- SmartCraft の型（is_smartcraft() のとき）: sc_band（要点の帯）, slant_button（斜めの大ボタン）, state_card（色付きの
+        見出し帯のカード）, kv_row（ラベル左・値右の行）, guide_band（緑の案内帯）, float_field（枠線にラベルが浮く欄）
+- ダイアログ: confirm_dialog, choice_dialog, info_dialog, close_dialog
+- エラー表示: error_to_panel, run_guarded（GyoumuError を通知に変える）, report_exception, spawn, install_safety_net
+"""
+from __future__ import annotations
+
+import asyncio
+import inspect
+import weakref
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any, Awaitable, Callable, Iterable, Optional, Sequence
+
+import flet as ft
+
+from . import theme as T
+
+Handler = Optional[Callable[[], Any]]
+
+
+# ---------------------------------------------------------------------------
+# 書式
+# ---------------------------------------------------------------------------
+def fmt_qty(v: Any, *, blank: str = "—") -> str:
+    """数量の表示。整数なら桁区切り（1,200）、小数は2桁以上（0.60、2.48、0.125）。None は blank。"""
+    if v is None or v == "":
+        return blank
+    try:
+        d = Decimal(str(v))
+    except InvalidOperation:
+        return str(v)
+    if d == d.to_integral_value():
+        return f"{int(d):,}"
+    s = format(d.normalize(), "f")
+    frac = s.split(".")[1] if "." in s else ""
+    return f"{d:,.{max(2, len(frac))}f}"
+
+
+def fmt_fun(minutes: Any) -> str:
+    """経過分を「1日 3時間」「14時間 25分」「25分」に。"""
+    if minutes is None:
+        return ""
+    m = int(minutes)
+    d, rem = divmod(m, 1440)
+    h, mm = divmod(rem, 60)
+    if d:
+        return f"{d}日 {h}時間"
+    if h:
+        return f"{h}時間 {mm}分"
+    return f"{mm}分"
+
+
+def fmt_hm(minutes: Any) -> str:
+    """経過分を「1:30」に（作業中の経過）。"""
+    if minutes is None:
+        return ""
+    h, m = divmod(int(minutes), 60)
+    return f"{h}:{m:02d}"
+
+
+def fmt_dt(iso: str | None, tz_hours: int = 9, fmt: str = "%Y-%m-%d %H:%M") -> str:
+    """UTC の ISO 文字列を現地時刻（既定 JST）の文字列に。"""
+    if not iso:
+        return ""
+    try:
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except ValueError:
+        return iso
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone(timedelta(hours=tz_hours))).strftime(fmt)
+
+
+def no_parts(genpinhyo_no: str) -> tuple[str, str]:
+    """現品票番号を（前半, 下4桁）に分ける。表示には使わない（番号は genpin_no で全体を同じ大きさに出す）。"""
+    return (genpinhyo_no[:-4], genpinhyo_no[-4:]) if genpinhyo_no and len(genpinhyo_no) > 4 else ("", genpinhyo_no or "")
+
+
+# ---------------------------------------------------------------------------
+# ハンドラの呼び出し
+# ---------------------------------------------------------------------------
+async def call(handler: Handler, *args: Any) -> Any:
+    """引数なし（または args 付き）のハンドラを呼び、coroutine なら await する。"""
+    if handler is None:
+        return None
+    r = handler(*args)
+    if inspect.isawaitable(r):
+        r = await r
+    return r
+
+
+# 例外の受け皿。flet 1.1.4 はイベントハンドラから例外が漏れるとセッションを落とし（SESSION_CRASHED）、
+# ブラウザに「Error running app」を出して以後の操作を受け付けない。そこで
+#   1) 部品のハンドラ（_guarded）・Tenkey・ScanField・spawn は自分で例外を拾う
+#   2) install_safety_net() が Flet の BaseControl._trigger_event を包み、画面が直接 on_click などに
+#      渡したハンドラ（部品を通らないもの）の例外も拾う
+#   3) asyncio のループの例外ハンドラで、拾われなかったタスクの例外を記録する
+# どの経路でも report_exception() で「赤の通知＋コンソール記録（[GENPIN] unhandled ...）」にする。
+_APP_CTX: Any = None
+
+
+def report_exception(ex: BaseException, where: str = "") -> None:
+    """未処理の例外を利用者に見せて記録する。GyoumuError は文言をそのまま（橙／赤）、それ以外は赤の通知。"""
+    import traceback
+
+    from .context import log
+
+    try:
+        from genpin.services.errors import GyoumuError
+    except Exception:  # noqa: BLE001
+        GyoumuError = ()  # type: ignore
+    ctx = _APP_CTX
+    if GyoumuError and isinstance(ex, GyoumuError):
+        log("gyoumu-error", where, getattr(ex, "code", ""), getattr(ex, "message", str(ex)))
+        if ctx is not None:
+            ctx.notify(ex.message, "warn" if getattr(ex, "level", "") == "WARN" else "error")
+        return
+    log("unhandled", where, "".join(traceback.format_exception(type(ex), ex, ex.__traceback__)))
+    if ctx is not None:
+        try:
+            ctx.notify(f"処理できませんでした：{type(ex).__name__}: {ex}", "error")
+            ctx.page.update()
+        except Exception:  # noqa: BLE001  (通知自体が出せないときも止めない)
+            pass
+
+
+def install_safety_net(ctx) -> None:
+    """起動時に1回呼ぶ（genpin.ui.app.main）。上の 2) と 3) を設定する。"""
+    global _APP_CTX
+    _APP_CTX = ctx
+    from flet.controls.base_control import BaseControl
+
+    if not getattr(BaseControl._trigger_event, "_genpin_safe", False):
+        orig = BaseControl._trigger_event
+
+        async def _safe_trigger_event(self, event_name, event_data, e=None):
+            try:
+                return await orig(self, event_name, event_data, e)
+            except Exception as ex:  # noqa: BLE001
+                report_exception(ex, f"on_{event_name}:{type(self).__name__}")
+                return None
+
+        _safe_trigger_event._genpin_safe = True  # type: ignore[attr-defined]
+        BaseControl._trigger_event = _safe_trigger_event
+
+    try:
+        loop = asyncio.get_running_loop()
+
+        def _loop_handler(lp, context):
+            ex = context.get("exception")
+            if ex is not None and not isinstance(ex, asyncio.CancelledError):
+                report_exception(ex, "task:" + str(context.get("message", "")))
+            else:
+                lp.default_exception_handler(context)
+
+        loop.set_exception_handler(_loop_handler)
+    except RuntimeError:
+        pass
+
+
+def spawn(handler: Handler, *args: Any) -> None:
+    """ハンドラ（同期・async どちらも）を別タスクで動かす。例外は report_exception に回す。
+    asyncio.ensure_future(...) や page.run_task(...) の代わりに使う（そのままだと例外が誰にも拾われない）。"""
+    async def _run():
+        try:
+            await call(handler, *args)
+        except Exception as ex:  # noqa: BLE001
+            report_exception(ex, "spawn")
+
+    asyncio.ensure_future(_run())
+
+
+def _guarded(handler: Handler) -> Callable[[Any], Awaitable[None]]:
+    """部品のハンドラの包み：処理中の2度押しを無視し、例外は report_exception（赤の通知＋記録）にする。"""
+    state = {"busy": False}
+
+    async def on_event(e=None):
+        if state["busy"]:
+            return
+        state["busy"] = True
+        try:
+            await call(handler)
+        except Exception as ex:  # noqa: BLE001
+            report_exception(ex, getattr(handler, "__qualname__", "handler"))
+        finally:
+            state["busy"] = False
+
+    return on_event
+
+
+# ---------------------------------------------------------------------------
+# 文字
+# ---------------------------------------------------------------------------
+def _tr(s):
+    from .i18n import tr
+
+    return tr(s)
+
+
+def txt(value: Any, size: float = T.FS_BODY, *, color: str | None = None, bold: bool = False, weight=None,
+        align: ft.TextAlign | None = None, expand: bool | int | None = None, max_lines: int | None = None,
+        selectable: bool = False, no_wrap: bool = False, key: str | None = None) -> ft.Text:
+    """文字。`txt("投入", T.FS_SUB, color=T.SUB)`、`txt(no, T.FS_NO, bold=True)`。color を省くと T.TEXT。
+
+    色の既定引数は None にして呼んだ時点の T を読む（テーマの切り替え。theme.py の冒頭）。"""
+    from .i18n import tr
+
+    return ft.Text("" if value is None else tr(str(value)), size=size, color=color or T.TEXT,
+                   weight=weight or (ft.FontWeight.BOLD if bold else None), text_align=align or ft.TextAlign.START,
+                   expand=expand, max_lines=max_lines, overflow=ft.TextOverflow.ELLIPSIS if max_lines else None,
+                   selectable=selectable, no_wrap=no_wrap, key=key)
+
+
+def genpin_no(no: str, size: float = T.FS_BODY + 1, *, bold: bool = True, color: str | None = None,
+              key: str | None = None) -> ft.Text:
+    """現品票番号（全体を同じ大きさ・太さで1つの文字列として出す。下4桁だけ大きくしない）。"""
+    return txt(no, size, bold=bold, color=color, key=key, no_wrap=True)
+
+
+def label_value(label: str, value: Any, *, size: float = T.FS_BODY, bold: bool = False, sub: str | None = None,
+                value_color: str | None = None, spacing: int = 0) -> ft.Column:
+    """ラベル＋値の縦並び（作業画面の左の欄）。`label_value("品名", "成形品", sub="SEMI-2030")`。
+
+    value に Control を渡すとそのまま値の位置に置く。sub は値の下の補助（品目コードなど）。
+    """
+    ctrls: list[ft.Control] = [txt(label, T.FS_SMALL, color=T.SUB)]
+    ctrls.append(value if isinstance(value, ft.Control) else txt(value, size, bold=bold, color=value_color))
+    if sub:
+        ctrls.append(txt(sub, T.FS_SMALL, color=T.SUB))
+    return ft.Column(ctrls, spacing=spacing, tight=True)
+
+
+def qty_line(label: str, value: Any, unit: str = "", *, big: bool = False, color: str | None = None) -> ft.Row:
+    """「投入   496 個」の横1行（左にラベル、右寄せで数と単位）。big で残りなどを大きく。"""
+    return ft.Row([
+        txt(label, T.FS_SUB, color=T.SUB, expand=True),
+        txt(value if isinstance(value, str) else fmt_qty(value), 26 if big else 18, bold=big, color=color),
+        txt(unit, T.FS_SMALL, color=T.SUB),
+    ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.END)
+
+
+def section_title(text: str, *, size: float = T.FS_H2, trailing: ft.Control | None = None) -> ft.Control:
+    """見出し（左に主操作色の細い棒。テーマの SECTION_BAR が False なら棒なし）。trailing に右端の部品を置ける。"""
+    row = ([ft.Container(width=4, height=size + 2, bgcolor=T.PRIMARY, border_radius=2)] if T.SECTION_BAR else []) \
+        + [txt(text, size, bold=True, expand=True, color=T.PRIMARY_DARK if is_smartcraft() else None)]
+    if trailing:
+        row.append(trailing)
+    return ft.Row(row, spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+
+# ---------------------------------------------------------------------------
+# ボタン
+# ---------------------------------------------------------------------------
+def button(text: str, on_click: Handler = None, *, kind: str = "outline", disabled: bool = False,
+           height: float = T.BTN_H, width: float | None = None, expand: bool | int | None = None,
+           sub: str | None = None, icon: str | None = None, size: float | None = None,
+           selected: bool = False, key: str | None = None, tooltip: str | None = None,
+           action: Any = None) -> ft.Container:
+    """ボタン。kind: "primary"（主操作色の塗り）/ "outline"（白地に枠）/ "text"（枠なし）/ "danger"（赤の枠。テーマの DANGER_FILLED なら赤の塗り）。
+
+    - 主ボタンは高さ 60（primary_button）、その他は 52 以上。
+    - disabled=True で灰色の面になり押せない。sub は2行目の小さな補足（例「部材 あと2点」）。
+    - selected=True の outline は主操作色の太い枠と淡い地（選択中の候補）。
+    - on_click は引数なしの関数か async 関数。処理中の2度押しは無視する。
+    - action に ft.PickFiles(...) などの ClientAction を渡すと、押した操作の中でブラウザ側が実行する
+      （ファイル選択はユーザー操作の中でしか開けないため。設定画面のインポートで使用）。
+    """
+    if action is not None and on_click is None and not disabled:
+        on_click = lambda: None  # noqa: E731  (押せる見た目にするため)
+    shadow = None
+    if disabled:
+        bg, fg, border = T.DISABLED_BG, T.FAINT, None
+    elif kind == "primary":
+        bg, fg, border = T.PRIMARY, "#ffffff", None
+        shadow = T.SHADOW_BTN
+    elif kind == "danger" and T.DANGER_FILLED:
+        bg, fg, border = T.RED, "#ffffff", None
+    elif kind == "danger" and T.DANGER_TINT:
+        bg, fg, border = T.RED_BG, T.RED, T.border_all(f"{T.RED},0.25")
+    elif kind == "danger":
+        bg, fg, border = T.SURFACE, T.RED, T.border_all(T.RED, 1.5)
+    elif kind == "text":
+        bg, fg, border = None, T.PRIMARY, None
+    elif selected:
+        bg, fg, border = T.SELECTED_BG, T.PRIMARY_DARK, T.border_all(T.PRIMARY, 2.5)
+    else:
+        bg, fg, border = T.SURFACE, T.BTN_FG or T.TEXT, T.border_all(T.LINE_STRONG, 1)
+    fs = size or (T.FS_H2 if kind == "primary" and height >= T.BTN_H_MAIN else T.FS_BODY + 1)
+    label: list[ft.Control] = []
+    if icon:
+        label.append(ft.Icon(icon, color=fg, size=fs + 4))
+    lines: list[ft.Control] = [txt(text, fs, color=fg, bold=True, align=ft.TextAlign.CENTER)]
+    if sub:
+        lines.append(txt(sub, T.FS_SMALL - 1, color=fg, align=ft.TextAlign.CENTER))
+    label.append(ft.Column(lines, spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER))
+    return ft.Container(
+        content=ft.Row(label, spacing=8, alignment=ft.MainAxisAlignment.CENTER, tight=True),
+        height=height, width=width, expand=expand, bgcolor=bg, border=border, border_radius=T.BTN_RADIUS or T.RADIUS,
+        alignment=ft.Alignment.CENTER, padding=ft.Padding.symmetric(horizontal=14), shadow=shadow,
+        on_click=None if disabled or on_click is None else _guarded(on_click),
+        ink=not disabled and on_click is not None, key=key, tooltip=tooltip,
+        action=None if disabled else action,
+    )
+
+
+def primary_button(text: str, on_click: Handler = None, **kw) -> ft.Container:
+    """主ボタン（主操作色の塗り、高さ 60）。`primary_button("開始", self.kaishi, disabled=not ok)`。"""
+    kw.setdefault("height", T.BTN_H_MAIN)
+    return button(text, on_click, kind="primary", **kw)
+
+
+def outline_button(text: str, on_click: Handler = None, **kw) -> ft.Container:
+    """枠ボタン（白地に1pxの枠、高さ 52）。`outline_button("中断", self.chuudan)`。"""
+    return button(text, on_click, kind="outline", **kw)
+
+
+def icon_button(icon: str, on_click: Handler = None, *, tooltip: str | None = None, size: float = 24,
+                color: str | None = None, box: float = 44, key: str | None = None) -> ft.Container:
+    """記号だけの小さなボタン（上部バーの折りたたみ等）。"""
+    return ft.Container(ft.Icon(icon, size=size, color=color or T.TEXT), width=box, height=box, alignment=ft.Alignment.CENTER,
+                        border_radius=T.RADIUS, on_click=None if on_click is None else _guarded(on_click), ink=True,
+                        tooltip=tooltip, key=key)
+
+
+# ---------------------------------------------------------------------------
+# 入力
+# ---------------------------------------------------------------------------
+def text_input(value: str = "", *, hint: str = "", on_change: Callable[[str], Any] | None = None,
+               on_submit: Callable[[str], Any] | None = None, width: float | None = None,
+               expand: bool | int | None = None, size: float = T.FS_BODY + 2, autofocus: bool = False,
+               keyboard: ft.KeyboardType = ft.KeyboardType.TEXT, key: str | None = None) -> ft.TextField:
+    """1行の入力欄（枠つき、高さ 52 前後）。on_change / on_submit は入力値（str）を受ける。"""
+    tf = ft.TextField(
+        value=value, hint_text=_tr(hint), text_size=size, width=width, expand=expand, autofocus=autofocus,
+        keyboard_type=keyboard, border_color=T.FIELD_LINE or T.LINE_STRONG, focused_border_color=T.PRIMARY,
+        focused_border_width=2,
+        border_radius=T.FIELD_RADIUS or T.RADIUS, content_padding=ft.Padding.symmetric(horizontal=14, vertical=14),
+        key=key,
+        bgcolor=T.SURFACE, cursor_color=T.PRIMARY,
+    )
+    if on_change:
+        async def _ch(e):
+            try:
+                await call(on_change, tf.value or "")
+            except Exception as ex:  # noqa: BLE001
+                report_exception(ex, "text_input.on_change")
+        tf.on_change = _ch
+    if on_submit:
+        async def _sb(e):
+            try:
+                await call(on_submit, tf.value or "")
+            except Exception as ex:  # noqa: BLE001
+                report_exception(ex, "text_input.on_submit")
+        tf.on_submit = _sb
+    return tf
+
+
+class ScanField:
+    """スキャン欄（見える入力欄。Enter で確定）。バーコードリーダーはキーボード入力として届く前提。
+
+        self.scan = ScanField(ctx, "部材の現品票をスキャン", on_scan=self.on_scan, candidates=self.kouho)
+        layout.controls.append(self.scan.control)
+        await self.scan.focus()
+
+    - on_scan(value: str) は引数1つの関数か async 関数。確定すると欄を空にしてフォーカスを戻す。
+    - candidates は async 関数で、[{'value','label','sub'}] を返す。ctx.demo_mode が True のときだけ
+      欄の右に「一覧」ボタンを出し、押すと一覧から選べる（選んだ値で on_scan を呼ぶ）。
+    - result_line に直前の結果を1行出す（set_result で設定）。
+    """
+
+    def __init__(self, ctx, hint: str, on_scan: Callable[[str], Any], *,
+                 candidates: Callable[[], Awaitable[list[dict]]] | None = None, autofocus: bool = True,
+                 key: str = "scan"):
+        self.ctx = ctx
+        self.on_scan = on_scan
+        self.candidates = candidates
+        self._busy = False
+        self.field = ft.TextField(
+            hint_text=_tr(hint), text_size=T.FS_BODY + 2, expand=True, autofocus=autofocus, key=key,
+            prefix_icon=ft.Icons.QR_CODE_SCANNER, border_color=T.PRIMARY, focused_border_color=T.PRIMARY,
+            border_width=1.5, focused_border_width=2.5, border_radius=T.FIELD_RADIUS or T.RADIUS, bgcolor=T.SURFACE,
+            content_padding=ft.Padding.symmetric(horizontal=12, vertical=16), cursor_color=T.PRIMARY,
+            on_submit=self._submit, hint_style=ft.TextStyle(color=T.SUB),
+        )
+        row: list[ft.Control] = [self.field]
+        if ctx.demo_mode and candidates is not None:
+            row.append(button("一覧", self._open_candidates, width=104, height=56, key=f"{key}_kouho",
+                              icon=ft.Icons.FORMAT_LIST_BULLETED))
+        self.control = ft.Row(row, spacing=T.GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    async def _submit(self, e=None):
+        v = (self.field.value or "").strip()
+        self.field.value = ""
+        self.field.update()
+        if v and not self._busy:
+            self._busy = True
+            try:
+                await call(self.on_scan, v)
+            except Exception as ex:  # noqa: BLE001
+                report_exception(ex, "ScanField.on_scan")
+            finally:
+                self._busy = False
+        await self.focus()
+
+    async def focus(self):
+        """欄にフォーカスを戻す（ダイアログを閉じた後など）。"""
+        try:
+            await self.field.focus()
+        except Exception:  # noqa: BLE001  (画面から外れた後など)
+            pass
+
+    async def _open_candidates(self):
+        try:
+            items = await self.candidates() if self.candidates else []
+        except Exception as ex:  # noqa: BLE001
+            self.ctx.notify(f"一覧を取得できません：{ex}", "error")
+            return
+
+        async def chosen(v):
+            await call(self.on_scan, v)
+            await self.focus()
+
+        choice_dialog(self.ctx, "一覧から選ぶ（スキャンの代わり）", items, chosen,
+                      empty_text="この場面で読めるものはありません")
+
+
+class Tenkey:
+    """テンキー（7 8 9 / 4 5 6 / 1 2 3 / クリア 0 ⌫）。数量の入力値 28〜40px の表示欄と組で使う。
+
+        self.tk = Tenkey(on_key=self.key)       # key は "0".."9" / "C"（クリア）/ "BS"（1字消す）/ "."
+        col.controls.append(self.tk.control)
+
+    小数を使う品目なら decimal=True で「クリア」の代わりに「.」を出し、クリアは下段の外に置く。
+    """
+
+    def __init__(self, on_key: Callable[[str], Any], *, key_w: float = 96, key_h: float = 62, decimal: bool = False):
+        def k(label: str, code: str, icon: str | None = None):
+            content = ft.Icon(icon, size=28, color=T.TEXT) if icon else txt(label, T.FS_KEY if len(label) == 1 else 18,
+                                                                          bold=True, align=ft.TextAlign.CENTER)
+            return ft.Container(content, width=key_w, height=key_h, alignment=ft.Alignment.CENTER,
+                                border=T.border_all(T.LINE_STRONG), border_radius=T.RADIUS + 2, bgcolor=T.SURFACE,
+                                shadow=T.SHADOW_BAR, on_click=lambda e, c=code: _fire(c), ink=True, key=f"tk_{code}")
+
+        def _fire(c):
+            spawn(on_key, c)
+
+        last = [k(".", ".") if decimal else k("クリア", "C"), k("0", "0"), k("", "BS", ft.Icons.BACKSPACE_OUTLINED)]
+        rows = [[k(str(n), str(n)) for n in r] for r in ((7, 8, 9), (4, 5, 6), (1, 2, 3))] + [last]
+        self.control = ft.Container(ft.Column([ft.Row(r, spacing=T.GAP) for r in rows], spacing=T.GAP, tight=True),
+                                    width=3 * key_w + 2 * T.GAP)
+
+    @staticmethod
+    def apply(current: str, key: str, max_len: int = 9) -> str:
+        """キーを入力中の文字列に適用した結果を返す（"" は空欄）。"""
+        if key == "C":
+            return ""
+        if key == "BS":
+            return current[:-1]
+        if key == "." and ("." in current):
+            return current
+        if len(current) >= max_len:
+            return current
+        if current == "0" and key != ".":
+            return key
+        return current + key
+
+
+# ---------------------------------------------------------------------------
+# 一覧
+# ---------------------------------------------------------------------------
+def list_row(title: Any, *, leading: ft.Control | None = None, subtitle: str | None = None,
+             trailing: Any = None, on_click: Handler = None, selected: bool = False, height: float = T.ROW_H,
+             below: ft.Control | None = None, key: str | None = None, padding_h: float = 4) -> ft.Container:
+    """行リストの1行（下に1pxの罫線、高さ 52 以上）。
+
+    `list_row("めっき材", leading=ok_icon, subtitle="PL-MAT-11", trailing="2.48 / 2.48 kg")`
+    selected=True で左に主操作色の棒と薄い地。below に行の下の補足（橙の文言など）を置ける。
+    """
+    main: list[ft.Control] = [title if isinstance(title, ft.Control) else txt(title, T.FS_BODY)]
+    if subtitle:
+        main.append(txt(subtitle, T.FS_SMALL, color=T.SUB))
+    if below is not None:
+        main.append(below)
+    row: list[ft.Control] = []
+    if leading is not None:
+        row.append(leading)
+    row.append(ft.Column(main, spacing=0, expand=True, tight=True))
+    if trailing is not None:
+        row.append(trailing if isinstance(trailing, ft.Control) else txt(trailing, T.FS_BODY))
+    return ft.Container(
+        ft.Row(row, spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        padding=ft.Padding.only(left=padding_h + (8 if selected else 0), right=padding_h, top=6, bottom=6),
+        border=ft.Border.only(bottom=ft.BorderSide(1, T.LINE),
+                              left=ft.BorderSide(4, T.PRIMARY) if selected else None),
+        bgcolor=T.SELECTED_BG if selected else None, height=None, key=key,
+        min_height=height,
+        on_click=None if on_click is None else _guarded(on_click), ink=on_click is not None,
+    )
+
+
+def _table_head(row: ft.Row) -> ft.Container:
+    """表の見出し行。テーマの HEAD_LINE があれば下に罫線（そのとき角丸は付けない：片側の枠と角丸は同じ Container に置けない）。"""
+    line = T.HEAD_LINE
+    return ft.Container(row, padding=ft.Padding.symmetric(horizontal=8, vertical=10), bgcolor=T.HEAD_BG,
+                        border=T.border_bottom(line) if line else None,
+                        border_radius=None if line else T.HEAD_RADIUS)
+
+
+class Table:
+    """表（見出し行＋データ行。行の高さ 52 以上、区切りは1pxの罫線）。
+
+        t = Table([("現品票番号", 200), ("品名", 2), ("数量", 80, "right")], on_row_click=self.open_row)
+        t.set_rows([[no_ctrl, "成形品", "500"], ...], keys=["JP1-...", ...])
+        col.controls.append(t.control)
+
+    列：(見出し, 幅) — 幅が 10 未満の整数なら expand の比率、それ以外は px。3つ目に "right" / "center"。
+    セルは str か Control。on_row_click(key) は行の key（set_rows の keys。省略時は行番号）を受ける。
+    """
+
+    def __init__(self, columns: Sequence[tuple], *, on_row_click: Callable[[Any], Any] | None = None,
+                 row_height: float = T.ROW_H, header_size: float = T.FS_SMALL, scroll: bool = True):
+        self.columns = columns
+        self.on_row_click = on_row_click
+        self.row_height = row_height
+        self.body = ft.Column(spacing=0, scroll=ft.ScrollMode.AUTO if scroll else None, expand=scroll)
+        header = _table_head(ft.Row([self._cell(txt(c[0], header_size, color=T.SUB, bold=True), c) for c in columns],
+                                    spacing=12))
+        self.control = ft.Column([header, self.body], spacing=0, expand=scroll)
+
+    @staticmethod
+    def _cell(ctrl: ft.Control, col: tuple) -> ft.Control:
+        w = col[1] if len(col) > 1 else 1
+        align = col[2] if len(col) > 2 else "left"
+        a = {"right": ft.Alignment.CENTER_RIGHT, "center": ft.Alignment.CENTER}.get(align, ft.Alignment.CENTER_LEFT)
+        if isinstance(w, int) and w < 10:
+            return ft.Container(ctrl, expand=w, alignment=a)
+        return ft.Container(ctrl, width=w, alignment=a)
+
+    def set_rows(self, rows: Iterable[Sequence[Any]], keys: Sequence[Any] | None = None,
+                 empty_text: str = "ありません") -> None:
+        """行を入れ替える（update は呼び出し側で）。"""
+        rows = list(rows)
+        self.body.controls.clear()
+        if not rows:
+            self.body.controls.append(ft.Container(txt(empty_text, T.FS_BODY, color=T.SUB),
+                                                   padding=ft.Padding.symmetric(horizontal=8, vertical=18)))
+        for i, r in enumerate(rows):
+            k = keys[i] if keys else i
+            cells = [self._cell(c if isinstance(c, ft.Control) else txt(c, T.FS_BODY), col)
+                     for c, col in zip(r, self.columns)]
+            handler = None
+            if self.on_row_click:
+                handler = _guarded(lambda kk=k: self.on_row_click(kk))
+            self.body.controls.append(ft.Container(
+                ft.Row(cells, spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                padding=ft.Padding.symmetric(horizontal=8, vertical=4), border=T.border_bottom(),
+                min_height=self.row_height, on_click=handler,
+                ink=handler is not None, key=f"row_{k}"))
+
+
+class SelTable:
+    """選択中の行に印を付ける表（Table と同じ見た目に、選択の印＝左の主操作色の棒と薄い地を足したもの）。
+    在庫照会・マスタ参照で使う。
+
+        t = SelTable([("現品票番号", 200), ("品名", 2), ("数量", 80, "right")], on_click=self.pick, key="lot")
+        t.set_rows(rows, keys=[...], selected=self.sel, foot=[...])   # foot は合計行（任意）
+
+    列：(見出し, 幅[, "right"/"center"]) — 幅が 10 未満の整数なら expand の比率、それ以外は px。
+    on_click(key) は行の key（keys 省略時は行番号）を受ける。例外は report_exception に回す。
+    """
+
+    def __init__(self, columns: Sequence[tuple], on_click: Callable[[Any], Any] | None = None, *,
+                 scroll: bool = True, key: str = "t"):
+        self.columns = columns
+        self.on_click = on_click
+        self.key = key
+        self.body = ft.Column(spacing=0, scroll=ft.ScrollMode.AUTO if scroll else None, expand=scroll)
+        head = _table_head(ft.Row([self._cell(txt(c[0], T.FS_SMALL, color=T.SUB, bold=True), c) for c in columns],
+                                  spacing=12))
+        self.control = ft.Column([head, self.body], spacing=0, expand=scroll)
+
+    @staticmethod
+    def _cell(ctrl, col):
+        w = col[1] if len(col) > 1 else 1
+        a = {"right": ft.Alignment.CENTER_RIGHT, "center": ft.Alignment.CENTER}.get(col[2] if len(col) > 2 else "",
+                                                                                   ft.Alignment.CENTER_LEFT)
+        if isinstance(w, int) and w < 10:
+            return ft.Container(ctrl, expand=w, alignment=a)
+        return ft.Container(ctrl, width=w, alignment=a)
+
+    def set_rows(self, rows, keys=None, selected=None, empty_text="ありません", foot: Sequence | None = None):
+        """行を入れ替える（update は呼び出し側で）。selected の key の行に印を付ける。"""
+        rows = list(rows)
+        keys = list(keys) if keys is not None else list(range(len(rows)))
+        self.body.controls.clear()
+        if not rows:
+            self.body.controls.append(ft.Container(txt(empty_text, T.FS_BODY, color=T.SUB),
+                                                   padding=ft.Padding.symmetric(horizontal=8, vertical=18)))
+        for i, (r, k) in enumerate(zip(rows, keys)):
+            sel = selected is not None and k == selected
+            cells = [self._cell(c if isinstance(c, ft.Control) else txt(c, T.FS_BODY), col)
+                     for c, col in zip(r, self.columns)]
+            self.body.controls.append(ft.Container(
+                ft.Row(cells, spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                padding=ft.Padding.only(left=4 if sel else 8, right=8, top=4, bottom=4),
+                border=ft.Border.only(bottom=ft.BorderSide(1, T.LINE),
+                                      left=ft.BorderSide(4, T.PRIMARY) if sel else None),
+                bgcolor=T.SELECTED_BG if sel else None, min_height=T.ROW_H,
+                on_click=(lambda e, kk=k: spawn(self.on_click, kk)) if self.on_click else None,
+                ink=self.on_click is not None, key=f"{self.key}_{i}"))
+        if foot:
+            cells = [self._cell(c if isinstance(c, ft.Control) else txt(c, T.FS_BODY, bold=True), col)
+                     for c, col in zip(foot, self.columns)]
+            self.body.controls.append(ft.Container(ft.Row(cells, spacing=12), border=T.border_top(T.LINE_STRONG),
+                                                   padding=ft.Padding.symmetric(horizontal=8, vertical=12)))
+        return self
+
+
+def tabs(items: Sequence[tuple[str, Any]], selected: int, on_select: Callable[[int], Any]) -> ft.Control:
+    """タブ（文字＋件数の小札。選択中は主操作色の文字と下に3pxの棒）。items=[("着手できる", 4), ("作業中", 1)]。
+    LAYOUT="smartcraft" では丸い切替（淡い地の上に並べ、選択中は白い丸が浮く）。押せる部品の key はどちらも tab_<i>。"""
+    if is_smartcraft():
+        pills = []
+        for i, (label, count) in enumerate(items):
+            sel = i == selected
+            row = [txt(label, T.FS_BODY, bold=True, color=T.PRIMARY_DARK if sel else T.SUB, no_wrap=True)]
+            if count is not None and count != "":
+                row.append(ft.Container(txt(count, T.FS_SMALL, bold=True, color="#ffffff" if sel else T.SUB),
+                                        bgcolor=T.PRIMARY if sel else T.DISABLED_BG, border_radius=999,
+                                        padding=ft.Padding.symmetric(horizontal=8, vertical=1)))
+            pills.append(ft.Container(
+                ft.Row(row, spacing=8, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                height=42, padding=ft.Padding.symmetric(horizontal=18), border_radius=999,
+                bgcolor=T.SURFACE if sel else None, shadow=T.SHADOW_BAR if sel else None,
+                on_click=_guarded(lambda ii=i: on_select(ii)), ink=True, key=f"tab_{i}"))
+        return ft.Row([ft.Container(ft.Row(pills, spacing=4, tight=True), bgcolor=T.PANEL_BG, border_radius=999,
+                                    border=T.border_all(), padding=4)])
+    ctrls = []
+    for i, (label, count) in enumerate(items):
+        sel = i == selected
+        row: list[ft.Control] = [txt(label, T.FS_BODY + 1, bold=sel, color=T.TAB_SEL_TEXT if sel else T.SUB)]
+        if count is not None and count != "":
+            row.append(ft.Container(txt(count, T.FS_SMALL, bold=True, color="#ffffff" if sel else T.SUB),
+                                    bgcolor=T.PRIMARY if sel else T.DISABLED_BG, border_radius=10,
+                                    padding=ft.Padding.symmetric(horizontal=8, vertical=1)))
+        ctrls.append(ft.Container(
+            ft.Row(row, spacing=8, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            padding=ft.Padding.symmetric(horizontal=18, vertical=12),
+            border=ft.Border.only(bottom=ft.BorderSide(3, T.PRIMARY if sel else "#00000000")),
+            on_click=_guarded(lambda ii=i: on_select(ii)), ink=True, key=f"tab_{i}"))
+    return ft.Container(ft.Row(ctrls, spacing=0), border=T.border_bottom())
+
+
+def filter_bar(fields: Sequence[dict], *, on_clear: Handler = None, clear_disabled: bool = False) -> ft.Control:
+    """絞り込みの帯。fields=[{"key", "label", "value"（今の値の表示。未指定は「すべて」）, "active", "on_click"}]。
+
+    標準・SmartHR風：「所有法人：すべて」の形のボタンを横に並べる（選んでいる条件は選択中の枠）。
+    LAYOUT="fiori"：SAP Fiori のフィルターバー（ラベルを上に置いた値の欄＋値の候補の記号。条件は選ぶとすぐ効く）。
+    LAYOUT="smartcraft"：枠線の上にラベルが浮く欄を横に並べる（選ぶとすぐ効く。検索ボタンなし）。
+    どれも押せる部品の key は f_<key>、クリアは f_clear。"""
+    if is_smartcraft():
+        cells: list[ft.Control] = []
+        for f in fields:
+            cells.append(float_field(f["label"], f.get("value") or "すべて", f["on_click"], active=bool(f.get("active")),
+                                     key=f"f_{f['key']}", expand=1))
+        cells.append(button("条件をクリア", on_clear, kind="text", disabled=clear_disabled, width=140,
+                            height=T.BTN_H - 6, key="f_clear"))
+        return ft.Row(cells, spacing=14, vertical_alignment=ft.CrossAxisAlignment.END)
+    fiori = T.LAYOUT == "fiori"
+    ctrls: list[ft.Control] = []
+    for f in fields:
+        shown = f.get("value") or "すべて"
+        if not fiori:
+            ctrls.append(button(f"{f['label']}：{shown}", f["on_click"], selected=bool(f.get("active")),
+                                icon=ft.Icons.FILTER_LIST, size=T.FS_BODY, expand=1, key=f"f_{f['key']}"))
+            continue
+        on = bool(f.get("active"))
+        field = ft.Container(
+            ft.Row([txt(shown, T.FS_BODY, color=T.TEXT if on else T.SUB, bold=on, max_lines=1, expand=True),
+                    ft.Icon(ft.Icons.EXPAND_MORE, size=22, color=T.PRIMARY_DARK)],
+                   spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            height=T.BTN_H - 8, bgcolor=T.SURFACE, border=T.border_all(T.FIELD_LINE or T.LINE_STRONG),
+            border_radius=4, padding=ft.Padding.only(left=12, right=8),
+            on_click=_guarded(f["on_click"]), ink=True, key=f"f_{f['key']}")
+        ctrls.append(filter_field(f["label"], field, expand=1))
+    clear = button("条件をクリア" if not fiori else "クリア", on_clear, kind="text", disabled=clear_disabled,
+                   width=130 if not fiori else 100, height=T.BTN_H if not fiori else T.BTN_H - 8, key="f_clear")
+    if not fiori:
+        return ft.Row(ctrls + [clear], spacing=T.GAP)
+    return ft.Container(ft.Row(ctrls + [clear], spacing=16, vertical_alignment=ft.CrossAxisAlignment.END),
+                        padding=ft.Padding.only(bottom=6))
+
+
+# ---------------------------------------------------------------------------
+# SAP Fiori の型（T.LAYOUT == "fiori" のときに画面が使う。docs/ui-patterns/styles/S2_fiori.md）
+#
+# 画面は `if C.is_fiori():` で組み方を分け、Fiori 側はここの部品だけで組む（標準・SmartHR風の組み方には触らない）。
+# 一覧＋詳細の画面は fcl（Flexible Column Layout）：左の列＝list_toolbar＋表、右の列＝column_page(header=object_header,
+# body=obj_section の並び, footer=footer_bar)。fcl を返す画面はモジュールに FIORI_SURFACE = True を置く
+# （シェルが白いカードに載せない。列がそれぞれ白い面になる）。
+# ---------------------------------------------------------------------------
+def is_fiori() -> bool:
+    """今のテーマが SAP Fiori風の組み方か。"""
+    return T.LAYOUT == "fiori"
+
+
+def column_page(body: ft.Control, *, header: ft.Control | None = None, footer: ft.Control | None = None,
+                scroll: bool = True, padding: float = 16, key: str | None = None) -> ft.Control:
+    """1つの列（または1枚のページ）：上に見出し（object_header など）、中身（縦に送れる）、下にフッター（footer_bar）。"""
+    parts: list[ft.Control] = []
+    if header is not None:
+        parts.append(header)
+    inner = body if not scroll else ft.Column([body], scroll=ft.ScrollMode.AUTO, expand=True,
+                                               horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+    parts.append(ft.Container(inner, expand=True, padding=padding))
+    if footer is not None:
+        parts.append(footer)
+    return ft.Column(parts, spacing=0, expand=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, key=key)
+
+
+FCL_2COL_MIN_W = 1280   # これより狭い画面では、一覧と詳細の2列をやめて詳細を全幅にする（Fiori の FCL：tablet では列を減らす）
+FCL_3COL_MIN_W = 1440   # これより狭い画面では、3列を2列にする（いちばん左の列を畳む）
+
+
+def fcl_wide(ctx, min_w: int = FCL_2COL_MIN_W) -> bool:
+    """今の画面の幅で、その数の列を並べられるか（描くときの幅で決める。幅を変えたら次に描き直すときに効く）。"""
+    return (getattr(ctx.page, "width", None) or 1280) >= min_w
+
+
+def fcl(begin: ft.Control, mid: ft.Control | None = None, *, end: ft.Control | None = None,
+        ratio: Sequence[int] = (4, 6)) -> ft.Control:
+    """Flexible Column Layout：列をそれぞれ白い面にして横に並べる（begin＝一覧、mid＝詳細、end＝さらに詳細）。
+    mid を省くと begin だけを全幅に。ratio は expand の比（列の数に合わせて2つか3つ）。
+    戻り値には data={"fcl": True} の印が付く（fiori_page が自分で面を持つ中身として扱う）。"""
+    cols = [c for c in (begin, mid, end) if c is not None]
+    ratio = list(ratio) + [ratio[-1]] * (len(cols) - len(ratio))
+    return ft.Row([ft.Container(c, expand=r, bgcolor=T.SURFACE, border_radius=T.RADIUS_CARD, shadow=T.SHADOW_CARD,
+                                clip_behavior=ft.ClipBehavior.HARD_EDGE)
+                   for c, r in zip(cols, ratio)],
+                  spacing=12, expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH, data={"fcl": True})
+
+
+def list_column(title: str, count: Any, body: ft.Control, *, filt: ft.Control | None = None,
+                head: Sequence[ft.Control] | None = None, actions: Sequence[ft.Control] | None = None,
+                footer: ft.Control | None = None) -> ft.Control:
+    """一覧の列（fcl の begin）：絞り込み（filt）＋表のツールバー「題（件数）」と操作＋head（スキャン欄など）＋一覧（伸びる）。
+    footer を渡すと列の下にフッター（選んだ行への操作など）。"""
+    parts: list[ft.Control] = ([filt] if filt is not None else []) + [list_toolbar(title, count, actions=actions)]
+    parts += list(head or [])
+    parts.append(ft.Container(body, expand=True))
+    inner = ft.Container(ft.Column(parts, spacing=10, expand=True), padding=16, expand=True)
+    if footer is None:
+        return inner
+    return ft.Column([inner, footer], spacing=0, expand=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+
+
+def select_list(items: Sequence[dict], selected: Any, on_select: Callable[[Any], Any], *, key: str) -> ft.Control:
+    """列いっぱいの選択リスト（一覧の列で、選ぶと右の列に詳細を出すもの）。
+    items=[{"value", "label", "sub"?, "color"?}]。行の key は f"{key}_{i}"。"""
+    rows = [list_row(txt(it["label"], T.FS_BODY, bold=it["value"] == selected, color=it.get("color")),
+                     subtitle=it.get("sub"), selected=it["value"] == selected,
+                     on_click=lambda v=it["value"]: on_select(v), key=f"{key}_{i}")
+            for i, it in enumerate(items)]
+    return ft.Column(rows or [empty_state("ありません")], spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)
+
+
+def object_page(header: ft.Control, sections: Sequence[ft.Control], *, footer: ft.Control | None = None,
+                top: Sequence[ft.Control] | None = None) -> ft.Control:
+    """詳細の列（Object page）：見出し（object_header）、セクション（obj_section）の並び、フッター（footer_bar）。
+    top はセクションの前に置くもの（次にすること・エラーの面など）。"""
+    return column_page(ft.Column(list(top or []) + list(sections), spacing=24, tight=True), header=header, footer=footer)
+
+
+def empty_page(text: str, *, hint: str | None = None) -> ft.Control:
+    """何も選んでいない詳細の列：空の表示（text）と、次にすること（hint。案内が入のときだけ見える）。"""
+    return column_page(ft.Column([empty_state(text)] + ([next_step(hint)] if hint else []), tight=True))
+
+
+def filter_field(label: str, control: ft.Control, *, expand: bool | int | None = None) -> ft.Control:
+    """ラベルを上に置いた絞り込み・入力の欄（フィルターバーの1項目。文字の入力欄などを入れる）。"""
+    return ft.Column([txt(label, T.FS_SMALL, color=T.SUB), control], spacing=4, tight=True, expand=expand)
+
+
+def fiori_page(body: ft.Control, *, tabs: ft.Control | None = None, own_surface: bool | None = None) -> ft.Control:
+    """FIORI_SURFACE の画面の外枠：上に白い帯（tabs。icon tab bar のほか、絞り込みや起点の見出しを載せてもよい）、
+    下に中身。中身が fcl なら列がそれぞれ白い面なのでそのまま、それ以外は白い面に載せる（own_surface で上書きできる）。"""
+    if own_surface is None:
+        own_surface = isinstance(getattr(body, "data", None), dict) and bool(body.data.get("fcl"))
+    parts: list[ft.Control] = []
+    if tabs is not None:
+        parts.append(ft.Container(tabs, bgcolor=T.SURFACE, border_radius=T.RADIUS_CARD, shadow=T.SHADOW_CARD,
+                                  padding=ft.Padding.only(left=12, right=12, top=4)))
+    parts.append(body if own_surface else ft.Container(body, expand=True, **T.card_style(padding=ft.Padding.all(18))))
+    return ft.Column(parts, spacing=12, expand=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+
+
+def _attr(label: str, value: Any) -> ft.Control:
+    v = value if isinstance(value, ft.Control) else txt("—" if value in (None, "") else value, T.FS_BODY, bold=True)
+    return ft.Column([txt(label, T.FS_SMALL, color=T.SUB), v], spacing=2, tight=True)
+
+
+def object_header(title: Any, *, sub: str | None = None, tags: Sequence[ft.Control] | None = None,
+                  attrs: Sequence[tuple[str, Any]] | None = None, actions: Sequence[ft.Control] | None = None,
+                  key: str | None = None) -> ft.Control:
+    """Object page の見出し：大きな表題（現品票番号・コードなど。Control も可）、その下に補足、状態の札（tags）、
+    要点の項目（attrs＝[(ラベル, 値)]。横に並べ、幅が足りなければ折り返す）。actions は表題の右（見出しのツールバー）。"""
+    t = title if isinstance(title, ft.Control) else txt(title, T.FS_H1, bold=True, key=key)
+    top: list[ft.Control] = [ft.Column([t] + ([txt(sub, T.FS_SUB, color=T.SUB)] if sub else []), spacing=0, tight=True)]
+    if actions:
+        top.append(ft.Row(list(actions), spacing=8, tight=True))
+    # 狭い列では操作を表題の下へ折り返す（表題を切らない）
+    rows: list[ft.Control] = [ft.Row(top, spacing=12, run_spacing=6, wrap=True,
+                                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                     vertical_alignment=ft.CrossAxisAlignment.START)]
+    if tags:
+        rows.append(ft.Row(list(tags), spacing=6, wrap=True))
+    if attrs:
+        rows.append(ft.Row([_attr(l, v) for l, v in attrs], spacing=32, run_spacing=10, wrap=True,
+                           vertical_alignment=ft.CrossAxisAlignment.START))
+    return ft.Container(ft.Column(rows, spacing=10, tight=True), bgcolor=T.SURFACE, border=T.border_bottom(),
+                        padding=ft.Padding.only(left=20, right=16, top=16, bottom=14))
+
+
+def obj_section(title: str, content: ft.Control | Sequence[ft.Control], *, count: Any = None,
+                actions: Sequence[ft.Control] | None = None, key: str | None = None,
+                expand: bool | int | None = None) -> ft.Control:
+    """Object page のセクション（題＋中身）。count を渡すと「題（件数）」（題の右に件数の札を別に置くときは count を省く）。
+    expand=True で縦に伸び、最後の中身（表など）が残りの高さを使う（column_page(scroll=False) の中で使う）。"""
+    head: list[ft.Control] = [txt(f"{_tr(title)}（{count}）" if count is not None else title, T.FS_BODY + 1, bold=True,
+                                  expand=True)]
+    if actions:
+        head.extend(actions)
+    body = list(content) if isinstance(content, (list, tuple)) else [content]
+    if expand and body:
+        body[-1] = ft.Container(body[-1], expand=True)
+    return ft.Column([ft.Row(head, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER), *body], spacing=10,
+                     tight=not expand, expand=expand, key=key)
+
+
+def list_toolbar(title: str, count: Any = None, *, actions: Sequence[ft.Control] | None = None) -> ft.Control:
+    """表のツールバー：左に「題（件数）」、右に表に効く操作（新規・絞り込みの切替など）。"""
+    row: list[ft.Control] = [txt(f"{_tr(title)}（{count}）" if count is not None else title, T.FS_BODY + 1, bold=True,
+                                 expand=True, max_lines=1)]
+    if actions:
+        row.extend(actions)
+    return ft.Container(ft.Row(row, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                        padding=ft.Padding.only(bottom=4))
+
+
+def footer_bar(actions: Sequence[ft.Control], *, lead: Sequence[ft.Control] | None = None,
+               layout: str = "row") -> ft.Control:
+    """フッターツールバー：終える操作（登録・確定・保存など）を右寄せで並べる。強調ボタン（primary）は右端に1つ。
+    lead は左に置くもの（選んでいる対象の表示など）。layout：
+      "row"＝1行（既定）／"wrap"＝狭い列でボタンが多いとき右寄せのまま折り返す／"stack"＝縦に積む（行の操作が多い Object page）。"""
+    if layout == "stack":
+        inner: ft.Control = ft.Column(list(lead or []) + list(actions), spacing=8, tight=True)
+    elif layout == "wrap":
+        inner = ft.Row(list(lead or []) + list(actions), spacing=8, run_spacing=8, wrap=True,
+                       alignment=ft.MainAxisAlignment.END, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+    else:
+        inner = ft.Row(list(lead or []) + [ft.Container(expand=True)] + list(actions), spacing=T.GAP,
+                       vertical_alignment=ft.CrossAxisAlignment.CENTER)
+    return ft.Container(inner, bgcolor=T.SURFACE, border=T.border_top(),
+                        padding=ft.Padding.symmetric(horizontal=16, vertical=10))
+
+
+# ---------------------------------------------------------------------------
+# SmartCraft の型（T.LAYOUT == "smartcraft" のときに画面が使う。docs/ui-patterns/styles/S6_smartcraft.md）
+#
+# 現場の作業を主役にし、状態を色付きの帯で、次に押すものを斜めの大ボタン1つで示す。画面は `if C.is_smartcraft():` で
+# 組み方を分け、SmartCraft 側はここの部品だけで組む（標準の組み方には触らない）。帯の色には必ず文字を添える。
+# ---------------------------------------------------------------------------
+def is_smartcraft() -> bool:
+    """今のテーマが SmartCraft風の組み方か。"""
+    return T.LAYOUT == "smartcraft"
+
+
+SLANT = 26   # 斜めの大ボタンの左辺の傾き（px）
+
+
+def slant_button(text: str, on_click: Handler = None, *, kind: str = "start", disabled: bool = False,
+                 width: float = 248, height: float = 64, sub: str | None = None, key: str | None = None) -> ft.Control:
+    """斜めの大ボタン（左辺が斜めの平行四辺形、24px の太字）。今いちばん押すものを1つだけ示す。
+    kind："start"（開始する・再開する。水色）／"finish"（終了する。濃紺）／"light"（白地に青の文字）。
+    disabled=True は灰色で押せない（理由は sub に1行で書く）。"""
+    import flet.canvas as cv
+
+    if disabled:
+        bg, fg = T.DISABLED_BG, T.FAINT
+    elif kind == "finish":
+        bg, fg = T.FINISH_BG, "#ffffff"
+    elif kind == "light":
+        bg, fg = T.SURFACE, T.PRIMARY_DARK
+    else:
+        bg, fg = T.START_BG, "#ffffff"
+    shape = cv.Path([cv.Path.MoveTo(SLANT, 0), cv.Path.LineTo(width, 0), cv.Path.LineTo(width, height),
+                     cv.Path.LineTo(0, height), cv.Path.Close()],
+                    paint=ft.Paint(color=bg, style=ft.PaintingStyle.FILL))
+    lines: list[ft.Control] = [txt(text, 24, bold=True, color=fg, align=ft.TextAlign.CENTER, no_wrap=True)]
+    if sub:
+        lines.append(txt(sub, T.FS_SMALL - 1, color=fg, align=ft.TextAlign.CENTER, no_wrap=True))
+    label = ft.Container(ft.Column(lines, spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+                         alignment=ft.Alignment.CENTER, padding=ft.Padding.only(left=SLANT // 2), width=width,
+                         height=height)
+    # ink=True：押せる部品として扱われ、文字の上でもクリックの形のカーソルになる（ink なしだと、シェルの SelectionArea の
+    # 中で文字の上だけ文字選択のカーソルになる）。波紋は透明にして、平行四辺形の外に四角い波紋を出さない。
+    live = not disabled and on_click is not None
+    return ft.Container(cv.Canvas(shapes=[shape], content=label, width=width, height=height), width=width,
+                        height=height, key=key, ink=live, ink_color="#00000000" if live else None,
+                        on_click=_guarded(on_click) if live else None)
+
+
+def sc_band(items: Sequence[tuple[str, Any]], *, action: ft.Control | None = None, height: float = 64,
+            key: str | None = None) -> ft.Control:
+    """要点の帯（主操作色の地に「小さなラベル＋太字の値」を横に並べ、右端に action＝斜めの大ボタンを帯の高さいっぱいに置く）。
+    items=[(ラベル, 値)]。値は str か Control（Control は T.SHELL_TEXT の文字で作って渡す）。"""
+    cells: list[ft.Control] = []
+    for label, value in items:
+        v = value if isinstance(value, ft.Control) else txt("—" if value in (None, "") else value, T.FS_BODY + 1,
+                                                             bold=True, color=T.SHELL_TEXT, max_lines=1)
+        cells.append(ft.Column([txt(label, T.FS_SMALL - 1, color=f"{T.SHELL_TEXT},0.82", no_wrap=True), v],
+                               spacing=0, tight=True))
+    row: list[ft.Control] = [ft.Container(ft.Row(cells, spacing=28, scroll=ft.ScrollMode.AUTO,
+                                                 vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                                          expand=True, padding=ft.Padding.only(left=20, right=12))]
+    if action is not None:
+        row.append(action)
+    return ft.Container(ft.Row(row, spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER), height=height,
+                        bgcolor=T.TOPBAR_BG, key=key)
+
+
+def band_colors(tone: str) -> tuple[str, str]:
+    """状態の帯の（地, 文字）。tone は state_card と同じ。"""
+    return {"run": (T.BAND_RUN, "#ffffff"), "pause": (T.BAND_PAUSE, T.BAND_PAUSE_TEXT),
+            "stop": (T.BAND_STOP, "#ffffff"), "info": (T.BAND_INFO, "#ffffff")}.get(tone, (T.SUB, "#ffffff"))
+
+
+def state_card(title: Any, body: ft.Control | Sequence[ft.Control], *, tone: str = "info", state: str | None = None,
+               on_click: Handler = None, width: float | None = None, height: float | None = None,
+               expand: bool | int | None = None, key: str | None = None, padding: float = 14) -> ft.Container:
+    """色付きの見出し帯のカード。帯の色が状態（tone："run" 稼働・作業中＝緑／"pause" 短い停止・中断＝黄／"stop" 長い停止・
+    滞留＝オレンジ赤（本体も淡く色づく）／"info" 情報＝青／"neutral" 灰）。state は帯の右の「● 作業中」の文字
+    （色だけで状態を示さないため、状態を表す tone には必ず添える）。"""
+    bg, fg = band_colors(tone)
+    head: list[ft.Control] = [title if isinstance(title, ft.Control) else
+                              txt(title, T.FS_BODY, bold=True, color=fg, expand=True, max_lines=1)]
+    if state:
+        head.append(ft.Row([ft.Icon(ft.Icons.CIRCLE, size=10, color=fg),
+                            txt(state, T.FS_SMALL, bold=True, color=fg, no_wrap=True)],
+                           spacing=4, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+    content = ft.Column(list(body), spacing=6, tight=True) if isinstance(body, (list, tuple)) else body
+    grow = height is not None   # 高さを決めたときだけ本体を伸ばす（スクロールの中の行に置くと高さが決まらないため）
+    return ft.Container(
+        ft.Column([ft.Container(ft.Row(head, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER), height=40,
+                                bgcolor=bg, padding=ft.Padding.symmetric(horizontal=14)),
+                   ft.Container(content, padding=padding, bgcolor=T.STOP_TINT if tone == "stop" else T.SURFACE,
+                                expand=grow)],
+                  spacing=0, tight=not grow, expand=grow),
+        width=width, height=height, expand=expand, bgcolor=T.SURFACE, border_radius=T.RADIUS_CARD,
+        shadow=T.SHADOW_CARD, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, key=key,
+        on_click=None if on_click is None else _guarded(on_click), ink=on_click is not None)
+
+
+def kv_row(label: str, value: Any, *, color: str | None = None, size: float = T.FS_BODY, bold: bool = True,
+           unit: str = "") -> ft.Row:
+    """ラベル左・値右の1行（状態カードの本体）。value は str・数・Control。"""
+    v = (ft.Container(value, expand=True, alignment=ft.Alignment.CENTER_RIGHT) if isinstance(value, ft.Control) else
+         txt(value if isinstance(value, str) else fmt_qty(value), size, bold=bold, color=color, max_lines=1,
+             expand=True, align=ft.TextAlign.END))
+    row: list[ft.Control] = [txt(label, T.FS_SUB, color=T.SUB, no_wrap=True), v]
+    if unit:
+        row.append(txt(unit, T.FS_SMALL, color=T.SUB))
+    return ft.Row(row, spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+
+def guide_band(text: str, *, key: str | None = None) -> ft.Control:
+    """緑の案内帯（「現品票をスキャンしてください。」）。スキャン欄の上に置く。"""
+    return ft.Container(ft.Row([ft.Icon(ft.Icons.QR_CODE_SCANNER, size=20, color="#ffffff"),
+                                txt(text, T.FS_BODY, bold=True, color="#ffffff", expand=True)],
+                               spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                        bgcolor=T.BAND_RUN, border_radius=T.RADIUS, key=key,
+                        padding=ft.Padding.symmetric(horizontal=14, vertical=10))
+
+
+def float_field(label: str, value: str, on_click: Handler, *, active: bool = False, key: str | None = None,
+                expand: bool | int | None = None, width: float | None = None) -> ft.Control:
+    """枠線の上にラベルが浮く選択の欄（ラベルが枠を切る形）。押すと on_click（候補を選ぶダイアログなど）。"""
+    box = ft.Container(
+        ft.Row([txt(value, T.FS_BODY, color=T.TEXT if active else T.SUB, bold=active, max_lines=1, expand=True),
+                ft.Icon(ft.Icons.ARROW_DROP_DOWN, size=26, color=T.PRIMARY_DARK if active else T.SUB)],
+               spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        height=T.BTN_H - 6, bgcolor=T.SELECTED_BG if active else T.SURFACE, margin=ft.Margin.only(top=9),
+        border=T.border_all(T.PRIMARY if active else (T.FIELD_LINE or T.LINE_STRONG), 2 if active else 1),
+        border_radius=T.FIELD_RADIUS or T.RADIUS, padding=ft.Padding.only(left=14, right=8),
+        on_click=_guarded(on_click), ink=True, key=key)
+    tag = ft.Container(txt(label, T.FS_SMALL - 1, color=T.PRIMARY_DARK if active else T.SUB, bold=True, no_wrap=True),
+                       bgcolor=T.SURFACE, padding=ft.Padding.symmetric(horizontal=4), left=10, top=0)
+    return ft.Stack([box, tag], expand=expand, width=width)
+
+
+# ---------------------------------------------------------------------------
+# 状態の表示
+# ---------------------------------------------------------------------------
+def split_message(message: str) -> tuple[str, str]:
+    """「何が起きたか。次にすること。」を（見出し, 本文）に分ける（最初の「。」まで）。"""
+    if "。" in message:
+        head, rest = message.split("。", 1)
+        return head, rest.strip()
+    return message, ""
+
+
+def message_panel(message: str, level: str = "ERROR", *, title: str | None = None,
+                  actions: Sequence[ft.Control] | None = None, big: bool = False) -> ft.Container:
+    """メッセージ面（色の付いた面はこれだけ）。level: "ERROR"（赤・止める）/ "WARN"（橙・続けられる）。
+
+    title を省くと message の最初の文を見出しにする。actions にボタンを並べられる（右寄せ）。
+    big=True は「着手できないとき」のように中央を置き換える大きさ。
+    """
+    err = (level or "ERROR").upper() != "WARN"
+    color, bg = (T.RED, T.RED_BG) if err else (T.ORANGE, T.ORANGE_BG)
+    head, body = (title, message) if title else split_message(message)
+    ctrls: list[ft.Control] = [ft.Row([ft.Icon(ft.Icons.ERROR if err else ft.Icons.WARNING_AMBER, color=color,
+                                               size=30 if big else 24),
+                                       txt(head, T.FS_H2 + (2 if big else 0) if big else T.FS_BODY + 1, bold=True,
+                                           color=color, expand=True)],
+                                      spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)]
+    if body:
+        ctrls.append(ft.Container(txt(body, T.FS_BODY + (1 if big else 0), color=T.TEXT),
+                                  padding=ft.Padding.only(left=40 if big else 34)))
+    if actions:
+        ctrls.append(ft.Container(ft.Row(list(actions), spacing=T.GAP, alignment=ft.MainAxisAlignment.END),
+                                  padding=ft.Padding.only(top=8)))
+    return ft.Container(ft.Column(ctrls, spacing=8 if big else 4, tight=True), bgcolor=bg, border_radius=T.RADIUS,
+                        border=T.border_all(f"{color},0.28"),
+                        padding=ft.Padding.symmetric(horizontal=20 if big else 14, vertical=18 if big else 10))
+
+
+def status_line(text: str, kind: str = "ok", *, sub: str | None = None, size: float = T.FS_BODY) -> ft.Row:
+    """記号つきの1行。kind: "ok"（緑のチェック）/ "error"（赤）/ "warn"（橙の三角）/ "info"（記号なし）。"""
+    icon, color = {"ok": (ft.Icons.CHECK_CIRCLE_OUTLINE, T.GREEN), "error": (ft.Icons.ERROR, T.RED),
+                   "warn": (ft.Icons.WARNING_AMBER, T.ORANGE)}.get(kind, (None, T.TEXT))
+    row: list[ft.Control] = []
+    if icon:
+        row.append(ft.Icon(icon, color=color, size=size + 6))
+    row.append(txt(text, size, color=T.TEXT if kind in ("ok", "info") else color, bold=kind != "info"))
+    if sub:
+        row.append(txt(sub, T.FS_SMALL, color=T.SUB))
+    return ft.Row(row, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+
+_annai_on = False                 # 画面内の案内を出しているか（上部バーの「案内」で切替。既定は出さない）
+_annai_refs: list = []            # 案内として登録した部品（弱参照。切替のときに表示・非表示をそろえる）
+
+
+def annai_on() -> bool:
+    return _annai_on
+
+
+def annai(control: ft.Control) -> ft.Control:
+    """部品を「案内」として登録する。案内が切のあいだは表示せず、上部バーの「案内」を入れるとその場で出る。"""
+    control.visible = _annai_on
+    _annai_refs[:] = [r for r in _annai_refs if r() is not None]
+    _annai_refs.append(weakref.ref(control))
+    return control
+
+
+def set_annai(on: bool) -> None:
+    """案内の表示を切り替える（登録済みの部品の visible を変える。呼んだ側で page.update() する）。"""
+    global _annai_on
+    _annai_on = bool(on)
+    for r in _annai_refs:
+        c = r()
+        if c is not None:
+            c.visible = _annai_on
+
+
+def next_step(text: str, *, key: str | None = None) -> ft.Row:
+    """「次にすること」の1行（主操作色の矢印＋太字）。作業の画面で、今の状態から次の操作を1つだけ示す。
+    案内（C.annai）なので、上部バーの「案内」が入のときだけ見える。"""
+    return annai(ft.Row([ft.Icon(ft.Icons.ARROW_CIRCLE_RIGHT_OUTLINED, color=T.PRIMARY, size=24),
+                         txt(text, T.FS_BODY + 1, bold=True, color=T.PRIMARY_DARK, expand=True, key=key)],
+                        spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+
+
+def step_strip(steps: Sequence[dict]) -> ft.Control:
+    """工程の順路（横1行。左から右へ）。steps=[{'label', 'state': 'done'|'now'|'next'|'far', 'sub'?}]。
+    done＝済（灰の地にチェック）、now＝今（主操作色の塗り）、next／far＝これから（白地に枠）。幅に収まらなければ横に送れる。"""
+    cells: list[ft.Control] = []
+    for i, s in enumerate(steps):
+        st = s.get("state")
+        if st == "now":
+            bg, fg, border = T.PRIMARY, "#ffffff", None
+        elif st == "done":
+            bg, fg, border = T.DISABLED_BG, T.SUB, None
+        else:
+            bg, fg, border = T.SURFACE, T.TEXT if st == "next" else T.SUB, T.border_all(T.LINE_STRONG)
+        row: list[ft.Control] = []
+        if st == "done":
+            row.append(ft.Icon(ft.Icons.CHECK, size=14, color=fg))
+        row.append(txt(s["label"], T.FS_SMALL, bold=st == "now", color=fg, no_wrap=True))
+        if s.get("sub"):
+            row.append(txt(s["sub"], T.FS_SMALL - 2, color=fg, no_wrap=True))
+        cells.append(ft.Container(ft.Row(row, spacing=4, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                                  bgcolor=bg, border=border, border_radius=14,
+                                  padding=ft.Padding.symmetric(horizontal=10, vertical=4)))
+        if i < len(steps) - 1:
+            cells.append(ft.Icon(ft.Icons.CHEVRON_RIGHT, size=16, color=T.FAINT))
+    return ft.Row(cells, spacing=2, scroll=ft.ScrollMode.AUTO, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+
+def state_icon(kind: str, size: float = 26) -> ft.Icon:
+    """行頭の状態の記号。"ok" 緑のチェック / "mi" 空丸 / "ng" 赤の禁止 / "warn" 橙の三角。"""
+    icon, color = {"ok": (ft.Icons.CHECK_CIRCLE_OUTLINE, T.GREEN), "ng": (ft.Icons.BLOCK, T.RED),
+                   "warn": (ft.Icons.WARNING_AMBER, T.ORANGE)}.get(kind, (ft.Icons.RADIO_BUTTON_UNCHECKED, T.SUB))
+    return ft.Icon(icon, color=color, size=size)
+
+
+def badge(text: str, kind: str = "neutral", *, size: float = T.FS_SMALL) -> ft.Container:
+    """状態の小札（角丸の小さな面＋文字）。kind: "ok"（緑）/ "error"（赤）/ "warn"（橙）/ "primary" / "neutral"。
+
+    テーマの BADGE_OUTLINE が True なら白地に色の枠と文字（SmartHR の StatusLabel。注意だけ淡い黄の地）。"""
+    fg, bg = {"ok": (T.GREEN, T.GREEN_BG), "error": (T.RED, T.RED_BG), "warn": (T.ORANGE, T.ORANGE_BG),
+              "primary": (T.PRIMARY_DARK, T.PRIMARY_SOFT)}.get(kind, (T.SUB, T.DISABLED_BG))
+    border = None
+    if T.BADGE_OUTLINE:
+        border = T.border_all(T.LINE if kind not in ("ok", "error", "warn", "primary") else fg)
+        bg = T.ORANGE_BG if kind == "warn" else T.SURFACE
+    elif T.BADGE_LINE:   # SAP Fiori の Tag：淡い面＋色の枠
+        border = T.border_all(f"{fg},0.45")
+    return ft.Container(txt(text, size, bold=True, color=fg, no_wrap=True), bgcolor=bg, border=border,
+                        border_radius=T.BADGE_RADIUS, padding=ft.Padding.symmetric(horizontal=8, vertical=2))
+
+
+def card(content: ft.Control, *, padding: float | ft.Padding | None = 20, expand: bool | int | None = None,
+         width: float | None = None, height: float | None = None, on_click: Handler = None,
+         key: str | None = None) -> ft.Container:
+    """白いカード（1pxの罫線・角丸 12・弱い影）。on_click を渡すと押せるカードになる。"""
+    return ft.Container(content, expand=expand, width=width, height=height, key=key,
+                        on_click=None if on_click is None else _guarded(on_click), ink=on_click is not None,
+                        **T.card_style(padding=padding))
+
+
+def loading(text: str = "読み込んでいます", *, size: float = T.FS_BODY) -> ft.Control:
+    """読み込み表示（回る輪＋文言）。"""
+    return ft.Row([ft.ProgressRing(width=22, height=22, stroke_width=3, color=T.PRIMARY), txt(text, size, color=T.SUB)],
+                  spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+
+def loading_center(text: str = "読み込んでいます") -> ft.Control:
+    """領域いっぱいの読み込み表示（中央に回る輪、その下に文言）。画面の切り替えや一覧の読み込み中に使う。"""
+    return ft.Container(
+        ft.Column([ft.ProgressRing(width=32, height=32, stroke_width=3, color=T.PRIMARY),
+                   txt(text, T.FS_SUB, color=T.SUB, align=ft.TextAlign.CENTER)],
+                  spacing=14, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+        alignment=ft.Alignment.CENTER, expand=True)
+
+
+def empty_state(text: str) -> ft.Control:
+    """何も無いときの1行（補助色）。"""
+    return ft.Container(ft.Row([ft.Icon(ft.Icons.INBOX_OUTLINED, size=22, color=T.FAINT),
+                                txt(text, T.FS_BODY, color=T.SUB)],
+                               spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                        padding=ft.Padding.symmetric(vertical=18, horizontal=4))
+
+
+# ---------------------------------------------------------------------------
+# ダイアログ
+# ---------------------------------------------------------------------------
+def _dialog(ctx, title: str, content: ft.Control, actions: list[ft.Control], width: float = 520,
+            modal: bool = True) -> ft.AlertDialog:
+    dlg = ft.AlertDialog(
+        modal=modal, title=txt(title, T.FS_H2, bold=True),
+        content=ft.Container(content, width=width), actions=actions,
+        actions_alignment=ft.MainAxisAlignment.END, shape=ft.RoundedRectangleBorder(radius=T.RADIUS_CARD),
+        bgcolor=T.SURFACE,
+    )
+    ctx.page.show_dialog(dlg)
+    return dlg
+
+
+def close_dialog(ctx) -> None:
+    """いちばん上のダイアログを閉じる。"""
+    try:
+        ctx.page.pop_dialog()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def confirm_dialog(ctx, title: str, message: str, on_ok: Handler, *, ok_text: str = "実行する",
+                   cancel_text: str = "やめる", danger: bool = False) -> ft.AlertDialog:
+    """確認ダイアログ。「やめる」と「実行する」（danger=True なら赤の枠）。on_ok は閉じた後に呼ぶ。"""
+    async def ok():
+        close_dialog(ctx)
+        await call(on_ok)
+
+    return _dialog(ctx, title, txt(message, T.FS_BODY), [
+        outline_button(cancel_text, lambda: close_dialog(ctx), width=140, key="dlg_cancel"),
+        button(ok_text, ok, kind="danger" if danger else "primary", width=180, height=T.BTN_H, key="dlg_ok"),
+    ])
+
+
+def info_dialog(ctx, title: str, content: ft.Control | str, *, width: float = 560,
+                close_text: str = "閉じる") -> ft.AlertDialog:
+    """内容を見せるだけのダイアログ（ロット詳細など）。"""
+    body = content if isinstance(content, ft.Control) else txt(content)
+    return _dialog(ctx, title, ft.Column([body], scroll=ft.ScrollMode.AUTO, tight=True), [
+        outline_button(close_text, lambda: close_dialog(ctx), width=140, key="dlg_close")], width=width, modal=False)
+
+
+def choice_dialog(ctx, title: str, items: Sequence[dict], on_select: Callable[[Any], Any], *,
+                  empty_text: str = "選べるものがありません", width: float = 560, height: float | None = None,
+                  cancel_text: str = "やめる") -> ft.AlertDialog:
+    """一覧から1つ選ぶダイアログ。items=[{'value','label','sub'?,'trailing'?,'disabled'?}]。
+
+    選ぶとダイアログを閉じてから on_select(value) を呼ぶ。理由の選択（中断・保留）や候補の表示に使う。
+    """
+    async def pick(v):
+        close_dialog(ctx)
+        await call(on_select, v)
+
+    rows: list[ft.Control] = []
+    for i, it in enumerate(items):
+        dis = it.get("disabled")
+        rows.append(list_row(txt(it.get("label", it.get("value")), T.FS_BODY, color=T.FAINT if dis else T.TEXT),
+                             subtitle=it.get("sub"), trailing=it.get("trailing"),
+                             on_click=None if dis else (lambda v=it["value"]: pick(v)), key=f"choice_{i}"))
+    if not rows:
+        rows.append(empty_state(empty_text))
+    h = height or min(480, max(T.ROW_H + 8, len(rows) * 62))
+    return _dialog(ctx, title, ft.Container(ft.Column(rows, spacing=0, scroll=ft.ScrollMode.AUTO), height=h),
+                   [outline_button(cancel_text, lambda: close_dialog(ctx), width=140, key="dlg_cancel")], width=width,
+                   modal=False)
+
+
+# ---------------------------------------------------------------------------
+# 業務エラーの扱い
+# ---------------------------------------------------------------------------
+def error_to_panel(err: Any, **kw) -> ft.Container:
+    """GyoumuError（または to_dict() の dict）をメッセージ面にする。level で赤・橙を選ぶ。"""
+    if isinstance(err, dict):
+        return message_panel(err.get("message", ""), err.get("level", "ERROR"), **kw)
+    return message_panel(getattr(err, "message", str(err)), getattr(err, "level", "ERROR"), **kw)
+
+
+async def run_guarded(ctx, coro_fn: Callable[[], Awaitable[Any]], *, on_error: Callable[[Any], Any] | None = None):
+    """coro_fn() を実行し、GyoumuError は on_error（無ければ通知）に渡す。その他の例外は赤の通知にして記録する。
+
+    戻り値：成功時は coro_fn の戻り値、失敗時は None。
+    """
+    from genpin.services.errors import GyoumuError
+
+    try:
+        return await coro_fn()
+    except GyoumuError as ge:
+        if on_error:
+            await call(on_error, ge)
+        else:
+            ctx.notify(ge.message, "warn" if ge.level == "WARN" else "error")
+    except Exception as ex:  # noqa: BLE001
+        import traceback
+
+        ctx.log("error", traceback.format_exc())
+        ctx.notify(f"処理できませんでした：{type(ex).__name__}: {ex}", "error")
+    return None

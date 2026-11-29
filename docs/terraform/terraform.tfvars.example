@@ -1,0 +1,5 @@
+# cp terraform.tfvars.example terraform.tfvars して値を直す
+bucket_name = "example-genpin-site-123456"
+region      = "ap-northeast-1"
+site_prefix = ""            # バケットの genpin/ の下に置いて URL のルートで配るなら "genpin"（ビルドは --base-url / のまま）
+# allowed_cidrs = ["203.0.113.0/24"]   # 社内の出口 IP だけに見せるとき（WAF）
