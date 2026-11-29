@@ -15,6 +15,7 @@ from genpin.schema.codes import label
 from ._common import (add_rireki, add_ukeharai, buzai_shiyou_chuu, create_lot, first_step_id, first_usage, get_houjin, get_kyoten,
                       get_lot, lot_summary, next_doc_no, step_info)
 from .errors import GyoumuError
+from . import _hikiate as H
 from . import genka
 
 S_SHUPPATSU = "IDOU.SHUPPATSU"
@@ -38,13 +39,15 @@ async def idou_shuppatsu(db: Database, user: str, genpinhyo_no: str, idou_saki_k
     """移動の出発（法人内の拠点間移動、外注先への無償支給、外注先からの戻り）。
 
     条件: 移動先拠点の管理元法人＝ロットの所有法人（違えば出荷と受入で登録する）。ロットは仕掛中か在庫で、着手中でない。
+          受注の引当（引当中・出荷準備中）が1つでもあれば動かさない（移動はロット全量で動く。HIKIATE_ZUMI_IDOU）。
     記録: T_IDOU_DENPYOU（輸送中、出発日時）。T_LOT は物理状態＝輸送中、所在拠点＝移動先、所在場所＝移動先場所。
     戻り値: {'idou_denpyou_no','idou_denpyou_id','kubun': 'HOUJINNAI'|'GAICHUU_SHIKYUU'|'GAICHUU_MODORI','lot': lot_summary}
-    例外: HOUJIN_CHIGAI_IDOU, IDOU_SAKI_ONAJI, LOT_SHIYOU_FUKA
+    例外: HOUJIN_CHIGAI_IDOU, IDOU_SAKI_ONAJI, LOT_SHIYOU_FUKA, HIKIATE_ZUMI_IDOU
     """
     async with db.transaction():
         lot = await get_lot(db, genpinhyo_no)
         await haibun_zumi_check(db, lot)
+        await H.check_nashi(db, lot, idou=True)
         saki = await get_kyoten(db, idou_saki_kyoten_cd)
         moto = await get_kyoten(db, kyoten_id=lot["shozai_kyoten_id"])
         if saki["houjin_id"] != lot["shoyuu_houjin_id"]:
@@ -117,11 +120,13 @@ async def shukka(db: Database, user: str, *, kyoten_cd: str, shukkasaki_kbn: str
 
     引数: meisai＝[{'genpinhyo_no': .., 'suuryou': ..（省略時は全量）}]
           shukkasaki_kbn＝CUSTOMER（torihikisaki_cd 必須）/ GROUP（aite_houjin_cd 必須）/ SUBCON（torihikisaki_cd 必須）
-    条件: 各ロットが出荷拠点にあり、仕掛中か在庫、保留中・不合格・着手中でない。数量はロットの現在数量以下。
+    条件: 各ロットが出荷拠点にあり、仕掛中か在庫、保留中・不合格・着手中でない。数量はロットの現在数量以下で、
+          受注の引当中を割らない（数量 ≤ ロットの数量 − 引当中。超えれば HIKIATE_ZUMI。受注の出荷は受注の出荷準備から）。
     記録: T_SHUKKA（出荷済）、T_SHUKKA_MEISAI、T_LOT_UKEHARAI（出荷−、発生元＝出荷）。
           ロットの数量を減らし、0 になれば物理状態＝出荷済。現在ステップが法人間移動のステップなら工程遷移履歴に完了を追記。
     戻り値: {'shukka_no','shukka_id','meisai': [{'shukka_meisai_id','genpinhyo_no','suuryou'}]}
-    例外: SHUKKA_SAKI_FUMEI, SHUKKA_SUURYOU_CHOUKA, HORYUU_LOT_SOUSA_FUKA, FUGOUKAKU, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI
+    例外: SHUKKA_SAKI_FUMEI, SHUKKA_SUURYOU_CHOUKA, HORYUU_LOT_SOUSA_FUKA, FUGOUKAKU, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI,
+          HIKIATE_ZUMI
     """
     async with db.transaction():
         k = await get_kyoten(db, kyoten_cd)
@@ -138,6 +143,7 @@ async def shukka(db: Database, user: str, *, kyoten_cd: str, shukkasaki_kbn: str
             await haibun_zumi_check(db, lot)
             genzai = D(lot["genzai_suuryou"])
             q = D(m.get("suuryou")) if m.get("suuryou") is not None else genzai
+            await H.check_aki(db, lot, q)
             mid = await insert(db, "T_SHUKKA_MEISAI", {"shukka_id": sid, "lot_id": lot["lot_id"], "suuryou": q},
                                user, S_SHUKKA)
             await ship_lot(db, user, S_SHUKKA, k, sid, lot, q, now)
@@ -552,14 +558,22 @@ async def tsumi_kakunin(db: Database, genpinhyo_no: str, kyoten_cd: str, kubun: 
     chuui = []
     if lot["horyuu_flg"] and kubun not in ("HOUJINKAN", "YUUSHOU_SHIKYUU", "KOKYAKU"):
         chuui.append("保留中のロットです")
-    return {"lot": lot_summary(lot), "errors": _tsumi_errors(lot, k, kubun), "chuui": chuui}
+    errs = _tsumi_errors(lot, k, kubun)
+    try:   # 積んだロットは全量で出す（移動・出荷とも）ので、受注の引当があれば積めない
+        await H.check_nashi(db, lot, idou=True)
+    except GyoumuError as e:
+        errs.append(e.to_dict())
+    return {"lot": lot_summary(lot), "errors": errs, "chuui": chuui}
 
 
 async def tsumi_kouho(db: Database, kyoten_cd: str, kubun: str) -> list[dict]:
     """その拠点から出せるロットの候補（デモ用の「候補」ボタン）。戻り値: [lot_summary]（現品票番号順）"""
     k = await get_kyoten(db, kyoten_cd)
     rows = await db.query(LOT_SELECT_BY_KYOTEN, [k["kyoten_id"]])
-    return [lot_summary(r) for r in rows if not _tsumi_errors(r, k, kubun)]
+    hk = await H.hikiate_map(db, [r["lot_id"] for r in rows])
+    junbi = {r["lot_id"] for r in await db.query(
+        "SELECT DISTINCT lot_id FROM T_JUCHU_HIKIATE WHERE joutai_kbn = 'JUNBI' AND sakujo_flg = 0")}
+    return [lot_summary(r) for r in rows if not _tsumi_errors(r, k, kubun) and r["lot_id"] not in hk and r["lot_id"] not in junbi]
 
 
 LOT_SELECT_BY_KYOTEN = """

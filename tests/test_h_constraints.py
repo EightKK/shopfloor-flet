@@ -72,12 +72,12 @@ async def test_ddl_kyoutsuu_kiyaku(db):
                                 AND c.column_name IN ('tourokusha','touroku_nichiji','touroku_shori','koushinsha',
                                                       'koushin_nichiji','koushin_shori','sakujo_flg') AND c.is_nullable = 'NO'
                               WHERE t.table_schema = 'public' AND t.table_type = 'BASE TABLE' GROUP BY t.table_name""")
-    assert len(rows) == 66 and all(r["n"] == 7 for r in rows)
+    assert len(rows) == 70 and all(r["n"] == 7 for r in rows)
     v = await db.query("SELECT table_name FROM information_schema.views WHERE table_schema = 'public' ORDER BY 1")
     assert [x["table_name"] for x in v] == ["v_lot_keifu", "v_zaiko_zandaka"]
     pk = await db.query("""SELECT count(*) AS n FROM information_schema.columns WHERE table_schema = 'public'
                             AND is_identity = 'YES' AND data_type = 'bigint'""")
-    assert pk[0]["n"] == 66
+    assert pk[0]["n"] == 70
     ix = await db.query("SELECT count(*) AS n FROM pg_indexes WHERE schemaname = 'public' AND indexdef LIKE '%WHERE (sakujo_flg = 0)%'")
     assert ix[0]["n"] > 50
     c = await db.query("SELECT count(*) AS n FROM M_CODE WHERE code_shubetsu = 'BUTSURI_JOUTAI_KBN'")

@@ -70,6 +70,9 @@ TYPE_OVERRIDES = {
     "HEIKIN_TANKA": "NUMERIC(18,6)",
     "CHINRITSU": "NUMERIC(18,6)",
     "KINGAKU": "NUMERIC(18,4)",
+    # 受注（販売単価も単価と同じ6桁。DESIGN_NOTES 120）
+    "HANBAI_TANKA": "NUMERIC(18,6)",
+    "GYOU_NO": "INTEGER",
     # 〜SHA は利用者コード（共通列 TOUROKUSHA と同じ書き方）
     "SHOUNINSHA": "TEXT",
     "KAIJOSHA": "TEXT",
@@ -110,6 +113,10 @@ NOT_NULL_EXTRA: dict[str, set[str]] = {
     "M_CHINRITSU": {"CHINRITSU"},
     "T_GETSUJI_SHIME": {"TSUUKA_CD", "SHIME_NICHIJI", "SHIMESHA"},
     "T_GETSUJI_SHIME_MEISAI": {"SUURYOU", "KINGAKU"},
+    "M_HANBAI_TANKA": {"TANKA"},
+    "T_JUCHU": {"TORIHIKISAKI_ID", "KYOTEN_ID", "JUCHU_BI"},
+    "T_JUCHU_MEISAI": {"HINMOKU_ID", "JUCHU_SUURYOU", "TANI", "NOUKI_BI"},
+    "T_JUCHU_HIKIATE": {"JUCHU_MEISAI_ID", "LOT_ID", "HIKIATE_SUURYOU"},
 }
 
 DEFAULTS = {
@@ -155,6 +162,9 @@ EXTRA_CHECKS = {
     "M_CHINRITSU": ["CHINRITSU >= 0"],
     "T_UKEIRE": ["UKEIRE_TANKA IS NULL OR UKEIRE_TANKA >= 0"],
     "T_GETSUJI_SHIME": ["SHIME_NENGETSU ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'"],
+    "M_HANBAI_TANKA": ["TANKA >= 0"],
+    "T_JUCHU_MEISAI": ["JUCHU_SUURYOU > 0", "HANBAI_TANKA IS NULL OR HANBAI_TANKA >= 0"],
+    "T_JUCHU_HIKIATE": ["HIKIATE_SUURYOU > 0"],
     # 理由は分割（4種）と統合（2種）だけ。codes.HENKAN_RIYUU_BY_SHUBETSU から作る
     "T_LOT_HENKAN": ["HENKAN_RIYUU_KBN IS NULL OR " + " OR ".join(
         f"(HENKAN_SHUBETSU_KBN = '{k}' AND HENKAN_RIYUU_KBN IN ({', '.join(repr(x) for x in v)}))"
@@ -173,6 +183,7 @@ EXTRA_INDEXES = [
     ("T_GENPINHYO_HAKKOU_RIREKI", ["GENPINHYO_NO"]),
     ("M_HINMOKU", ["ITM_CD"]),
     ("M_CODE", ["CODE_SHUBETSU", "HYOUJI_JUN"]),
+    ("T_JUCHU_HIKIATE", ["LOT_ID", "JOUTAI_KBN"]),
 ]
 
 ATTR_RE = re.compile(r"^(?:(PK/FK|FK/UK|PK|FK|UK)\s+)?([A-Z][A-Z0-9_]*)\s*(.*)$")

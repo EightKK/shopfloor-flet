@@ -86,6 +86,14 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
                        ("SUBCON", "外注先", "Subcontractor")],
     "TAIOU_SHUBETSU_KBN": [("INTERCO", "法人間", "Intercompany"), ("PAID_SUPPLY", "有償支給", "Paid supply")],
     "T_TANAOROSHI.JOUTAI_KBN": [("PREP", "準備", "Preparing"), ("RUNNING", "実施中", "Running"), ("CONFIRMED", "確定", "Confirmed")],
+    # ---- 受注（DESIGN_NOTES 120〜） ----
+    "JUCHUSAKI_KBN": [("CUSTOMER", "顧客", "Customer"), ("GROUP", "グループ法人", "Group company")],
+    "T_JUCHU.JOUTAI_KBN": [("OPEN", "未完了", "Open"), ("DONE", "完了", "Done"), ("CANCELLED", "取消", "Cancelled")],
+    "T_JUCHU_MEISAI.JOUTAI_KBN": [("OPEN", "未完了", "Open"), ("DONE", "完了", "Done"), ("CLOSED", "打ち切り", "Closed"),
+                                  ("CANCELLED", "取消", "Cancelled")],
+    "T_JUCHU_HIKIATE.JOUTAI_KBN": [("HIKIATE", "引当中", "Allocated"), ("JUNBI", "出荷準備中", "Preparing"),
+                                   ("SHUKKA", "出荷済", "Shipped"), ("KAIJO", "解除", "Released"),
+                                   ("JIDOU_KAIJO", "自動解除", "Auto-released")],
     "HEN_KBN": [("HENKAN", "変換", "Transaction"), ("INTERCO", "法人間", "Intercompany"), ("PAID_SUPPLY", "有償支給", "Paid supply")],
     # ---- 共通 ----
     "M_USER.JOUTAI_KBN": [("ACTIVE", "有効", "Active"), ("SUSPENDED", "停止", "Suspended")],
@@ -96,8 +104,15 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
                         ("OVERSEAS", "海外拠点", "Overseas site"), ("TERMINAL", "現場端末", "Shop-floor terminal")],
     "T_RENKEI_JUSHIN.JOUTAI_KBN": [("RECEIVED", "受信", "Received"), ("PROCESSED", "処理済", "Processed"), ("ERROR", "エラー", "Error")],
     "M_ALERT_RULE.TAISHOU_KBN": [("STAGNATION", "滞留", "Stagnation"), ("LONG_HOLD", "保留長期化", "Long hold"),
-                                 ("STOCK_DIFF", "在庫差異", "Stock difference"), ("INTEG_ERROR", "連携エラー", "Integration error")],
+                                 ("STOCK_DIFF", "在庫差異", "Stock difference"), ("INTEG_ERROR", "連携エラー", "Integration error"),
+                                 ("NOUKI_OKURE", "納期遅れ", "Overdue order"), ("HIKIATE_FUSOKU", "引当不足", "Short allocation"),
+                                 ("HIKIATE_KAIJO", "引当の自動解除", "Allocation auto-released")],
     # ---- 区分列ではないがコードマスタで持つもの（CHECK 制約は掛けない） ----
+    # 受注・受注明細の進み具合（services/juchu.py が数量から決める表示用の状態。DESIGN_NOTES 122）
+    "JUCHU_SHINCHOKU": [("MI_HIKIATE", "未引当", "Not allocated"), ("ICHIBU", "一部引当", "Partly allocated"),
+                        ("HIKIATE_ZUMI", "引当済", "Allocated"), ("JUNBI", "出荷準備中", "Preparing shipment"),
+                        ("BUNNOU", "分納中", "Partly shipped"), ("KANRYOU", "完了", "Done"),
+                        ("UCHIKIRI", "打ち切り", "Closed"), ("TORIKESHI", "取消", "Cancelled")],
     # 不良理由：共通の一覧。工程ごとの一覧は "FURYOU_RIYUU_CD:<工程コード>" に持ち、あればそちらを優先する。
     "FURYOU_RIYUU_CD": [("DAKON", "打痕", "Dent"), ("IBUTSU", "異物付着", "Foreign matter"), ("HENKEI", "変形", "Deformation"),
                         ("SUNPOU", "寸法不良", "Dimension NG"), ("MAKUATSU", "膜厚不足", "Thin plating"),
@@ -159,6 +174,10 @@ COLUMN_CODES: dict[tuple[str, str], str] = {
     ("T_UKEIRE", "UKEIREMOTO_KBN"): "UKEIREMOTO_KBN",
     ("T_LOT_TAIOU", "TAIOU_SHUBETSU_KBN"): "TAIOU_SHUBETSU_KBN",
     ("T_TANAOROSHI", "JOUTAI_KBN"): "T_TANAOROSHI.JOUTAI_KBN",
+    ("T_JUCHU", "JUCHUSAKI_KBN"): "JUCHUSAKI_KBN",
+    ("T_JUCHU", "JOUTAI_KBN"): "T_JUCHU.JOUTAI_KBN",
+    ("T_JUCHU_MEISAI", "JOUTAI_KBN"): "T_JUCHU_MEISAI.JOUTAI_KBN",
+    ("T_JUCHU_HIKIATE", "JOUTAI_KBN"): "T_JUCHU_HIKIATE.JOUTAI_KBN",
     ("V_LOT_KEIFU", "HEN_KBN"): "HEN_KBN",
     ("M_USER", "JOUTAI_KBN"): "M_USER.JOUTAI_KBN",
     ("M_ROLE_KENGEN", "KENGEN_KBN"): "KENGEN_KBN",

@@ -13,6 +13,7 @@ from genpin.schema.codes import label
 from ._common import (LOT_SELECT, add_rireki, add_ukeharai, buzai_shiyou_chuu, get_kyoten, get_lot, ikisaki_kouho, int_array, lot_summary,
                       next_doc_no, step_info)
 from .errors import GyoumuError
+from . import _hikiate as H
 from . import koutei_jisseki as kj
 
 S_KIHYOU = "HINSHITSU.FUTEKIGOU_KIHYOU"
@@ -178,7 +179,7 @@ async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: 
       REWORK     … リワーク（koutei_jisseki.rework_shiji と同じ。戻り先の待ちへ。不適合は処置決定、復帰先の完了で完了）
       CONCESSION … 特別採用。品質＝条件付き、保留を解除、不適合＝完了。工程を終えた不良ロット（そのステップで完了）なら
                    既定の行き先の待ちへ進め（行き先が無ければ在庫）、保留置場から出す
-      SCRAP      … 廃棄。受払（廃棄−、発生元＝不適合）、ロット＝廃棄・数量0、保留を解除、不適合＝完了
+      SCRAP      … 廃棄。受払（廃棄−、発生元＝不適合）、ロット＝廃棄・数量0、保留を解除、不適合＝完了。受注の引当は自動で外す
     戻り値: {'futekigou_no', 'shochi_kbn', 'lot': lot_summary, 'ikisaki': {'step_no','koutei_mei'}|None,
              'modorisaki'・'fukkisaki'（リワークのとき）}
     例外: SHOCHI_FUSEI、SAGYOU_CHUU_SHOCHI（作業中の工程実績がある）、FUTEKIGOU_SHOCHI_ZUMI（処置決定済み）、
@@ -241,6 +242,7 @@ async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: 
             await update(db, "T_LOT", lot["lot_id"], {"genzai_suuryou": Decimal(0), "butsuri_joutai_kbn": "SCRAPPED",
                                                       "horyuu_flg": 0, "modorisaki_koutei_group_step_id": None,
                                                       "fukkisaki_koutei_group_step_id": None}, user, S_SHOCHI)
+            await H.seiri(db, user, S_SHOCHI, [lot["lot_id"]], f"廃棄（{f['futekigou_no']}）", now)
         await update(db, "T_FUTEKIGOU", f["futekigou_id"], {"shochi_kbn": shochi_kbn, "shouninsha": user,
                                                              "joutai_kbn": "CLOSED"}, user, S_SHOCHI)
         lot = await get_lot(db, lot_id=lot["lot_id"])

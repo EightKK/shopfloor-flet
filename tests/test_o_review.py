@@ -58,7 +58,7 @@ async def test_demo_data_ga_aru(db):
     kubun = {(r["kubun"], r["joutai"]) for r in rows}
     assert ("KOKYAKU", "DONE") in kubun                       # 顧客への出荷（日本・タイ）
     assert ("YUUSHOU_SHIKYUU", "DONE") in kubun and ("YUUSHOU_SHIKYUU", "TRANSIT") in kubun   # 受入済と受入待ち
-    assert len(await souko.shukka_junbi_ichiran(db, "JP1")) == 1   # 配分済み・ピッキング前
+    assert len(await souko.shukka_junbi_ichiran(db, "JP1")) == 2   # 配分済み・ピッキング前（受注なし1件・受注の出荷準備1件）
     tl = await souko.tanaoroshi_ichiran(db, "JP1")
     assert tl and tl[0]["joutai_kbn"] == "CONFIRMED"
     al = {a["taishou_kbn"]: a["kensuu"] for a in await kanri.alert_hantei(db, "A")}

@@ -287,6 +287,14 @@ M_TORIHIKISAKI*  M_SHIIRE_TANKA  M_HINMOKU*
 M_KYOTEN*        M_CHINRITSU     M_SAGYOUKU*
 ```
 
+### dm_er_m6 販売のマスタ（master）
+
+マスタ（販売）。販売単価は取引先（顧客・グループ会社）×品目×単位ごとに有効開始日で持ち、受注明細の単価の初期値にする。法人の機能通貨で、原価のマスタとは混ぜない。
+
+```grid
+M_TORIHIKISAKI*  M_HANBAI_TANKA  M_HINMOKU*
+```
+
 ### dm_er_e1 ロット・ロット変換・工程実績（exec）
 
 実行（ロット・ロット変換・工程実績）。系譜はロット変換の入力と出力だけが作る。工程実績はロットと製品BOPの使用箇所・ステップを直接指し、ロット変換とは 1：0..N でつながる。出力ロット（左下）は上のロットと同じ表。
@@ -331,6 +339,20 @@ T_UKEIRE  T_LOT_TAIOU      T_LOT*
 ```
 
 - 線 V_LOT_KEIFU .. T_LOT_TAIOU
+
+### dm_er_s4 受注・引当（stock）
+
+在庫・系譜（受注・引当）。受注明細×ロット×引当数を受注引当に持ち、出荷準備で出荷明細を指す（出荷明細と受注明細の対応）。引当は受払を作らない。受注先の取引先・相手法人・出荷拠点への線は省略。
+
+```grid
+T_JUCHU    T_JUCHU_MEISAI    M_HINMOKU*
+.          T_JUCHU_HIKIATE   T_LOT*
+T_SHUKKA*  T_SHUKKA_MEISAI*  .
+```
+
+- 線を引かない T_JUCHU.TORIHIKISAKI_ID
+- 線を引かない T_JUCHU.AITE_HOUJIN_ID
+- 線を引かない T_JUCHU.KYOTEN_ID
 
 ### dm_er_s2 受払・移動・棚卸（stock）
 

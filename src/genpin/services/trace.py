@@ -5,6 +5,7 @@ from __future__ import annotations
 from genpin.db.base import Database, insert, one, update, utcnow
 from ._common import LOT_SELECT, get_lot, int_array
 from .errors import GyoumuError
+from . import _hikiate as H
 
 S_IKKATSU_HORYUU = "TRACE.IKKATSU_HORYUU"
 
@@ -194,10 +195,11 @@ async def eikyou_ikkatsu_horyuu(db: Database, user: str, genpinhyo_no: str, *, h
 
     記録: ロットごとに T_LOT_HORYUU を1行（ロットの所有法人の HOUJIN_ID）と T_LOT.HORYUU_FLG＝1。1トランザクション。
     戻り値: {'horyuu': [現品票番号], 'sumi': [すでに保留中], 'taishougai': [{'genpinhyo_no','butsuri_joutai_kbn'}],
-             'shukka': 前方のときの出荷先（顧客への連絡用。zenpou_trace の 'shukka'）}
+             'shukka': 前方のときの出荷先（顧客への連絡用。zenpou_trace の 'shukka'）,
+             'jidou_kaijo': [..]（保留にしたロットの受注の引当を自動で外したもの）}
     """
     tr = await (zenpou_trace(db, genpinhyo_no) if houkou == "ZENPOU" else koukou_trace(db, genpinhyo_no))
-    held, sumi, gai = [], [], []
+    held, sumi, gai, ids = [], [], [], []
     async with db.transaction():
         now = utcnow()
         for n in tr["nodes"]:
@@ -214,7 +216,9 @@ async def eikyou_ikkatsu_horyuu(db: Database, user: str, genpinhyo_no: str, *, h
                                               "bikou": bikou or f"影響調査（起点 {tr['kiten']}）"}, user, S_IKKATSU_HORYUU)
             await update(db, "T_LOT", lot["lot_id"], {"horyuu_flg": 1}, user, S_IKKATSU_HORYUU)
             held.append(lot["genpinhyo_no"])
-    return {"horyuu": held, "sumi": sumi, "taishougai": gai, "shukka": tr.get("shukka", [])}
+            ids.append(lot["lot_id"])
+        kaijo = await H.seiri(db, user, S_IKKATSU_HORYUU, ids, f"影響ロットの一括保留（起点 {tr['kiten']}）", now)
+    return {"horyuu": held, "sumi": sumi, "taishougai": gai, "shukka": tr.get("shukka", []), "jidou_kaijo": kaijo}
 
 
 # ---------------------------------------------------------------------------

@@ -37,9 +37,10 @@ GROUPS: list[tuple[str, list[str]]] = [
     ("共通", ["M_SAIBAN_HANI", "M_KYOTEN_CALENDAR", "T_HENKOU_IRAI", "M_USER", "M_ROLE", "M_USER_ROLE", "M_ROLE_KENGEN",
               "M_ALERT_RULE"]),
     ("原価", ["M_SHIIRE_TANKA", "M_CHINRITSU"]),
+    ("販売", ["M_HANBAI_TANKA"]),
 ]
 # 表のまとまりを保守するのに要る権限（どれか1つ。services/kengen.py）。無いまとまりはマスタの登録
-GROUP_KENGEN: dict[str, list[tuple[str, str]]] = {"原価": [("GENKA", "WRITE")]}
+GROUP_KENGEN: dict[str, list[tuple[str, str]]] = {"原価": [("GENKA", "WRITE")], "販売": [("JUCHU", "WRITE")]}
 KIHON_KENGEN = [("MASTER", "WRITE")]
 _T = {t["phys"]: t for t in _TABLES if t.get("kind") == "table"}
 _COMMON = {"TOUROKUSHA", "TOUROKU_NICHIJI", "TOUROKU_SHORI", "KOUSHINSHA", "KOUSHIN_NICHIJI", "KOUSHIN_SHORI", "SAKUJO_FLG"}
@@ -321,18 +322,21 @@ async def _han_kenshou(db: Database, table: str, vals: dict, row: dict | None):
 
 
 async def _genka_kenshou(db: Database, table: str, meta: dict, v: dict) -> None:
-    """原価のマスタの整合（DESIGN_NOTES 97）。仕入単価：取引先・品目が行の法人のもの、単位は品目の基準単位か単位換算のある単位。
-    賃率：拠点が行の法人のもの、作業区がその拠点のもの。"""
-    if table not in ("M_SHIIRE_TANKA", "M_CHINRITSU") or not v.get("houjin_id"):
+    """原価・販売のマスタの整合（DESIGN_NOTES 97・130）。仕入単価・販売単価：取引先・品目が行の法人のもの、単位は品目の
+    基準単位か単位換算のある単位（販売単価の取引先は顧客かグループ会社）。賃率：拠点が行の法人のもの、作業区がその拠点のもの。"""
+    if table not in ("M_SHIIRE_TANKA", "M_CHINRITSU", "M_HANBAI_TANKA") or not v.get("houjin_id"):
         return
 
     def ng(riyuu):
         return GyoumuError("HOSHU_CHECK", taishou=meta["jp"], riyuu=riyuu)
 
-    if table == "M_SHIIRE_TANKA":
-        t = await one(db, "SELECT houjin_id FROM M_TORIHIKISAKI WHERE torihikisaki_id = $1", [v.get("torihikisaki_id")])
+    if table in ("M_SHIIRE_TANKA", "M_HANBAI_TANKA"):
+        t = await one(db, "SELECT houjin_id, torihikisaki_kbn FROM M_TORIHIKISAKI WHERE torihikisaki_id = $1",
+                      [v.get("torihikisaki_id")])
         if t and t["houjin_id"] != v["houjin_id"]:
             raise ng("取引先がほかの法人のものです")
+        if t and table == "M_HANBAI_TANKA" and t["torihikisaki_kbn"] not in ("CUSTOMER", "GROUP"):
+            raise ng("販売単価の取引先は顧客かグループ会社です")
         i = await one(db, "SELECT houjin_id, kijun_tani FROM M_HINMOKU WHERE hinmoku_id = $1", [v.get("hinmoku_id")])
         if i and i["houjin_id"] != v["houjin_id"]:
             raise ng("品目がほかの法人のものです")

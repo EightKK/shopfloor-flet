@@ -160,6 +160,32 @@ MESSAGES: dict[str, dict] = {
     "SHUKKABA_NASHI": {"text": "拠点 {kyoten_cd} に出荷場（保管場所の区分＝出荷場）がありません。"},
     "TANAOROSHI_JISSHI_CHUU": {"text": "拠点 {kyoten_cd} では棚卸 {tanaoroshi_no} を実施中です。先に確定してください。"},
     "TANAOROSHI_TAISHOU_GAI": {"text": "{genpinhyo_no} はこの棚卸の拠点（{kyoten_cd}）のロットではありません。"},
+    # ---- 受注：登録・引当・出荷準備（services/juchu.py。DESIGN_NOTES 120〜） ----
+    "HIKIATE_ZUMI": {"text": "{genpinhyo_no} は受注 {juchu_no} に引き当てられています（引当 {hikiate}、ほかに使える数量 {aki}）。"
+                             "先に受注の引当を外すか、引き当てていない数量の範囲で使ってください。"},
+    "HIKIATE_ZUMI_IDOU": {"text": "{genpinhyo_no} は受注 {juchu_no} に引き当てられています。移動はロット全量で動くため、"
+                                  "先に受注の引当を外してください。"},
+    "JUCHU_MEISAI_NASHI": {"text": "受注の明細（品目・数量・納期）を入れてください。"},
+    "JUCHU_SAKI_FUMEI": {"text": "受注先が正しくありません（{riyuu}）。"},
+    "JUCHU_HINMOKU_FUSEI": {"text": "品目 {itm_cd} は受注できません（{riyuu}）。"},
+    "JUCHU_NOUKI_FUSEI": {"text": "日付が正しくありません（{hizuke}）。年-月-日で入れてください。"},
+    "JUCHU_JOUTAI": {"text": "受注 {juchu_no} の行 {gyou_no} は{joutai}のため、この操作はできません。"},
+    "JUCHU_SUURYOU_KAGEN": {"text": "受注数を {suuryou} にできません。出荷済 {shukka} と出荷準備中 {junbi} の合計 {kagen} より少なくできません。"},
+    "JUCHU_TORIKESHI_FUKA": {"text": "受注 {juchu_no} の行 {gyou_no} は出荷済か出荷準備中の数量があるため取り消せません。"
+                                     "残りは「打ち切り」で完了にしてください。"},
+    "JUCHU_JUNBI_CHUU": {"text": "受注 {juchu_no} の行 {gyou_no} は出荷準備中（{shukka_no}）です。先に出荷を確定するか、"
+                                 "出荷準備を取り消してください。"},
+    "JUCHU_NIJUU": {"text": "顧客注文番号 {kokyaku_chuumon_no} の受注はすでにあります（{juchu_no}）。"},
+    "HIKIATE_TAISHOU_GAI": {"text": "{genpinhyo_no} は引き当てられません（{riyuu}）。"},
+    "HIKIATE_CHOUKA": {"text": "引当が多すぎます。行 {gyou_no} の引当待ちは {hitsuyou} です（指定 {goukei}）。"},
+    "HIKIATE_AKI_FUSOKU": {"text": "{genpinhyo_no} の引当できる数量は {aki} です（指定 {suuryou}）。"},
+    "HIKIATE_NASHI": {"text": "受注 {juchu_no} に出荷準備できる引当がありません。先にロットを引き当ててください。"},
+    "JUCHU_TORIKOMI_ERR": {"text": "受注を取込めませんでした（{kensuu}件のエラー。何も登録していません）：{ichiran}"},
+    # 受注一覧・詳細・アラートの警告（level は WARN）
+    "JUCHU_NOUKI_OKURE": {"text": "納期 {nouki_bi} を過ぎています（残 {zan}）。", "level": "WARN"},
+    "JUCHU_HIKIATE_FUSOKU": {"text": "納期 {nouki_bi}（{made}）で、引当が {fusoku} 足りません。", "level": "WARN"},
+    "JUCHU_JIDOU_KAIJO": {"text": "{genpinhyo_no} の引当 {suuryou} を自動で外しました（{riyuu}）。再引当してください。",
+                          "level": "WARN"},
     # ---- 原価：単価・賃率・月次締め（services/genka.py） ----
     "TANKA_FUSEI": {"text": "単価が正しくありません（{tanka}）。0以上の数を入れてください。"},
     "TANKA_SHIME_ZUMI": {"text": "受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。"},
@@ -197,7 +223,7 @@ MESSAGES: dict[str, dict] = {
 
 # 着手時の検証で NG が複数あるときの重要度（前ほど重要）。画面は先頭の1つだけを見せる（DESIGN_NOTES の判断 34）。
 # ロットそのものの状態（不合格・保留＝現物を保留置場へ）→ 所在（輸送中・使えない状態）→ 場所（拠点違い）→ 工程の順番。
-JUUYOUDO = ["FUGOUKAKU", "HORYUU_CHUU", "YUSOU_CHUU", "LOT_SHIYOU_FUKA", "BUZAI_SHIYOU_CHUU", "JISSHI_KYOTEN_CHIGAI", "SHOZAI_CHIGAI",
+JUUYOUDO = ["FUGOUKAKU", "HORYUU_CHUU", "YUSOU_CHUU", "LOT_SHIYOU_FUKA", "BUZAI_SHIYOU_CHUU", "HIKIATE_ZUMI", "JISSHI_KYOTEN_CHIGAI", "SHOZAI_CHIGAI",
             "HOUJINKAN_STEP", "KOUTEI_MIKANRYOU", "KOUTEI_SUBETE_KANRYOU"]
 
 

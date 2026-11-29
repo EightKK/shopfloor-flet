@@ -1,4 +1,5 @@
-"""表計算ファイルの読み書き（標準ライブラリだけ。Pyodide で動く）。マスタの一括取込（hoshu.torikomi）に使う。
+"""表計算ファイルの読み書き（標準ライブラリだけ。Pyodide で動く）。マスタの一括取込（hoshu.torikomi）と受注の取込
+（juchu_torikomi。形式は関数の説明と DESIGN_NOTES 131）に使う。
 
 - read_table(name, data) … .xlsx（最初のシート）か .csv（UTF-8〈BOM 可〉、だめなら CP932）を (見出し, 行の list) にする。
   .xlsx は zip の中の XML（sharedStrings・sheet1）を直接読む。数式は計算結果の値、日付はシリアル値のまま（列の型で変換する）。
@@ -110,3 +111,117 @@ def write_csv(header: list[str], rows: list[list]) -> bytes:
     for r in rows:
         w.writerow(["" if v is None else str(v) for v in r])
     return ("﻿" + buf.getvalue()).encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# 受注の取込（DESIGN_NOTES 131）
+# ---------------------------------------------------------------------------
+# 見出し（日本語名か英字のキー）→ キー。行は受注明細1行ずつで、見出しの項目（受注先・出荷拠点・受注日・顧客注文番号・備考）は
+# 同じ受注の行に同じ値を繰り返す。
+JUCHU_RETSU: list[tuple[str, str, bool]] = [   # (キー, 見出し, 必須)
+    ("kokyaku_chuumon_no", "顧客注文番号", True),
+    ("juchusaki_kbn", "受注先区分", True),
+    ("torihikisaki_cd", "取引先コード", False),
+    ("aite_houjin_cd", "相手法人コード", False),
+    ("kyoten_cd", "出荷拠点", True),
+    ("juchu_bi", "受注日", False),
+    ("itm_cd", "品目コード", True),
+    ("sub1", "SUB1", False),
+    ("suuryou", "数量", True),
+    ("nouki_bi", "納期", True),
+    ("tanka", "販売単価", False),
+    ("bikou", "備考", False),
+]
+_JUCHUSAKI_MEI = {"顧客": "CUSTOMER", "グループ法人": "GROUP", "グループ会社": "GROUP", "CUSTOMER": "CUSTOMER", "GROUP": "GROUP"}
+
+
+def _hizuke_cell(v: str) -> str:
+    """日付のセル（YYYY-MM-DD・YYYY/MM/DD・Excel のシリアル値）を 'YYYY-MM-DD' に。空は空。"""
+    from datetime import date, timedelta
+    v = (v or "").strip()
+    if re.fullmatch(r"\d{4,6}(\.0+)?", v):
+        return (date(1899, 12, 30) + timedelta(days=int(float(v)))).isoformat()
+    return v.replace("/", "-")
+
+
+def juchu_template() -> tuple[str, bytes]:
+    """受注の取込の見本（見出し＋例2行。同じ顧客注文番号の行が1つの受注になる）。戻り値: (ファイル名, CSV のバイト列)"""
+    rows = [["PO-0001", "顧客", "T-CUST01", "", "JP1", "2026-11-27", "FG-7310-A", "", "100", "2026-12-10", "", ""],
+            ["PO-0001", "顧客", "T-CUST01", "", "JP1", "2026-11-27", "SEMI-2040", "B", "50", "2026-12-15", "", ""]]
+    return "juchu_torikomi.csv", write_csv([h for _k, h, _r in JUCHU_RETSU], rows)
+
+
+async def juchu_torikomi(db, user: str, name: str, data: bytes, *, hikiate: bool = False) -> dict:
+    """受注の CSV（または .xlsx）を取り込む（juchu.juchu_touroku を受注ごとに呼ぶ）。
+
+    形式: 1行目が見出し（JUCHU_RETSU の見出しか英字のキー。順不同。知らない見出しは無視して知らせる）、2行目からが受注明細1行ずつ。
+          顧客注文番号・受注先区分（顧客／グループ法人、または CUSTOMER／GROUP）・出荷拠点（拠点コード）・品目コード・数量・納期は
+          必須。取引先コード（顧客は必須。グループ法人は取引先コードか相手法人コード）・相手法人コード・受注日（空は拠点の今日）・
+          SUB1・販売単価（空は販売単価マスタ）・備考は任意。日付は YYYY-MM-DD・YYYY/MM/DD・Excel のシリアル値。
+          （出荷拠点・受注先・顧客注文番号）が同じ行を1つの受注にまとめ、行の順に行番号 1〜 を付ける（受注日・備考は最初の行）。
+          同じ取引先・顧客注文番号の受注（取消を除く）がすでにあれば JUCHU_NIJUU（同じファイルを二度取り込まない）。
+    1行でも失敗したら何も登録しない（受注ごとに SAVEPOINT で失敗を集め、最後に全体を戻す）。hikiate=True なら登録と同時に引き当てる。
+    戻り値: {'juchu': [{'juchu_no','kokyaku_chuumon_no','gyou_suu'}], 'kensuu': 受注の数, 'mushi': [無視した見出し]}
+    例外: TORIKOMI_FILE_FUSEI、JUCHU_TORIKOMI_ERR（detail['errors']＝[{'gyou': ファイルの行番号,'message'}]）
+    """
+    from genpin.db.base import one
+    from . import juchu
+
+    header, rows = read_table(name, data)
+    keys = {h: k for k, h, _r in JUCHU_RETSU} | {k: k for k, _h, _r in JUCHU_RETSU} | \
+           {k.upper(): k for k, _h, _r in JUCHU_RETSU}
+    col: dict[int, str] = {}
+    mushi = []
+    for i, h in enumerate(header):
+        k = keys.get(h.strip())
+        if k:
+            col[i] = k
+        elif h.strip():
+            mushi.append(h)
+    nai = [h for k, h, req in JUCHU_RETSU if req and k not in col.values()]
+    if nai:
+        raise GyoumuError("TORIKOMI_FILE_FUSEI", riyuu=f"見出しが足りません（{'・'.join(nai)}）")
+    groups: dict[tuple, dict] = {}
+    errors: list[dict] = []
+    for n, r in enumerate(rows, start=2):
+        v = {k: (r[i] if i < len(r) else "").strip() for i, k in col.items()}
+        miss = [h for k, h, req in JUCHU_RETSU if req and not v.get(k)]
+        if miss:
+            errors.append({"gyou": n, "message": f"{'・'.join(miss)}が空です"})
+            continue
+        kbn = _JUCHUSAKI_MEI.get(v["juchusaki_kbn"])
+        if not kbn:
+            errors.append({"gyou": n, "message": f"受注先区分 {v['juchusaki_kbn']}（顧客かグループ法人）"})
+            continue
+        key = (v["kyoten_cd"], kbn, v.get("torihikisaki_cd") or "", v.get("aite_houjin_cd") or "", v["kokyaku_chuumon_no"])
+        g = groups.setdefault(key, {"head": v, "kbn": kbn, "gyou": [], "lines": []})
+        g["gyou"].append({"itm_cd": v["itm_cd"], "sub1": v.get("sub1") or "", "suuryou": v["suuryou"],
+                          "nouki_bi": _hizuke_cell(v["nouki_bi"]), "tanka": v.get("tanka") or None})
+        g["lines"].append(n)
+    out = []
+    async with db.transaction():
+        for (kyoten_cd, kbn, tori, aite, chuumon), g in groups.items():
+            h = g["head"]
+            try:
+                async with db.transaction():
+                    dup = await one(db, """SELECT j.juchu_no FROM T_JUCHU j JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = j.torihikisaki_id
+                                           LEFT JOIN M_HOUJIN a ON a.houjin_id = j.aite_houjin_id
+                                           JOIN M_KYOTEN k ON k.kyoten_id = j.kyoten_id
+                                          WHERE j.kokyaku_chuumon_no = $1 AND j.joutai_kbn <> 'CANCELLED' AND j.sakujo_flg = 0
+                                            AND k.kyoten_cd = $2 AND (t.torihikisaki_cd = $3 OR a.houjin_cd = $4) LIMIT 1""",
+                                    [chuumon, kyoten_cd, tori or None, aite or None])
+                    if dup:
+                        raise GyoumuError("JUCHU_NIJUU", kokyaku_chuumon_no=chuumon, juchu_no=dup["juchu_no"])
+                    r = await juchu.juchu_touroku(db, user, kyoten_cd=kyoten_cd, juchusaki_kbn=kbn,
+                                                  torihikisaki_cd=tori or None, aite_houjin_cd=aite or None,
+                                                  juchu_bi=_hizuke_cell(h.get("juchu_bi") or "") or None,
+                                                  kokyaku_chuumon_no=chuumon, bikou=h.get("bikou") or None,
+                                                  meisai=g["gyou"], hikiate=hikiate)
+                out.append({"juchu_no": r["juchu_no"], "kokyaku_chuumon_no": chuumon, "gyou_suu": len(g["gyou"])})
+            except GyoumuError as e:
+                errors.append({"gyou": g["lines"][0], "message": f"{chuumon}：{e.message}"})
+        if errors:
+            errors.sort(key=lambda x: x["gyou"])
+            raise GyoumuError("JUCHU_TORIKOMI_ERR", kensuu=len(errors),
+                              ichiran="／".join(f"{x['gyou']}行目 {x['message']}" for x in errors[:5]), errors=errors)
+    return {"juchu": out, "kensuu": len(out), "mushi": mushi}

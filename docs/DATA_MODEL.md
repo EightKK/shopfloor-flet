@@ -424,6 +424,19 @@
 - UK (KYOTEN_ID, SAGYOUKU_ID, TEKIYOU_KAISHI_BI)
 - CHINRITSU 賃率（1時間あたり・機能通貨）
 
+### M_HANBAI_TANKA 販売単価
+
+受注明細の単価の初期値。取引先（顧客・グループ法人）×品目×単位ごとに有効開始日で持ち、受注日（出荷拠点の暦日）に有効な行のうち有効開始日が最も新しいものを使う。単価は法人の機能通貨で、その単位1あたり。原価（仕入単価・賃率・受払表）とは混ぜない。
+
+- PK HANBAI_TANKA_ID 販売単価ID
+- FK HOUJIN_ID 法人
+- FK TORIHIKISAKI_ID 取引先
+- FK HINMOKU_ID 品目
+- TANI 単位
+- TEKIYOU_KAISHI_BI 有効開始日
+- UK (TORIHIKISAKI_ID, HINMOKU_ID, TANI, TEKIYOU_KAISHI_BI)
+- TANKA 単価（単位あたり・機能通貨）
+
 ### T_HENKOU_IRAI 変更依頼
 
 版を持つマスタの変更は必ず変更依頼を通す。影響確認は、対象品目を使う仕掛・在庫のロットを逆展開して行う。
@@ -684,6 +697,51 @@
 - SHUPPATSU_NICHIJI 出発日時
 - TOUCHAKU_NICHIJI 到着日時
 - JOUTAI_KBN 状態
+
+### T_JUCHU 受注
+
+受注の見出し。受注先は顧客かグループ法人（外注先への有償支給は受注なしで出荷する）。登録と在庫の引当は別の操作。出荷拠点の良品在庫からロットを引き当て、出荷準備で倉庫の出荷（準備）を作る。金額は法人の機能通貨で、消費税は扱わない。
+
+- PK JUCHU_ID 受注ID
+- FK HOUJIN_ID 法人
+- UK JUCHU_NO 受注番号
+- JUCHUSAKI_KBN 受注先区分
+- FK TORIHIKISAKI_ID 受注先の取引先
+- FK AITE_HOUJIN_ID 相手法人（任意。グループ法人のとき）
+- FK KYOTEN_ID 出荷拠点
+- JUCHU_BI 受注日
+- KOKYAKU_CHUUMON_NO 顧客注文番号（任意。参照のみ）
+- BIKOU 備考
+- JOUTAI_KBN 状態
+
+### T_JUCHU_MEISAI 受注明細
+
+受注の行。数量は品目の基準単位だけ。引当数・出荷準備中の数・出荷済数は受注引当から数え、受注数−出荷済数＝残数が0で完了。数量は（出荷済＋出荷準備中）を下回れない。
+
+- PK JUCHU_MEISAI_ID 受注明細ID
+- FK JUCHU_ID 受注
+- GYOU_NO 行番号
+- UK (JUCHU_ID, GYOU_NO)
+- FK HINMOKU_ID 品目
+- JUCHU_SUURYOU 受注数
+- TANI 単位（品目の基準単位）
+- NOUKI_BI 納期
+- HANBAI_TANKA 販売単価（任意。単位あたり・機能通貨）
+- JOUTAI_KBN 状態
+- KANRYOU_RIYUU 完了理由（任意。打ち切り・取消のとき）
+
+### T_JUCHU_HIKIATE 受注引当
+
+受注明細×ロット×引当数。ロットの一部だけを引き当てられ、残りは別の受注に引き当てられる。出荷準備で出荷明細を指し（出荷明細と受注明細の対応）、出荷確定で出荷済になる。解除・自動解除の行は記録として残す。受払は作らない。
+
+- PK JUCHU_HIKIATE_ID 受注引当ID
+- FK JUCHU_MEISAI_ID 受注明細
+- FK LOT_ID ロット
+- HIKIATE_SUURYOU 引当数
+- JOUTAI_KBN 状態
+- FK SHUKKA_MEISAI_ID 出荷明細（任意。出荷準備・出荷済のとき）
+- KAIJO_NICHIJI 解除日時（任意）
+- KAIJO_RIYUU 解除理由（任意）
 
 ### T_SHUKKA 出荷
 

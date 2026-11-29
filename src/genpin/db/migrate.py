@@ -126,6 +126,37 @@ async def _seed_genka(db: Database) -> None:
     await seed_genka(db)
 
 
+async def _seed_juchu(db: Database) -> None:
+    """受注の表を足した DB に、サンプルの取引先・品目があれば販売単価、ロール「営業」と担当、受注のアラート条件を入れる。
+    受注そのものは入れない（前の版の在庫に引当を作らない）。"""
+    from genpin.schema.seed import seed_juchu_master
+    await seed_juchu_master(db)
+
+
+def code_sql(*shubetsu: str) -> str:
+    """codes.py のコード種別の M_CODE の行を足す SQL（すでにある行は足さない）。区分を足した表・制約の移行に使う。"""
+    from genpin.schema.codes import CODES
+
+    def q(x: str) -> str:
+        return "'" + x.replace("'", "''") + "'"
+    vals = ", ".join(f"({q(sh)}, {q(c)}, {q(ja)}, {q(en)}, {i * 10})"
+                     for sh in shubetsu for i, (c, ja, en) in enumerate(CODES[sh], start=1))
+    return ("INSERT INTO M_CODE (CODE_SHUBETSU, CODE, HYOUJI_MEI_JA, HYOUJI_MEI_EN, HYOUJI_JUN)\n"
+            f"SELECT v.s, v.c, v.ja, v.en, v.j FROM (VALUES {vals}) AS v(s, c, ja, en, j)\n"
+            "WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = v.s AND m.CODE = v.c AND m.SAKUJO_FLG = 0);\n")
+
+
+def check_sql(table: str, column: str) -> str:
+    """schema.sql にある表・列の区分の CHECK 制約を作り直す SQL（制約名・定義は schema.sql のもの）。"""
+    m = re.search(rf"^CREATE TABLE {table} \(.*?\n\);", schema_sql(), re.S | re.M)
+    if not m:
+        raise ValueError(f"schema.sql に {table} がありません")
+    c = re.search(rf"CONSTRAINT (\w+) CHECK \({column} IN \(.*?\)\)", m.group(0))
+    if not c:
+        raise ValueError(f"schema.sql に {table}.{column} の CHECK がありません")
+    return f"ALTER TABLE {table} DROP CONSTRAINT {c.group(1)};\nALTER TABLE {table} ADD {c.group(0)};\n"
+
+
 def schema_ddl(*tables: str) -> str:
     """schema.sql から表の定義（CREATE TABLE・一意インデックス・外部キー・検索用インデックス）を抜き出す。
     後から足した表を既存の DB に足すのに使う（同じ定義を2か所に書かない）。"""
@@ -207,6 +238,10 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
 """),
     ("m_shiire_tanka", "shiire_tanka_id", schema_ddl("M_SHIIRE_TANKA", "M_CHINRITSU"), _seed_genka),
     ("t_getsuji_shime", "getsuji_shime_id", schema_ddl("T_GETSUJI_SHIME", "T_GETSUJI_SHIME_MEISAI")),
+    # 受注：販売単価・受注・受注明細・受注引当（DESIGN_NOTES 120〜）
+    ("t_juchu", "juchu_id", schema_ddl("M_HANBAI_TANKA", "T_JUCHU", "T_JUCHU_MEISAI", "T_JUCHU_HIKIATE")
+     + code_sql("JUCHUSAKI_KBN", "T_JUCHU.JOUTAI_KBN", "T_JUCHU_MEISAI.JOUTAI_KBN", "T_JUCHU_HIKIATE.JOUTAI_KBN",
+                "JUCHU_SHINCHOKU"), _seed_juchu),
 ]
 
 
@@ -221,6 +256,8 @@ INSERT INTO M_CODE (CODE_SHUBETSU, CODE, HYOUJI_MEI_JA, HYOUJI_MEI_EN, HYOUJI_JU
 SELECT 'JISHOU_KBN', 'HIKITSUGI', '次の製品へ引継ぎ', 'Hand over', 80
 WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = 'JISHOU_KBN' AND m.CODE = 'HIKITSUGI' AND m.SAKUJO_FLG = 0);
 """),
+    # アラートの対象「納期遅れ・引当不足・引当の自動解除」（DESIGN_NOTES 127）
+    ("ck_m_alert_rule_1", "HIKIATE_KAIJO", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
 ]
 
 
