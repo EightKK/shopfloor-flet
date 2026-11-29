@@ -223,6 +223,10 @@ async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: 
                     await add_rireki(db, user, S_SHOCHI, lot=lot, usage_id=kitei["bop_shiyou_kasho_id"],
                                      step_id=kitei["koutei_group_step_id"], jishou="ARRIVE",
                                      kyoten_id=lot["shozai_kyoten_id"], now=now)
+                else:   # 行き先が無く在庫に入れた＝その工程を終えた（受払表の工程別の残高を再現するため。DESIGN_NOTES 103）
+                    await add_rireki(db, user, S_SHOCHI, lot=lot, usage_id=lot["genzai_bop_shiyou_kasho_id"],
+                                     step_id=lot["genzai_koutei_group_step_id"], jishou="COMPLETE",
+                                     kyoten_id=lot["shozai_kyoten_id"], now=now)
             else:
                 await update(db, "T_LOT", lot["lot_id"], vals, user, S_SHOCHI)
         else:  # SCRAP

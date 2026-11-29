@@ -107,6 +107,8 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | TANAOROSHI_TAISHOU_GAI |  | ERROR | {genpinhyo_no} はこの棚卸の拠点（{kyoten_cd}）のロットではありません。 |
 | TANKA_FUSEI |  | ERROR | 単価が正しくありません（{tanka}）。0以上の数を入れてください。 |
 | TANKA_SHIME_ZUMI |  | ERROR | 受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。 |
+| KIKAN_FUSEI |  | ERROR | 期間が正しくありません（{kaishi}〜{shuuryou}）。開始日と終了日を年-月-日で、開始日が終了日と同じか前になるように入れてください。 |
+| CSV_SHURUI_FUSEI |  | ERROR | CSV の種類が正しくありません（{shurui}）。集計表（SHUUKEI）か明細（MEISAI）を選んでください。 |
 | FUTEKIGOU_KIHYOU_ZUMI |  | ERROR | このロットには処置が終わっていない不適合 {futekigou_no} があります。その不適合の処置を決めてください。 |
 | FUTEKIGOU_SHOCHI_ZUMI |  | ERROR | 不適合 {futekigou_no} はすでに処置（{shochi}）が決まっています。 |
 | SAGYOU_CHUU_SHOCHI |  | ERROR | ロット {genpinhyo_no} は作業中です（工程実績 {koutei_jisseki_no}）。工程実績入力で着手を取り消してから処置してください。 |
@@ -752,6 +754,66 @@ shochi_kbn:
 
 戻り値: [{'houjin_cd','kyoten_cd','kyoten_mei','kyoten_kbn','itm_cd','sub1','hinmoku_mei','tani',
           'butsuri_joutai_kbn','hinshitsu_joutai_kbn','horyuu_flg','suuryou': Decimal,'lot_suu': int}]
+```
+
+## ukeharai.py
+
+受払表（数量）：拠点×工程グループ×工程×品目×単位ごとの 期首残・受（受入・産出・前工程から・移動入）・
+払（投入・出荷・廃棄・次工程へ・移動出）・棚卸調整・期末残、と輸送中。行を選んだときの時系列の明細と CSV。
+
+- 列は受払区分→列の対応表 RETSU の1か所で決める。集計・CSV・画面・月次締めはこの表を読んで列を作る
+  （新しい区分は RETSU に1行足せば列が増える）。金額の評価規則（KINGAKU_KISOKU）は段階3（総平均）で使う。
+- 受払は T_LOT_UKEHARAI、工程の割り当てと工程間の振替は T_LOT_KOUTEI_RIREKI、拠点間の移動は T_IDOU_DENPYOU から
+  再現する（_ukeharai_events）。日は拠点のタイムゾーンの暦日。集計は Python で行う。
+- 分割・統合は明細には出し、集計では相殺する（列 BUNKATSU は表示しない。正味は0）。数量0の受払は出さない。
+判断は docs/DESIGN_NOTES.md 102〜107。
+
+### `ukeharai.ukeharai_csv(db: Database, *, shurui: str = SHUUKEI, houjin_cd: str | None = None, kyoten_cd: str | None = None, itm_cd: str | None = None, kaishi: str, shuuryou: str) -> str`
+
+```text
+受払表の CSV（Excel で開けるよう先頭に BOM、改行 CRLF）。条件は ukeharai_hyou と同じ。
+
+引数: shurui＝'SHUUKEI'（集計表：行のキーと名前＋retsu_teigi() の列。行に 'kingaku' があれば各列の金額の列も足す）／
+      'MEISAI'（明細：集計表の各行の期間内の受払を、行ごとに時系列で。行のキー＋日時・区分・発生元・番号・現品票番号・
+      増減・残高。分割・統合も出す）
+戻り値: CSV の文字列
+例外: KIKAN_FUSEI、MASTER_NASHI、CSV_SHURUI_FUSEI
+```
+
+### `ukeharai.ukeharai_hyou(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None, itm_cd: str | None = None, kaishi: str, shuuryou: str) -> dict`
+
+```text
+数量の受払表（拠点×工程グループ×工程×品目×単位）。日は拠点のタイムゾーンの暦日。
+
+引数: kaishi・shuuryou＝'YYYY-MM-DD'（両端を含む）。houjin_cd（ロットの所有法人）・kyoten_cd・itm_cd（SUB は問わない）で絞る
+行: 期首残（開始日より前の累計）か期間内の受払か輸送中がある行（結果が0でも出す）。工程なし＝工程グループ・工程が ''。
+    期首残＋受（受入・産出・前工程から・移動入）−払（投入・出荷・廃棄・次工程へ・移動出）±棚卸調整＝期末残。
+    払の列は正の数（取消の打ち消しは同じ列から差し引く）。分割・統合は列に出さない（相殺）。
+    輸送中＝終了日の終わりに移動中の数量（移動先の行に出し、期末残には入れない）。
+戻り値: {'kaishi','shuuryou','retsu': retsu_teigi() の list,
+         'rows': [{'key': {'houjin_cd','kyoten_cd','itm_cd','sub1','sub2','sub3','tani','koutei_group_cd','koutei_cd'}
+                            （ukeharai_meisai にそのまま渡せる）,
+                   'houjin_cd','kyoten_cd','kyoten_mei','itm_cd','sub1','sub2','sub3','hinmoku_mei','tani',
+                   'koutei_group_cd','koutei_group_mei','koutei_cd','koutei_mei',
+                   'suuryou': {列キー: Decimal}（RETSU の全列。表示しない BUNKATSU・KAKOUHI も入る）,
+                   'kishu_zan','kimatsu_zan','yusouchuu': Decimal}]（法人・拠点・品目・工程なしを後に・工程の順）}
+例外: KIKAN_FUSEI（日付の形・開始＞終了）、MASTER_NASHI（法人）
+```
+
+### `ukeharai.ukeharai_meisai(db: Database, *, kyoten_cd: str, itm_cd: str, sub1: str = , sub2: str = , sub3: str = , tani: str | None = None, koutei_group_cd: str = , koutei_cd: str = , houjin_cd: str | None = None, kaishi: str, shuuryou: str) -> dict`
+
+```text
+受払表の1行の明細（期間内の受払を時系列で。分割・統合も出す）。行のキーは ukeharai_hyou の rows[].key をそのまま渡す。
+
+引数: houjin_cd 省略時は拠点の管理元法人（品目の法人）、tani 省略時は品目の基準単位、工程なしは koutei_group_cd・koutei_cd＝''
+戻り値: {'key','kishu_zan','kimatsu_zan','yusouchuu': Decimal,
+         'meisai': [{'hassei_nichiji'（UTC の ISO 文字列）,'nichiji'（拠点の時刻 'YYYY-MM-DD HH:MM'）,'hizuke',
+                     'retsu_cd','retsu_mei','gawa','hasseimoto_shubetsu_kbn','hasseimoto_mei'（例「受入」「工程の移り（到着）」
+                     「ロット変換の取消」）,'hasseimoto_no'（受入番号・出荷番号・変換番号・移動伝票番号・不適合番号・棚卸番号、
+                     工程の移りは工程実績番号か事象名）,'koutei_jisseki_no','genpinhyo_no','zougen'（±）,
+                     'zandaka'（期首残からの累計）,'bunkatsu_tougou','torikeshi','aite_kyoten_cd'（移動の相手）}],
+         'yusou': [{'idou_denpyou_no','genpinhyo_no','suuryou','shuppatsu_nichiji'}]（終了日の終わりに輸送中のもの）}
+例外: KIKAN_FUSEI、MASTER_NASHI（拠点・法人・品目）
 ```
 
 ## idou.py

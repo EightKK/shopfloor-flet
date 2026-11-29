@@ -163,6 +163,9 @@ MESSAGES: dict[str, dict] = {
     # ---- 原価：単価・賃率・月次締め（services/genka.py） ----
     "TANKA_FUSEI": {"text": "単価が正しくありません（{tanka}）。0以上の数を入れてください。"},
     "TANKA_SHIME_ZUMI": {"text": "受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。"},
+    # ---- 受払表（services/ukeharai.py） ----
+    "KIKAN_FUSEI": {"text": "期間が正しくありません（{kaishi}〜{shuuryou}）。開始日と終了日を年-月-日で、開始日が終了日と同じか前になるように入れてください。"},
+    "CSV_SHURUI_FUSEI": {"text": "CSV の種類が正しくありません（{shurui}）。集計表（SHUUKEI）か明細（MEISAI）を選んでください。"},
     # ---- 品質の後処理（services/hinshitsu.py） ----
     "FUTEKIGOU_KIHYOU_ZUMI": {"text": "このロットには処置が終わっていない不適合 {futekigou_no} があります。その不適合の処置を決めてください。"},
     "FUTEKIGOU_SHOCHI_ZUMI": {"text": "不適合 {futekigou_no} はすでに処置（{shochi}）が決まっています。"},
