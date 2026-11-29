@@ -415,10 +415,10 @@ async def shiire_ukeire_ichiran(db: Database, kyoten_cd: str, limit: int = 30) -
     """拠点の仕入先からの受入（新しい順）。
 
     戻り値: [{'ukeire_no','ukeire_nichiji','torihikisaki_mei','genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani',
-              'shiiresaki_lot_no','gaibu_denpyou_no'}]
+              'shiiresaki_lot_no','gaibu_denpyou_no','ukeire_tanka'}]
     """
     return await db.query(f"""SELECT u.ukeire_no, u.ukeire_nichiji, t.torihikisaki_mei, l.genpinhyo_no, i.itm_cd, i.sub1,
-                                     i.hinmoku_mei, u.suuryou, l.tani, u.shiiresaki_lot_no, u.gaibu_denpyou_no
+                                     i.hinmoku_mei, u.suuryou, l.tani, u.shiiresaki_lot_no, u.gaibu_denpyou_no, u.ukeire_tanka
                                 FROM T_UKEIRE u JOIN M_KYOTEN k ON k.kyoten_id = u.kyoten_id
                                 JOIN T_LOT l ON l.lot_id = u.lot_id JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
                                 LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = u.torihikisaki_id

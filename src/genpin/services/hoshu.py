@@ -36,7 +36,11 @@ GROUPS: list[tuple[str, list[str]]] = [
     ("作業標準", ["M_SAGYOU_HYOUJUN", "M_SAGYOU_HYOUJUN_TEJUN"]),
     ("共通", ["M_SAIBAN_HANI", "M_KYOTEN_CALENDAR", "T_HENKOU_IRAI", "M_USER", "M_ROLE", "M_USER_ROLE", "M_ROLE_KENGEN",
               "M_ALERT_RULE"]),
+    ("原価", ["M_SHIIRE_TANKA", "M_CHINRITSU"]),
 ]
+# 表のまとまりを保守するのに要る権限（どれか1つ。services/kengen.py）。無いまとまりはマスタの登録
+GROUP_KENGEN: dict[str, list[tuple[str, str]]] = {"原価": [("GENKA", "WRITE")]}
+KIHON_KENGEN = [("MASTER", "WRITE")]
 _T = {t["phys"]: t for t in _TABLES if t.get("kind") == "table"}
 _COMMON = {"TOUROKUSHA", "TOUROKU_NICHIJI", "TOUROKU_SHORI", "KOUSHINSHA", "KOUSHIN_NICHIJI", "KOUSHIN_SHORI", "SAKUJO_FLG"}
 HAN_TABLES = ("M_SEIHIN_BOP", "M_KOUTEI_GROUP", "M_KENSA_KIKAKU", "M_SAGYOU_HYOUJUN")   # 版を持つ親
@@ -120,8 +124,8 @@ def _ref_table(c: dict) -> str:
 
 
 def hoshu_tables() -> list[dict]:
-    """保守できる表の一覧（画面の左）。戻り値: [{'group','tables': [{'table','jp','note','han','eikyou'}]}]"""
-    return [{"group": g, "tables": [{"table": t, "jp": _T[t]["jp"], "note": _T[t].get("note") or "",
+    """保守できる表の一覧（画面の左）。戻り値: [{'group','kengen': [(機能コード, 強さ)],'tables': [{'table','jp','note','han','eikyou'}]}]"""
+    return [{"group": g, "kengen": GROUP_KENGEN.get(g, KIHON_KENGEN), "tables": [{"table": t, "jp": _T[t]["jp"], "note": _T[t].get("note") or "",
                                      "han": t in HAN_TABLES, "eikyou": t in EIKYOU_TABLES} for t in ts]}
             for g, ts in GROUPS]
 
@@ -316,6 +320,35 @@ async def _han_kenshou(db: Database, table: str, vals: dict, row: dict | None):
                           joutai={"APPROVED": "承認済", "OBSOLETE": "廃止"}.get(p["joutai_kbn"], p["joutai_kbn"]))
 
 
+async def _genka_kenshou(db: Database, table: str, meta: dict, v: dict) -> None:
+    """原価のマスタの整合（DESIGN_NOTES 97）。仕入単価：取引先・品目が行の法人のもの、単位は品目の基準単位か単位換算のある単位。
+    賃率：拠点が行の法人のもの、作業区がその拠点のもの。"""
+    if table not in ("M_SHIIRE_TANKA", "M_CHINRITSU") or not v.get("houjin_id"):
+        return
+
+    def ng(riyuu):
+        return GyoumuError("HOSHU_CHECK", taishou=meta["jp"], riyuu=riyuu)
+
+    if table == "M_SHIIRE_TANKA":
+        t = await one(db, "SELECT houjin_id FROM M_TORIHIKISAKI WHERE torihikisaki_id = $1", [v.get("torihikisaki_id")])
+        if t and t["houjin_id"] != v["houjin_id"]:
+            raise ng("取引先がほかの法人のものです")
+        i = await one(db, "SELECT houjin_id, kijun_tani FROM M_HINMOKU WHERE hinmoku_id = $1", [v.get("hinmoku_id")])
+        if i and i["houjin_id"] != v["houjin_id"]:
+            raise ng("品目がほかの法人のものです")
+        if i and v.get("tani") and v["tani"] != i["kijun_tani"] and not await one(
+                db, "SELECT 1 AS x FROM M_HINMOKU_TANI_KANSAN WHERE hinmoku_id = $1 AND tani = $2 AND sakujo_flg = 0",
+                [v["hinmoku_id"], v["tani"]]):
+            raise ng(f"単位 {v['tani']} は品目の基準単位（{i['kijun_tani']}）でも単位換算のある単位でもありません")
+    else:
+        k = await one(db, "SELECT houjin_id FROM M_KYOTEN WHERE kyoten_id = $1", [v.get("kyoten_id")])
+        if k and k["houjin_id"] != v["houjin_id"]:
+            raise ng("拠点がほかの法人のものです")
+        ku = await one(db, "SELECT kyoten_id FROM M_SAGYOUKU WHERE sagyouku_id = $1", [v.get("sagyouku_id")])
+        if ku and ku["kyoten_id"] != v.get("kyoten_id"):
+            raise ng("作業区がその拠点のものではありません")
+
+
 # ---------------------------------------------------------------------------
 # 登録・変更・削除・複製
 # ---------------------------------------------------------------------------
@@ -339,6 +372,7 @@ async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int 
         if c["required"] and merged.get(c["col"]) is None:
             raise GyoumuError("HOSHU_HISSU", koumoku=c["jp"])
     await _han_kenshou(db, table, vals, row)
+    await _genka_kenshou(db, table, meta, merged)
     if row is not None:
         old = await _han_oya(db, table, {}, row)
         new = await _han_oya(db, table, vals, None)

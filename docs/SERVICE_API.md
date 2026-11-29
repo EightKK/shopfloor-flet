@@ -105,6 +105,8 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | SHUKKABA_NASHI |  | ERROR | 拠点 {kyoten_cd} に出荷場（保管場所の区分＝出荷場）がありません。 |
 | TANAOROSHI_JISSHI_CHUU |  | ERROR | 拠点 {kyoten_cd} では棚卸 {tanaoroshi_no} を実施中です。先に確定してください。 |
 | TANAOROSHI_TAISHOU_GAI |  | ERROR | {genpinhyo_no} はこの棚卸の拠点（{kyoten_cd}）のロットではありません。 |
+| TANKA_FUSEI |  | ERROR | 単価が正しくありません（{tanka}）。0以上の数を入れてください。 |
+| TANKA_SHIME_ZUMI |  | ERROR | 受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。 |
 | FUTEKIGOU_KIHYOU_ZUMI |  | ERROR | このロットには処置が終わっていない不適合 {futekigou_no} があります。その不適合の処置を決めてください。 |
 | FUTEKIGOU_SHOCHI_ZUMI |  | ERROR | 不適合 {futekigou_no} はすでに処置（{shochi}）が決まっています。 |
 | SAGYOU_CHUU_SHOCHI |  | ERROR | ロット {genpinhyo_no} は作業中です（工程実績 {koutei_jisseki_no}）。工程実績入力で着手を取り消してから処置してください。 |
@@ -870,7 +872,7 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 例外: SHOZAI_CHIGAI, UKEIRE_MOTO_FUSEI（ロットが無い・区分が不正）ほか idou_shuppatsu・shukka の例外
 ```
 
-### `idou.touchaku_ukeire(db: Database, user: str, *, denpyou_no: str, kyoten_cd: str, seihin_bop_id: int | None = None, hinmoku_id: int | None = None, suuryou=None, hokan_basho_cd: str | None = None) -> dict`
+### `idou.touchaku_ukeire(db: Database, user: str, *, denpyou_no: str, kyoten_cd: str, seihin_bop_id: int | None = None, hinmoku_id: int | None = None, suuryou=None, hokan_basho_cd: str | None = None, tanka=None, tanka_meisai: dict | None = None) -> dict`
 
 ```text
 輸送中の伝票の到着（移動伝票）または受入（法人間出荷・有償支給。まだ受け入れていない明細をまとめて）。1トランザクション。
@@ -878,9 +880,10 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 引数: kyoten_cd＝受ける拠点（端末の拠点）。移動伝票は移動先拠点、法人間は相手法人の拠点、有償支給は出した法人の拠点であること。
       seihin_bop_id＝法人間の受入ロットを受入法人の製品BOPの仕掛として始めるとき（省略時は在庫）
       hinmoku_id・suuryou＝有償支給の戻りの品目（自法人）と数量（省略時は出荷数量）。明細が複数でも同じ品目
+      tanka＝受入単価（全明細に同じ値）、tanka_meisai＝{出荷明細ID: 受入単価}（こちらが優先）。省略時は ukeire と同じ
 戻り値: {'denpyou_no','kubun','shubetsu',
          'taiou': [{'shukka_genpinhyo_no','shukka_itm_cd','shukka_sub1','shukka_suuryou','ukeire_genpinhyo_no','itm_cd','sub1',
-                    'hinmoku_mei','suuryou','tani','houjin_cd','ukeire_no','lot_taiou_id'}]（受入のとき）,
+                    'hinmoku_mei','suuryou','tani','houjin_cd','ukeire_no','ukeire_tanka','lot_taiou_id'}]（受入のとき）,
          'lots': [lot_summary]（到着のとき）, 'denpyou': denpyou_shousai の形（登録後）}
 例外: IDOU_JOUTAI, UKEIRE_ZUMI, UKEIRE_MOTO_FUSEI（顧客出荷・受ける拠点が違う）, HINMOKU_TAIOU_NASHI ほか ukeire の例外
 ```
@@ -902,7 +905,7 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 その拠点から出せるロットの候補（デモ用の「候補」ボタン）。戻り値: [lot_summary]（現品票番号順）
 ```
 
-### `idou.ukeire(db: Database, user: str, *, kyoten_cd: str, ukeiremoto_kbn: str, suuryou=None, hinmoku_id: int | None = None, shukka_meisai_id: int | None = None, torihikisaki_cd: str | None = None, gaibu_denpyou_no: str | None = None, shiiresaki_lot_no: str | None = None, seihin_bop_id: int | None = None, genpinhyo_no: str | None = None, hinshitsu: str | None = None, hokan_basho_cd: str | None = None) -> dict`
+### `idou.ukeire(db: Database, user: str, *, kyoten_cd: str, ukeiremoto_kbn: str, suuryou=None, hinmoku_id: int | None = None, shukka_meisai_id: int | None = None, torihikisaki_cd: str | None = None, gaibu_denpyou_no: str | None = None, shiiresaki_lot_no: str | None = None, seihin_bop_id: int | None = None, genpinhyo_no: str | None = None, hinshitsu: str | None = None, hokan_basho_cd: str | None = None, tanka=None) -> dict`
 
 ```text
 受入（受入法人で新しいロットを作る）。
@@ -914,10 +917,13 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
     seihin_bop_id  … 受入ロットを受入法人の製品BOPの仕掛として始めるとき（最初のステップの待ち）。省略時は在庫
     genpinhyo_no   … 事前印刷のラベル番号（拠点の範囲内）
     hinshitsu      … 品質状態（省略時：GROUP は出荷側ロットを引き継ぎ、ほかは PASS）
-記録: T_UKEIRE、新しい T_LOT と発行履歴（受入時発行）、T_LOT_UKEHARAI（受入＋、発生元＝受入）。
+    tanka          … 受入単価（受入の単位＝品目の基準単位あたり・受入法人の機能通貨）。省略（None・空）時は受入元の取引先の
+                     仕入単価マスタ（受入の日に有効なもの）、それも無ければ NULL（DESIGN_NOTES 98）
+記録: T_UKEIRE（受入単価を含む）、新しい T_LOT と発行履歴（受入時発行）、T_LOT_UKEHARAI（受入＋、発生元＝受入）。
       GROUP・SUBCON は T_LOT_TAIOU（法人間／有償支給。出荷明細と受入の両側を持つ）で系譜をつなぐ。
-戻り値: {'ukeire_no','ukeire_id','lot': lot_summary,'lot_taiou_id': int|None,'shukka_lot_genpinhyo_no': str|None}
-例外: UKEIRE_MOTO_FUSEI, UKEIRE_ZUMI, HINMOKU_TAIOU_NASHI
+戻り値: {'ukeire_no','ukeire_id','ukeire_tanka': Decimal|None,'lot': lot_summary,'lot_taiou_id': int|None,
+         'shukka_lot_genpinhyo_no': str|None}
+例外: UKEIRE_MOTO_FUSEI, UKEIRE_ZUMI, HINMOKU_TAIOU_NASHI, TANKA_FUSEI
 ```
 
 ## souko.py
@@ -987,7 +993,7 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 拠点の仕入先からの受入（新しい順）。
 
 戻り値: [{'ukeire_no','ukeire_nichiji','torihikisaki_mei','genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani',
-          'shiiresaki_lot_no','gaibu_denpyou_no'}]
+          'shiiresaki_lot_no','gaibu_denpyou_no','ukeire_tanka'}]
 ```
 
 ### `souko.shukka_junbi_ichiran(db: Database, kyoten_cd: str | None = None) -> list[dict]`
@@ -1052,6 +1058,72 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 棚卸の明細。戻り値: {'tanaoroshi_no','kyoten_cd','joutai_kbn','kijun_nichiji',
 'meisai': [{'genpinhyo_no','itm_cd','sub1','hinmoku_mei','tani','hokan_basho_mei','butsuri_joutai_kbn',
             'choubo_suuryou','jitsudana_suuryou'|None,'sai_suuryou'|None}], 'lot_suu','nyuuryoku_zumi','sai_suu'}
+```
+
+## genka.py
+
+原価：仕入単価・賃率（指定日に有効な値の引き当て）、受入単価の初期値と後からの訂正、締めの判定。
+
+- 仕入単価（M_SHIIRE_TANKA）＝取引先×品目×単位×有効開始日 → 単位あたりの単価。賃率（M_CHINRITSU）＝拠点×作業区×有効開始日
+  → 1時間あたりの金額。どちらも法人の機能通貨。指定日（拠点の暦日）以前で有効開始日が最も新しい行を使う。
+- マスタの一覧・登録・変更・論理削除はマスタ保守（services/hoshu.py の表「原価」）で行う。
+- 受入単価（T_UKEIRE.UKEIRE_TANKA）は受入のとき（idou.ukeire）に入れる。省略時は仕入単価マスタの値、それも無ければ NULL。
+- 締めた月（T_GETSUJI_SHIME）に入った受入の単価は直せない。締めの表が空なら常に直せる。
+判断は docs/DESIGN_NOTES.md 97〜101。
+
+### `genka.chinritsu(db: Database, *, sagyouku_id: int, kyoten_id: int | None = None, hizuke: date | datetime | str | None = None, tz: str | None = None) -> dict | None`
+
+```text
+指定日に有効な賃率（拠点×作業区。1時間あたり）。kyoten_id 省略時は作業区の拠点。
+
+戻り値: {'chinritsu': Decimal（1時間あたり）,'tekiyou_kaishi_bi','chinritsu_id'} か None（無い）
+```
+
+### `genka.shiire_tanka(db: Database, *, torihikisaki_id: int, hinmoku_id: int, tani: str, hizuke: date | datetime | str | None = None, tz: str | None = None) -> dict | None`
+
+```text
+指定日に有効な仕入単価（取引先×品目×単位）。
+
+同じ単位の行を優先する。無ければ品目単位換算（M_HINMOKU_TANI_KANSAN。基準単位は係数1）で直せる別の単位の行から
+換算する（単価 × 求める単位の係数 ÷ 行の単位の係数）。どちらも有効開始日 ≤ 指定日で最も新しい行。
+引数: hizuke＝日付（'YYYY-MM-DD'・date）か日時（tz のタイムゾーンの暦日にする）。省略時は今日
+戻り値: {'tanka': Decimal（求める単位あたり）,'tani','moto_tani'（行の単位）,'kansan': bool,'tekiyou_kaishi_bi',
+         'shiire_tanka_id'} か None（無い）
+```
+
+### `genka.shime_zumi(db: Database, houjin_id: int, hassei_nengetsu: str, touroku_nichiji: datetime | str) -> dict | None`
+
+```text
+その取引がもう月次締めに入ったか。入っていればその締め（{'shime_nengetsu','shime_nichiji'}）、まだなら None。
+
+取引は属する月（hassei_nengetsu。拠点の暦月）の締めに入る。ただしその月の締め日時より後に登録された取引は、
+次の締めていない月に入る（DESIGN_NOTES 100）。古い月から順に締めるので、「属する月以降の締めで、締め日時が登録日時
+以後のもの」があれば、そのどれか（最も古いもの）に入っている。締めの表が空なら常に None。
+```
+
+### `genka.shokichi_by_id(db: Database, *, torihikisaki_id: int | None, hinmoku_id: int, tani: str, hizuke: date | datetime | str | None = None, tz: str | None = None) -> Decimal | None`
+
+```text
+受入単価の初期値（仕入単価マスタ。取引先が無い・単価が無いときは None）。idou.ukeire が使う。
+```
+
+### `genka.ukeire_tanka_shokichi(db: Database, *, kyoten_cd: str, hinmoku_id: int, torihikisaki_cd: str | None = None, shukka_meisai_id: int | None = None, hizuke: date | datetime | str | None = None) -> dict`
+
+```text
+受入画面の単価の初期値（受入法人の仕入単価マスタ。受入の単位＝品目の基準単位）。
+
+引数: 取引先は torihikisaki_cd（仕入先）か shukka_meisai_id（法人間＝相手法人の取引先、有償支給＝出荷先の取引先）。
+      hizuke 省略時は拠点の今日
+戻り値: {'tanka': Decimal|None,'tani','tsuuka_cd'（法人の機能通貨）,'torihikisaki_id'}
+```
+
+### `genka.ukeire_tanka_shuusei(db: Database, user: str, ukeire_no: str, tanka) -> dict`
+
+```text
+受入の単価を入れ直す（締めていない月の受入だけ）。tanka＝単価（受入の単位あたり・機能通貨。空・None で未入力に戻す）。
+
+戻り値: {'ukeire_no','ukeire_tanka': Decimal|None,'mae_tanka': 直す前の値}
+例外: MASTER_NASHI（受入が無い）、TANKA_FUSEI、TANKA_SHIME_ZUMI（締めた月に入っている）
 ```
 
 ## hoshu.py
@@ -1339,6 +1411,7 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
 画面は「必要な権限」（機能コードと READ／WRITE／APPROVE）を宣言し、シェルが左ナビ・ホームの入口・画面を開く操作で確かめる
 （設定画面の「権限で画面を出し分ける」が入のとき）。認証は無い（利用者は上部バーで切り替える）。
 ロール ADMIN（システム管理者）はすべての機能を持つものとする（サンプルの権限表は MASTER だけなので補った。DESIGN_NOTES 62）。
+機能 GENKA（原価）は仕入単価・賃率のマスタ保守、月次締め、金額の照会に使う（ロール「原価」。DESIGN_NOTES 101）。
 
 ### `kengen.kengen_hyou(db: Database) -> dict`
 

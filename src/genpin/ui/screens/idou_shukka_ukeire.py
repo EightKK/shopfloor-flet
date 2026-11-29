@@ -11,7 +11,7 @@ from decimal import Decimal, InvalidOperation
 import flet as ft
 
 from genpin.schema import codes
-from genpin.services import idou, master
+from genpin.services import genka, idou, master
 
 from .. import components as C
 from ..i18n import lang
@@ -165,17 +165,26 @@ class IdouShukkaUkeire:
         saki = await master.hinmoku_list(self.ctx.db, houjin_cd=u["houjin_cd"])
         state = {"bop": None}
         prev = []
-        for x in d["lots"]:
+        tanka_tf: dict[int, ft.TextField] = {}   # 出荷明細ID → 受入単価の欄（初期値は仕入単価マスタ）
+        for i, x in enumerate(d["lots"]):
             if x["ukeire"]:
                 continue
             m = moto.get((x["itm_cd"], x["sub1"] or ""), {})
             gc = m.get("kyoutsuu_hinmoku_cd")
             to = next((h for h in saki if gc and h.get("kyoutsuu_hinmoku_cd") == gc), None)
-            prev.append(ft.Row([
+            row = [
                 C.txt(f"{x['genpinhyo_no']}　{item_text(x)}　{C.fmt_qty(x['suuryou'])} {x['tani']}", T.FS_SUB, expand=True),
                 C.txt("→", T.FS_BODY),
                 C.txt(f"{item_text(to)}（{gc}）" if to else "対応なし", T.FS_SUB, color=T.TEXT if to else T.RED, expand=True),
-            ], spacing=8))
+            ]
+            if to:
+                tk = await genka.ukeire_tanka_shokichi(self.ctx.db, kyoten_cd=u["kyoten_cd"], hinmoku_id=to["hinmoku_id"],
+                                                       shukka_meisai_id=x["shukka_meisai_id"])
+                tf = C.text_input(self.tanka_text(tk["tanka"]), hint="単価", width=120, keyboard=ft.KeyboardType.NUMBER,
+                                  key=f"ukeire_tanka_{i}")
+                tanka_tf[x["shukka_meisai_id"]] = tf
+                row += [tf, C.txt(f"{tk['tsuuka_cd'] or ''}/{tk['tani']}", T.FS_SMALL, color=T.SUB)]
+            prev.append(ft.Row(row, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
         bop_col = ft.Column(spacing=0)
 
         def draw_bops():
@@ -195,7 +204,8 @@ class IdouShukkaUkeire:
 
         async def ok():
             C.close_dialog(self.ctx)
-            await self.do_receive({"seihin_bop_id": state["bop"]})
+            await self.do_receive({"seihin_bop_id": state["bop"],
+                                   "tanka_meisai": {k: (tf.value or "").strip() or None for k, tf in tanka_tf.items()}})
 
         content = ft.Column([
             C.txt(f"{d['denpyou_no']}　法人{d['moto_houjin_cd']} {d['moto_kyoten_cd']} から", T.FS_BODY),
@@ -217,6 +227,17 @@ class IdouShukkaUkeire:
         state["item"] = cur["hinmoku_id"] if cur else None
         qty = C.text_input(str(C.fmt_qty(first.get("suuryou"))).replace(",", "") if first else "", width=200,
                            keyboard=ft.KeyboardType.NUMBER, key="ukeire_qty")
+        tanka = C.text_input("", hint="単価", width=200, keyboard=ft.KeyboardType.NUMBER, key="ukeire_tanka")
+        tanka_tani = C.txt("", T.FS_SMALL, color=T.SUB)
+
+        async def set_tanka():
+            """品目を選ぶたびに、単価を仕入単価マスタ（外注先×品目）の値にする。"""
+            if not (state["item"] and first):
+                return
+            tk = await genka.ukeire_tanka_shokichi(self.ctx.db, kyoten_cd=u["kyoten_cd"], hinmoku_id=state["item"],
+                                                   shukka_meisai_id=first["shukka_meisai_id"])
+            tanka.value = self.tanka_text(tk["tanka"])
+            tanka_tani.value = f"{tk['tsuuka_cd'] or ''}/{tk['tani']}"
         col = ft.Column(spacing=0, scroll=ft.ScrollMode.AUTO, height=240)
 
         def draw_items():
@@ -224,12 +245,14 @@ class IdouShukkaUkeire:
                                        on_click=(lambda i=h["hinmoku_id"]: set_item(i)), key=f"ukeire_item_{h['hinmoku_id']}")
                             for h in items]
 
-        def set_item(i):
+        async def set_item(i):
             state["item"] = i
             draw_items()
+            await set_tanka()
             dlg.update()
 
         draw_items()
+        await set_tanka()
 
         async def ok():
             try:
@@ -238,7 +261,7 @@ class IdouShukkaUkeire:
                 self.ctx.notify("数量を入れてください", "error")
                 return
             C.close_dialog(self.ctx)
-            await self.do_receive({"hinmoku_id": state["item"], "suuryou": q})
+            await self.do_receive({"hinmoku_id": state["item"], "suuryou": q, "tanka": (tanka.value or "").strip() or None})
 
         content = ft.Column([
             C.txt(f"{d['denpyou_no']}　{d['saki_mei']} からの戻り", T.FS_BODY),
@@ -246,8 +269,15 @@ class IdouShukkaUkeire:
             ft.Container(col, border=T.border_all(), border_radius=T.RADIUS),
             ft.Row([C.txt("数量（1ロットあたり）", T.FS_SUB, color=T.SUB, bold=True), qty], spacing=12,
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row([C.txt("単価", T.FS_SUB, color=T.SUB, bold=True), tanka, tanka_tani], spacing=12,
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ], spacing=10, tight=True)
         dlg = self.dialog("受入を登録", content, ok, "受入を登録")
+
+    @staticmethod
+    def tanka_text(v) -> str:
+        """単価の欄の初期値（桁区切りなし。無ければ空）。"""
+        return C.fmt_qty(v, blank="").replace(",", "") if v is not None else ""
 
     def dialog(self, title, content, on_ok, ok_text) -> ft.AlertDialog:
         dlg = ft.AlertDialog(

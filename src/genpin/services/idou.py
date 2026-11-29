@@ -15,6 +15,7 @@ from genpin.schema.codes import label
 from ._common import (add_rireki, add_ukeharai, buzai_shiyou_chuu, create_lot, first_step_id, first_usage, get_houjin, get_kyoten,
                       get_lot, lot_summary, next_doc_no, step_info)
 from .errors import GyoumuError
+from . import genka
 
 S_SHUPPATSU = "IDOU.SHUPPATSU"
 S_TOUCHAKU = "IDOU.TOUCHAKU"
@@ -227,7 +228,7 @@ async def ukeire(db: Database, user: str, *, kyoten_cd: str, ukeiremoto_kbn: str
                  hinmoku_id: int | None = None, shukka_meisai_id: int | None = None, torihikisaki_cd: str | None = None,
                  gaibu_denpyou_no: str | None = None, shiiresaki_lot_no: str | None = None,
                  seihin_bop_id: int | None = None, genpinhyo_no: str | None = None, hinshitsu: str | None = None,
-                 hokan_basho_cd: str | None = None) -> dict:
+                 hokan_basho_cd: str | None = None, tanka=None) -> dict:
     """受入（受入法人で新しいロットを作る）。
 
     引数:
@@ -237,11 +238,15 @@ async def ukeire(db: Database, user: str, *, kyoten_cd: str, ukeiremoto_kbn: str
         seihin_bop_id  … 受入ロットを受入法人の製品BOPの仕掛として始めるとき（最初のステップの待ち）。省略時は在庫
         genpinhyo_no   … 事前印刷のラベル番号（拠点の範囲内）
         hinshitsu      … 品質状態（省略時：GROUP は出荷側ロットを引き継ぎ、ほかは PASS）
-    記録: T_UKEIRE、新しい T_LOT と発行履歴（受入時発行）、T_LOT_UKEHARAI（受入＋、発生元＝受入）。
+        tanka          … 受入単価（受入の単位＝品目の基準単位あたり・受入法人の機能通貨）。省略（None・空）時は受入元の取引先の
+                         仕入単価マスタ（受入の日に有効なもの）、それも無ければ NULL（DESIGN_NOTES 98）
+    記録: T_UKEIRE（受入単価を含む）、新しい T_LOT と発行履歴（受入時発行）、T_LOT_UKEHARAI（受入＋、発生元＝受入）。
           GROUP・SUBCON は T_LOT_TAIOU（法人間／有償支給。出荷明細と受入の両側を持つ）で系譜をつなぐ。
-    戻り値: {'ukeire_no','ukeire_id','lot': lot_summary,'lot_taiou_id': int|None,'shukka_lot_genpinhyo_no': str|None}
-    例外: UKEIRE_MOTO_FUSEI, UKEIRE_ZUMI, HINMOKU_TAIOU_NASHI
+    戻り値: {'ukeire_no','ukeire_id','ukeire_tanka': Decimal|None,'lot': lot_summary,'lot_taiou_id': int|None,
+             'shukka_lot_genpinhyo_no': str|None}
+    例外: UKEIRE_MOTO_FUSEI, UKEIRE_ZUMI, HINMOKU_TAIOU_NASHI, TANKA_FUSEI
     """
+    tanka_in = genka.tanka_ni(tanka)
     async with db.transaction():
         k = await get_kyoten(db, kyoten_cd)
         tori_id, aite_id, sm, moto_lot = None, None, None, None
@@ -297,6 +302,9 @@ async def ukeire(db: Database, user: str, *, kyoten_cd: str, ukeiremoto_kbn: str
         if q <= 0:
             raise GyoumuError("SUURYOU_FUSEI", suuryou=suuryou)
         now = utcnow()
+        if tanka_in is None:
+            tanka_in = await genka.shokichi_by_id(db, torihikisaki_id=tori_id, hinmoku_id=hinmoku_id, tani=item["kijun_tani"],
+                                                  hizuke=now, tz=k["timezone"])
         usage = step = None
         kj = None
         if seihin_bop_id:
@@ -315,7 +323,8 @@ async def ukeire(db: Database, user: str, *, kyoten_cd: str, ukeiremoto_kbn: str
                                             "torihikisaki_id": tori_id, "aite_houjin_id": aite_id,
                                             "gaibu_denpyou_no": gaibu_denpyou_no, "lot_id": lot["lot_id"],
                                             "kyoten_id": k["kyoten_id"], "suuryou": q,
-                                            "shiiresaki_lot_no": shiiresaki_lot_no, "ukeire_nichiji": now},
+                                            "shiiresaki_lot_no": shiiresaki_lot_no, "ukeire_nichiji": now,
+                                            "ukeire_tanka": tanka_in},
                            user, S_UKEIRE)
         await add_ukeharai(db, user, S_UKEIRE, lot_id=lot["lot_id"], houjin_id=k["houjin_id"], hinmoku_id=hinmoku_id,
                            kyoten_id=k["kyoten_id"], kbn="RECEIPT", suuryou=q, src_kbn="UKEIRE", src_id=uid, now=now)
@@ -329,7 +338,7 @@ async def ukeire(db: Database, user: str, *, kyoten_cd: str, ukeiremoto_kbn: str
                                                    else "PAID_SUPPLY", "shukka_meisai_id": shukka_meisai_id,
                                                    "ukeire_id": uid}, user, S_UKEIRE)
         lot = await get_lot(db, lot_id=lot["lot_id"])
-    return {"ukeire_no": uno, "ukeire_id": uid, "lot": lot_summary(lot), "lot_taiou_id": tid,
+    return {"ukeire_no": uno, "ukeire_id": uid, "ukeire_tanka": tanka_in, "lot": lot_summary(lot), "lot_taiou_id": tid,
             "shukka_lot_genpinhyo_no": moto_lot["genpinhyo_no"] if moto_lot else None}
 
 
@@ -644,15 +653,16 @@ async def shuppatsu_touroku(db: Database, user: str, *, kyoten_cd: str, kubun: s
 
 async def touchaku_ukeire(db: Database, user: str, *, denpyou_no: str, kyoten_cd: str,
                           seihin_bop_id: int | None = None, hinmoku_id: int | None = None, suuryou=None,
-                          hokan_basho_cd: str | None = None) -> dict:
+                          hokan_basho_cd: str | None = None, tanka=None, tanka_meisai: dict | None = None) -> dict:
     """輸送中の伝票の到着（移動伝票）または受入（法人間出荷・有償支給。まだ受け入れていない明細をまとめて）。1トランザクション。
 
     引数: kyoten_cd＝受ける拠点（端末の拠点）。移動伝票は移動先拠点、法人間は相手法人の拠点、有償支給は出した法人の拠点であること。
           seihin_bop_id＝法人間の受入ロットを受入法人の製品BOPの仕掛として始めるとき（省略時は在庫）
           hinmoku_id・suuryou＝有償支給の戻りの品目（自法人）と数量（省略時は出荷数量）。明細が複数でも同じ品目
+          tanka＝受入単価（全明細に同じ値）、tanka_meisai＝{出荷明細ID: 受入単価}（こちらが優先）。省略時は ukeire と同じ
     戻り値: {'denpyou_no','kubun','shubetsu',
              'taiou': [{'shukka_genpinhyo_no','shukka_itm_cd','shukka_sub1','shukka_suuryou','ukeire_genpinhyo_no','itm_cd','sub1',
-                        'hinmoku_mei','suuryou','tani','houjin_cd','ukeire_no','lot_taiou_id'}]（受入のとき）,
+                        'hinmoku_mei','suuryou','tani','houjin_cd','ukeire_no','ukeire_tanka','lot_taiou_id'}]（受入のとき）,
              'lots': [lot_summary]（到着のとき）, 'denpyou': denpyou_shousai の形（登録後）}
     例外: IDOU_JOUTAI, UKEIRE_ZUMI, UKEIRE_MOTO_FUSEI（顧客出荷・受ける拠点が違う）, HINMOKU_TAIOU_NASHI ほか ukeire の例外
     """
@@ -674,22 +684,25 @@ async def touchaku_ukeire(db: Database, user: str, *, denpyou_no: str, kyoten_cd
             if not mi:
                 raise GyoumuError("UKEIRE_ZUMI", ukeire_no=", ".join(x["ukeire"]["ukeire_no"] for x in d["lots"]))
             for x in mi:
+                tk = (tanka_meisai or {}).get(x["shukka_meisai_id"])
+                tk = tanka if tk is None or (isinstance(tk, str) and not tk.strip()) else tk
                 if d["kubun"] == "HOUJINKAN":
                     r = await ukeire(db, user, kyoten_cd=kyoten_cd, ukeiremoto_kbn="GROUP",
                                      shukka_meisai_id=x["shukka_meisai_id"], seihin_bop_id=seihin_bop_id,
-                                     gaibu_denpyou_no=d["aite_denpyou_no"], hokan_basho_cd=hokan_basho_cd)
+                                     gaibu_denpyou_no=d["aite_denpyou_no"], hokan_basho_cd=hokan_basho_cd, tanka=tk)
                 else:
                     if hinmoku_id is None:
                         raise GyoumuError("UKEIRE_MOTO_FUSEI", riyuu="受け入れる品目を選んでください")
                     r = await ukeire(db, user, kyoten_cd=kyoten_cd, ukeiremoto_kbn="SUBCON",
                                      shukka_meisai_id=x["shukka_meisai_id"], hinmoku_id=hinmoku_id,
                                      suuryou=suuryou if suuryou is not None else x["suuryou"],
-                                     gaibu_denpyou_no=d["aite_denpyou_no"], hokan_basho_cd=hokan_basho_cd)
+                                     gaibu_denpyou_no=d["aite_denpyou_no"], hokan_basho_cd=hokan_basho_cd, tanka=tk)
                 nl = r["lot"]
                 out["taiou"].append({
                     "shukka_genpinhyo_no": x["genpinhyo_no"], "shukka_itm_cd": x["itm_cd"], "shukka_sub1": x["sub1"],
                     "shukka_suuryou": x["suuryou"], "ukeire_genpinhyo_no": nl["genpinhyo_no"], "itm_cd": nl["itm_cd"],
                     "sub1": nl["sub1"], "hinmoku_mei": nl["hinmoku_mei"], "suuryou": nl["suuryou"], "tani": nl["tani"],
-                    "houjin_cd": nl["houjin_cd"], "ukeire_no": r["ukeire_no"], "lot_taiou_id": r["lot_taiou_id"]})
+                    "houjin_cd": nl["houjin_cd"], "ukeire_no": r["ukeire_no"], "ukeire_tanka": r["ukeire_tanka"],
+                    "lot_taiou_id": r["lot_taiou_id"]})
         out["denpyou"] = await denpyou_shousai(db, denpyou_no)
     return out

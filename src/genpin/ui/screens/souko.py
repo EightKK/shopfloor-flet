@@ -2,7 +2,8 @@
 
 タブ1「出荷準備」：左＝準備中の出荷の一覧と「新しい出荷」、右＝新規の配分の入力（出荷先・参照番号・品目と数量）か、
   選んだ出荷のピッキング（配分したロットをスキャンして出荷場へ。一部だけのロットはその場で分割）と確定・取消。
-タブ2「仕入先受入」：仕入先・品目・数量・仕入先ロット番号・納品書番号を入れて受入（新しい現品票）。右は最近の受入。
+タブ2「仕入先受入」：仕入先・品目・数量・単価（初期値は仕入単価マスタ）・仕入先ロット番号・納品書番号を入れて受入
+  （新しい現品票）。右は最近の受入。
 タブ3「棚卸」：拠点の棚卸を始め、ロットをスキャンして実棚数量を入れ、確定で差異を棚卸調整にする。
 """
 from __future__ import annotations
@@ -12,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 import flet as ft
 
 from genpin.schema.codes import label
-from genpin.services import idou, master, souko
+from genpin.services import genka, idou, master, souko
 
 from .. import components as C
 from .. import theme as T
@@ -55,7 +56,7 @@ class Souko:
         self.err = None
         self.last: dict | None = None
         # 仕入先受入
-        self.uk = {"tori": None, "hin": None, "qty": "", "lotno": "", "denpyou": "",
+        self.uk = {"tori": None, "hin": None, "qty": "", "tanka": "", "tanka_tani": "", "lotno": "", "denpyou": "",
                    "basho": {"value": "SHELF", "label": "部材棚"}}
         self.uk_rows: list[dict] = []
         self.uk_err = None
@@ -417,11 +418,24 @@ class Souko:
             items = [{"value": c, "label": n} for c, n in (("SHELF", "部材棚"), ("RECV", "受入場"))]
             title = "置き場所"
 
-        def chosen(v):
+        async def chosen(v):
             self.uk[what] = next(i for i in items if i["value"] == v)
+            if what in ("tori", "hin"):
+                await self.uk_tanka_shokichi()
             self.draw()
 
         C.choice_dialog(self.ctx, title, items, chosen)
+
+    async def uk_tanka_shokichi(self):
+        """仕入先と品目がそろったら、単価に仕入単価マスタの値を入れる（無ければ空）。"""
+        u = self.uk
+        if not (u["tori"] and u["hin"]):
+            return
+        r = await C.run_guarded(self.ctx, lambda: genka.ukeire_tanka_shokichi(
+            self.db, kyoten_cd=self.kyoten, hinmoku_id=u["hin"]["value"], torihikisaki_cd=u["tori"]["value"]))
+        if r:
+            u["tanka"] = C.fmt_qty(r["tanka"], blank="").replace(",", "") if r["tanka"] is not None else ""
+            u["tanka_tani"] = f"{r['tsuuka_cd'] or ''}/{r['tani']}"
 
     async def uk_touroku(self):
         u = self.uk
@@ -437,7 +451,7 @@ class Souko:
 
         r = await self.guarded(lambda: idou.ukeire(
             self.db, self.u["user_cd"], kyoten_cd=self.kyoten, ukeiremoto_kbn="SUPPLIER",
-            hinmoku_id=u["hin"]["value"], suuryou=str(q), torihikisaki_cd=u["tori"]["value"],
+            hinmoku_id=u["hin"]["value"], suuryou=str(q), torihikisaki_cd=u["tori"]["value"], tanka=u["tanka"],
             shiiresaki_lot_no=u["lotno"].strip() or None, gaibu_denpyou_no=u["denpyou"].strip() or None,
             hokan_basho_cd=u["basho"]["value"]), on_error=on_err)
         if r:
@@ -446,6 +460,7 @@ class Souko:
             self.ctx.log("shiire-ukeire", {"ukeire_no": r["ukeire_no"], "no": r["lot"]["genpinhyo_no"]})
             self.ctx.notify(f"受入 {r['ukeire_no']}：現品票 {r['lot']['genpinhyo_no']} を発行しました")
             u.update({"qty": "", "lotno": "", "denpyou": ""})
+            await self.uk_tanka_shokichi()
             self.uk_rows = await souko.shiire_ukeire_ichiran(self.db, self.kyoten)
             self.draw()
 
@@ -466,6 +481,10 @@ class Souko:
                                  on_change=lambda v: u.__setitem__("qty", v)),
                     C.txt(unit, T.FS_BODY, color=T.SUB),
                     C.button(basho["label"], lambda: self.uk_choose("basho"), width=140, sub="置き場所", key="uk_basho")],
+                   spacing=T.GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row([C.text_input(u["tanka"], hint="単価", width=150, keyboard=ft.KeyboardType.NUMBER, key="uk_tanka",
+                                 on_change=lambda v: u.__setitem__("tanka", v)),
+                    C.txt(u["tanka_tani"], T.FS_BODY, color=T.SUB)],
                    spacing=T.GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             C.text_input(u["lotno"], hint="仕入先ロット番号（任意）", key="uk_lotno", on_change=lambda v: u.__setitem__("lotno", v)),
             C.text_input(u["denpyou"], hint="納品書番号（任意）", key="uk_denpyou",
@@ -494,7 +513,7 @@ class Souko:
         if fiori:
             # 左の列＝入力のページ（受入の内容のセクション、受入を登録はフッター）、右の列＝最近の受入の一覧
             begin = C.column_page(
-                ft.Column([C.obj_section("受入の内容", form[1:5]), *form[5:]], spacing=16, tight=True),
+                ft.Column([C.obj_section("受入の内容", form[1:6]), *form[6:]], spacing=16, tight=True),
                 header=C.object_header("仕入先から受入", sub=self.kyoten), footer=C.footer_bar([touroku]))
             mid = ft.Container(ft.Column([C.list_toolbar("最近の受入", len(self.uk_rows)),
                                           ft.Container(t.control, expand=True)], spacing=10, expand=True), padding=16)

@@ -160,6 +160,9 @@ MESSAGES: dict[str, dict] = {
     "SHUKKABA_NASHI": {"text": "拠点 {kyoten_cd} に出荷場（保管場所の区分＝出荷場）がありません。"},
     "TANAOROSHI_JISSHI_CHUU": {"text": "拠点 {kyoten_cd} では棚卸 {tanaoroshi_no} を実施中です。先に確定してください。"},
     "TANAOROSHI_TAISHOU_GAI": {"text": "{genpinhyo_no} はこの棚卸の拠点（{kyoten_cd}）のロットではありません。"},
+    # ---- 原価：単価・賃率・月次締め（services/genka.py） ----
+    "TANKA_FUSEI": {"text": "単価が正しくありません（{tanka}）。0以上の数を入れてください。"},
+    "TANKA_SHIME_ZUMI": {"text": "受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。"},
     # ---- 品質の後処理（services/hinshitsu.py） ----
     "FUTEKIGOU_KIHYOU_ZUMI": {"text": "このロットには処置が終わっていない不適合 {futekigou_no} があります。その不適合の処置を決めてください。"},
     "FUTEKIGOU_SHOCHI_ZUMI": {"text": "不適合 {futekigou_no} はすでに処置（{shochi}）が決まっています。"},

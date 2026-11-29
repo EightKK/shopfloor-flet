@@ -278,6 +278,15 @@ M_BOP_STEP_KYOTEN      M_BOP_SHIYOU_KASHO     M_BOP_SENI
 M_KOUTEI_GROUP_STEP*   M_BOP_HINMOKU_WARIATE  M_HINMOKU*
 ```
 
+### dm_er_m5 原価のマスタ（master）
+
+マスタ（原価）。仕入単価は取引先×品目×単位、賃率は拠点×作業区ごとに有効開始日で持つ。どちらも法人の機能通貨。
+
+```grid
+M_TORIHIKISAKI*  M_SHIIRE_TANKA  M_HINMOKU*
+M_KYOTEN*        M_CHINRITSU     M_SAGYOUKU*
+```
+
 ### dm_er_e1 ロット・ロット変換・工程実績（exec）
 
 実行（ロット・ロット変換・工程実績）。系譜はロット変換の入力と出力だけが作る。工程実績はロットと製品BOPの使用箇所・ステップを直接指し、ロット変換とは 1：0..N でつながる。出力ロット（左下）は上のロットと同じ表。
@@ -334,6 +343,17 @@ M_KYOTEN*       T_TANAOROSHI_MEISAI  V_ZAIKO_ZANDAKA
 ```
 
 - 線 V_ZAIKO_ZANDAKA .. T_LOT
+
+### dm_er_s3 月次締め（stock）
+
+在庫・系譜（月次締め）。締めは法人×月の見出しと、拠点・品目・単位・工程・区分ごとの数量・金額の行で持つ。工程はコードで持つので工程の表への線は無い。
+
+```grid
+M_HOUJIN*  T_GETSUJI_SHIME         .
+M_KYOTEN*  T_GETSUJI_SHIME_MEISAI  M_HINMOKU*
+```
+
+- 線を引く T_GETSUJI_SHIME.HOUJIN_ID
 
 ### dm_er_c 共通（common）
 

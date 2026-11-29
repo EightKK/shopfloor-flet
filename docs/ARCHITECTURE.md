@@ -107,7 +107,7 @@ PGlite は BIGINT・NUMERIC・日付・日時を JS の値にしないよう par
 
 ## 5. スキーマ
 
-- `schema.sql` は [DATA_MODEL.md](DATA_MODEL.md) から `tools/gen_ddl.py` が作る生成物（62テーブル＋ビュー2）。手で直さない。
+- `schema.sql` は [DATA_MODEL.md](DATA_MODEL.md) から `tools/gen_ddl.py` が作る生成物（66テーブル＋ビュー2）。手で直さない。
 - 全テーブルに共通7列（TOUROKUSHA、TOUROKU_NICHIJI、TOUROKU_SHORI、KOUSHINSHA、KOUSHIN_NICHIJI、KOUSHIN_SHORI、SAKUJO_FLG）。
 - 主キーは BIGINT の IDENTITY。一意制約は `SAKUJO_FLG = 0` の部分一意インデックス（論理削除した行は対象外）。主キーの連番に意味を持たせない（起動ごとに採番が飛ぶ。§8）。
 - 区分値の唯一の定義は `schema/codes.py`。CHECK 制約と M_CODE はここから作る。

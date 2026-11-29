@@ -399,6 +399,31 @@
 - TEJUN_NAIYOU 手順の内容
 - KANRI_POINT 管理のポイント
 
+### M_SHIIRE_TANKA 仕入単価
+
+受入の単価の初期値。取引先×品目×単位ごとに有効開始日で持ち、受入の日（拠点の暦日）に有効な行のうち有効開始日が最も新しいものを使う。単価は法人の機能通貨で、その単位1あたり。グループ法人・外注先（有償支給の戻り）も取引先として持つ。
+
+- PK SHIIRE_TANKA_ID 仕入単価ID
+- FK HOUJIN_ID 法人
+- FK TORIHIKISAKI_ID 取引先
+- FK HINMOKU_ID 品目
+- TANI 単位
+- TEKIYOU_KAISHI_BI 有効開始日
+- UK (TORIHIKISAKI_ID, HINMOKU_ID, TANI, TEKIYOU_KAISHI_BI)
+- TANKA 単価（単位あたり・機能通貨）
+
+### M_CHINRITSU 賃率
+
+加工費＝工数×賃率の賃率。拠点×作業区ごとに有効開始日で持つ。賃率は1時間あたりの金額（法人の機能通貨）。工数は工程実績作業者の分なので、加工費＝工数（分）÷60×賃率。
+
+- PK CHINRITSU_ID 賃率ID
+- FK HOUJIN_ID 法人
+- FK KYOTEN_ID 拠点
+- FK SAGYOUKU_ID 作業区
+- TEKIYOU_KAISHI_BI 有効開始日
+- UK (KYOTEN_ID, SAGYOUKU_ID, TEKIYOU_KAISHI_BI)
+- CHINRITSU 賃率（1時間あたり・機能通貨）
+
 ### T_HENKOU_IRAI 変更依頼
 
 版を持つマスタの変更は必ず変更依頼を通す。影響確認は、対象品目を使う仕掛・在庫のロットを逆展開して行う。
@@ -701,6 +726,7 @@
 - SUURYOU 数量
 - SHIIRESAKI_LOT_NO 仕入先ロットNo
 - 補 UKEIRE_NICHIJI 受入日時
+- 補 UKEIRE_TANKA 受入単価（任意。受入の単位あたり・機能通貨）
 
 ### T_LOT_TAIOU 法人間ロット対応
 
@@ -735,6 +761,35 @@
 - CHOUBO_SUURYOU 帳簿数量
 - JITSUDANA_SUURYOU 実数
 - SAI_SUURYOU 差異
+
+### T_GETSUJI_SHIME 月次締め
+
+法人×月の締めの見出し。月は拠点のタイムゾーンでの暦月。古い月から順に締め、締めた月は変えない（締め戻しは無い）。締め日時より後に登録された受払・履歴は、属する日時が締めた月でも次の締めていない月に入れる。
+
+- PK GETSUJI_SHIME_ID 月次締めID
+- FK HOUJIN_ID 法人
+- SHIME_NENGETSU 締めの年月（YYYY-MM）
+- UK (HOUJIN_ID, SHIME_NENGETSU)
+- TSUUKA_CD 通貨（締めたときの機能通貨）
+- SHIME_NICHIJI 締め日時
+- SHIMESHA 締めた利用者
+
+### T_GETSUJI_SHIME_MEISAI 月次締め明細
+
+締めた月の残高と受払を「区分×数量×金額」の行で持つ。行のキーは拠点・品目・単位・工程（工程グループコード＋工程コード。工程なしは空文字）と区分（受払表の列のコード。期首・期末も行で持つ）。区分は列を固定しないので、区分を足しても表は変えない。平均単価はキーごとの月の総平均で、同じキーの行に同じ値を持つ。
+
+- PK GETSUJI_SHIME_MEISAI_ID 月次締め明細ID
+- FK GETSUJI_SHIME_ID 月次締め
+- FK KYOTEN_ID 拠点
+- FK HINMOKU_ID 品目
+- TANI 単位
+- KOUTEI_GROUP_CD 工程グループコード（工程なしは空文字）
+- KOUTEI_CD 工程コード（工程なしは空文字）
+- RETSU_CD 区分（受払表の列のコード）
+- UK (GETSUJI_SHIME_ID, KYOTEN_ID, HINMOKU_ID, TANI, KOUTEI_GROUP_CD, KOUTEI_CD, RETSU_CD)
+- SUURYOU 数量（±）
+- KINGAKU 金額（±・機能通貨）
+- HEIKIN_TANKA 平均単価（キーの月の総平均。決まらないときは空）
 
 ### V_LOT_KEIFU ロット系譜の辺（ビュー）
 

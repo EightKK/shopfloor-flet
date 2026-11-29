@@ -23,6 +23,7 @@ CASES = [
     ("/master", {"tab": "code"}), ("/master", {"tab": "kyoutsuu"}),
     ("/kousei", {}), ("/kousei", {"view": "seihin"}), ("/kousei", {"view": "group"}),
     ("/master-hoshu", {}), ("/master-hoshu", {"table": "M_SEIHIN_BOP"}), ("/master-hoshu", {"table": "M_KOUTEI"}),
+    ("/master-hoshu", {"table": "M_SHIIRE_TANKA"}), ("/master-hoshu", {"table": "M_CHINRITSU"}),
     ("/kanri", {}), ("/kanri", {"tab": "1"}), ("/kanri", {"tab": "2"}), ("/kanri", {"tab": "3"}), ("/kanri", {"tab": "4"}),
     ("/settei", {}),
     ("/sekkei", {}),
@@ -257,3 +258,64 @@ async def test_smartcraft_sagyou_gamen(db):
             assert "終了する" in _texts(s.root) and "作業中" in _texts(s.root)
     finally:
         T.apply("standard")
+
+
+def _find_key(c, key):
+    """部品の木から key の部品を探す。"""
+    if getattr(c, "key", None) == key:
+        return c
+    for attr in ("content", "controls", "actions", "title"):
+        v = getattr(c, attr, None)
+        for x in (v if isinstance(v, list) else [v]):
+            if isinstance(x, ft.Control):
+                hit = _find_key(x, key)
+                if hit is not None:
+                    return hit
+    return None
+
+
+@pytest.mark.parametrize("theme", ["standard", "fiori", "smartcraft"])
+async def test_ukeire_tanka_gamen(db, theme):
+    """受入の単価の欄：倉庫の仕入先受入・有償支給の戻り・法人間の受入で、初期値に仕入単価マスタの値が入る（DESIGN_NOTES 98）。"""
+    from genpin.db.base import set_clock
+    from genpin.services import idou
+    from genpin.ui import theme as T
+    from genpin.ui.context import AppContext
+    from genpin.ui.screens import idou_shukka_ukeire as SI
+    from genpin.ui.screens import souko as SS
+    from conftest import jst
+
+    page = FakePage()
+    shown = []
+    page.show_dialog = lambda d, *a, **k: shown.append(d)
+    ctx = AppContext(page)
+    ctx.db = db
+    await ctx.set_user("ito")
+    set_clock(jst(28, 10))
+    try:
+        T.apply(theme)
+        s = SS.Souko(ctx, {"tab": "1"})
+        await s.load()
+        s.uk["tori"] = {"value": "T-SUP01", "label": "T-SUP01"}
+        hin = (await db.query("SELECT hinmoku_id FROM M_HINMOKU WHERE itm_cd = 'PL-MAT-11'"))[0]["hinmoku_id"]
+        s.uk["hin"] = {"value": hin, "label": "PL-MAT-11", "sub": "原材料　kg"}
+        await s.uk_tanka_shokichi()
+        s.draw()
+        assert _find_key(s.root, "uk_tanka").value == "1250" and "JPY/kg" in _texts(s.root)
+        # 有償支給の戻り（受入待ち）：外注先 K社 × ランクB の 95
+        ui = SI.IdouShukkaUkeire(ctx, {})
+        await ui.load()
+        no = (await db.query("SELECT shukka_no FROM T_SHUKKA WHERE gaibu_denpyou_no = 'KS-PO-26-0091'"))[0]["shukka_no"]
+        await ui.pick(no)
+        await ui.dialog_yuushou(ui.sel)
+        assert _find_key(shown[-1], "ukeire_tanka").value == "95"
+        # 法人間（タイ → 日本）：法人A の取引先 T-B × FG-7310-A の 820
+        sh = await idou.shukka(db, "somchai", kyoten_cd="TH1", shukkasaki_kbn="GROUP", aite_houjin_cd="A",
+                               meisai=[{"genpinhyo_no": "TH1-0007100003", "suuryou": 10}])
+        await ui.reload()
+        await ui.pick(sh["shukka_no"])
+        await ui.dialog_houjinkan(ui.sel)
+        assert _find_key(shown[-1], "ukeire_tanka_0").value == "820"
+    finally:
+        T.apply("standard")
+        set_clock(None)

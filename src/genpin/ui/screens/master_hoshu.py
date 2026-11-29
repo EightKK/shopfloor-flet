@@ -11,6 +11,7 @@ import flet as ft
 
 from genpin.schema.codes import label
 from genpin.services import hoshu, master, torikomi
+from genpin.services.kengen import kengen_ari
 
 from .. import components as C
 from .. import theme as T
@@ -20,7 +21,7 @@ TITLE = "マスタ保守"
 GROUP = "マスタ"
 ORDER = 20
 ICON = ft.Icons.EDIT_NOTE_OUTLINED
-KENGEN = [("MASTER", "WRITE")]   # 権限で出し分けるときに必要な権限（どれか1つ。services/kengen.py）
+KENGEN = [("MASTER", "WRITE"), ("GENKA", "WRITE")]   # 権限で出し分けるときに必要な権限（どれか1つ。services/kengen.py）
 CARD = False
 
 LIST_W = 190
@@ -58,8 +59,11 @@ class Hoshu:
         self.db = ctx.db
         self.u = ctx.user
         self.root = ft.Container(expand=True)
-        self.groups = hoshu.hoshu_tables()
-        self.table = params.get("table") or "M_HINMOKU"
+        # 権限で出し分けるときは、保守できるまとまり（表の一覧の章）だけを出す（原価の表は原価の権限。hoshu.GROUP_KENGEN）
+        self.groups = [g for g in hoshu.hoshu_tables() if not ctx.kengen_mode or kengen_ari(ctx.user.get("kengen"), g["kengen"])]
+        tables = [t["table"] for g in self.groups for t in g["tables"]]
+        self.table = params.get("table") if params.get("table") in tables else (
+            "M_HINMOKU" if "M_HINMOKU" in tables or not tables else tables[0])
         self.meta = hoshu.hoshu_meta(self.table)
         self.kensaku = ""
         self.shibori: dict = {}

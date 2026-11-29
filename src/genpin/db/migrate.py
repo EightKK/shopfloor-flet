@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .base import Database
@@ -118,6 +119,28 @@ async def _seed_sagyou_hyoujun(db: Database) -> None:
     await seed_sagyou_hyoujun(db)
 
 
+async def _seed_genka(db: Database) -> None:
+    """原価の表を足した DB に、サンプルの取引先・品目・作業区があれば仕入単価・賃率、ロール「原価」と担当を入れる。
+    受入の単価は入れない（前の版の受入は単価なし。必要なら genka.ukeire_tanka_shuusei で入れる）。"""
+    from genpin.schema.seed import seed_genka
+    await seed_genka(db)
+
+
+def schema_ddl(*tables: str) -> str:
+    """schema.sql から表の定義（CREATE TABLE・一意インデックス・外部キー・検索用インデックス）を抜き出す。
+    後から足した表を既存の DB に足すのに使う（同じ定義を2か所に書かない）。"""
+    sql = schema_sql()
+    head, tail = [], []
+    for t in tables:
+        m = re.search(rf"^CREATE TABLE {t} \(.*?\n\);\n(?:CREATE UNIQUE INDEX [^\n]*\n)*", sql, re.S | re.M)
+        if not m:
+            raise ValueError(f"schema.sql に {t} がありません")
+        head.append(m.group(0))
+        tail += [ln for ln in sql.splitlines()
+                 if re.match(rf"^ALTER TABLE {t} ADD CONSTRAINT FK_", ln) or re.match(rf"^CREATE INDEX \w+ ON {t} \(", ln)]
+    return "".join(head) + "\n".join(tail) + "\n"
+
+
 # 後から足した列・表（schema.sql と同じ定義）。(テーブル, 列, SQL[, 流した後に呼ぶ async 関数])。テーブル.列 が無ければ流す。
 # schema.sql を作り直したら、既存の DB 向けにここにも足す。
 UPGRADES = [
@@ -177,6 +200,13 @@ ALTER TABLE M_SAGYOU_HYOUJUN_TEJUN ADD CONSTRAINT FK_M_SAGYOU_HYOUJUN_TEJUN_SAGY
 CREATE INDEX IX_M_SAGYOU_HYOUJUN_HOUJIN_ID ON M_SAGYOU_HYOUJUN (HOUJIN_ID);
 CREATE INDEX IX_M_SAGYOU_HYOUJUN_KOUTEI_ID ON M_SAGYOU_HYOUJUN (KOUTEI_ID);
 """, _seed_sagyou_hyoujun),
+    # 原価：受入単価・仕入単価・賃率・月次締め（DESIGN_NOTES 97〜101）
+    ("t_ukeire", "ukeire_tanka", """
+ALTER TABLE T_UKEIRE ADD COLUMN UKEIRE_TANKA NUMERIC(18,6);
+ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR UKEIRE_TANKA >= 0);
+"""),
+    ("m_shiire_tanka", "shiire_tanka_id", schema_ddl("M_SHIIRE_TANKA", "M_CHINRITSU"), _seed_genka),
+    ("t_getsuji_shime", "getsuji_shime_id", schema_ddl("T_GETSUJI_SHIME", "T_GETSUJI_SHIME_MEISAI")),
 ]
 
 
