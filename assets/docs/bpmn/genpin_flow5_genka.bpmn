@@ -1,0 +1,269 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_flow5" targetNamespace="http://bpmn.io/schema/bpmn" exporter="genpin tools/gen_docs_bpmn.py" exporterVersion="1.0">
+  <bpmn:collaboration id="Collaboration_flow5">
+    <bpmn:participant id="Participant_PG" name="法人A 日本" processRef="Process_PG" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_PG" name="法人A 日本" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_PG">
+      <bpmn:lane id="Lane_G_W" name="倉庫">
+        <bpmn:flowNodeRef>G_w_start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_ukeire</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_G_M" name="作業者">
+        <bpmn:flowNodeRef>G_m_start</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_jisseki</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_G_S" name="システム">
+        <bpmn:flowNodeRef>G_ukeire_s</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_jisseki_s</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_join</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_shisan</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_kake</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_kahi</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_hozon</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_end</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_G_G" name="原価">
+        <bpmn:flowNodeRef>G_shoukai</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_hosei</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_shime</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>G_fuka_end</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="G_w_start" name="仕入品が届く">
+      <bpmn:outgoing>Flow_flow5_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="G_ukeire" name="受入を登録（単価はマスタの値・直せる）">
+      <bpmn:incoming>Flow_flow5_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow5_2</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:startEvent id="G_m_start" name="工程の作業">
+      <bpmn:outgoing>Flow_flow5_3</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="G_jisseki" name="着手・完了を入力（作業者の工数）">
+      <bpmn:incoming>Flow_flow5_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow5_4</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="G_ukeire_s" name="受入の受払を記録（数量×受入単価）">
+      <bpmn:incoming>Flow_flow5_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow5_5</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="G_jisseki_s" name="ロット変換・受払と工数を記録">
+      <bpmn:incoming>Flow_flow5_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow5_6</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="G_join">
+      <bpmn:incoming>Flow_flow5_5</bpmn:incoming>
+      <bpmn:incoming>Flow_flow5_6</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow5_7</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="G_shoukai" name="受払表を見る（数量・金額）">
+      <bpmn:incoming>Flow_flow5_7</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow5_8</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="G_shisan" name="総平均で試算（加工費＝工数×賃率）">
+      <bpmn:incoming>Flow_flow5_8</bpmn:incoming>
+      <bpmn:incoming>Flow_flow5_11</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow5_9</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:exclusiveGateway id="G_kake" name="単価・賃率の欠け">
+      <bpmn:incoming>Flow_flow5_9</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow5_10</bpmn:outgoing>
+      <bpmn:outgoing>Flow_flow5_12</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="G_hosei" name="単価・賃率を登録、受入単価を訂正">
+      <bpmn:incoming>Flow_flow5_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow5_11</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="G_shime" name="月を締める（古い月から順）">
+      <bpmn:incoming>Flow_flow5_12</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow5_13</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="G_kahi" name="締められるか">
+      <bpmn:incoming>Flow_flow5_13</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow5_14</bpmn:outgoing>
+      <bpmn:outgoing>Flow_flow5_15</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="G_fuka_end" name="赤で止める（前月の未締め、当月、欠け）">
+      <bpmn:incoming>Flow_flow5_15</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="G_hozon" name="平均単価と期末の数量・金額を保存">
+      <bpmn:incoming>Flow_flow5_14</bpmn:incoming>
+      <bpmn:outgoing>Flow_flow5_16</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="G_end" name="締め済み（翌月の期首）">
+      <bpmn:incoming>Flow_flow5_16</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_flow5_1" sourceRef="G_w_start" targetRef="G_ukeire" />
+    <bpmn:sequenceFlow id="Flow_flow5_2" sourceRef="G_ukeire" targetRef="G_ukeire_s" />
+    <bpmn:sequenceFlow id="Flow_flow5_3" sourceRef="G_m_start" targetRef="G_jisseki" />
+    <bpmn:sequenceFlow id="Flow_flow5_4" sourceRef="G_jisseki" targetRef="G_jisseki_s" />
+    <bpmn:sequenceFlow id="Flow_flow5_5" sourceRef="G_ukeire_s" targetRef="G_join" />
+    <bpmn:sequenceFlow id="Flow_flow5_6" sourceRef="G_jisseki_s" targetRef="G_join" />
+    <bpmn:sequenceFlow id="Flow_flow5_7" name="月末・必要なとき" sourceRef="G_join" targetRef="G_shoukai" />
+    <bpmn:sequenceFlow id="Flow_flow5_8" sourceRef="G_shoukai" targetRef="G_shisan" />
+    <bpmn:sequenceFlow id="Flow_flow5_9" sourceRef="G_shisan" targetRef="G_kake" />
+    <bpmn:sequenceFlow id="Flow_flow5_10" name="ある（橙の警告）" sourceRef="G_kake" targetRef="G_hosei" />
+    <bpmn:sequenceFlow id="Flow_flow5_11" sourceRef="G_hosei" targetRef="G_shisan" />
+    <bpmn:sequenceFlow id="Flow_flow5_12" name="ない" sourceRef="G_kake" targetRef="G_shime" />
+    <bpmn:sequenceFlow id="Flow_flow5_13" sourceRef="G_shime" targetRef="G_kahi" />
+    <bpmn:sequenceFlow id="Flow_flow5_14" name="はい" sourceRef="G_kahi" targetRef="G_hozon" />
+    <bpmn:sequenceFlow id="Flow_flow5_15" name="いいえ" sourceRef="G_kahi" targetRef="G_fuka_end" />
+    <bpmn:sequenceFlow id="Flow_flow5_16" sourceRef="G_hozon" targetRef="G_end" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_flow5" name="受払表・原価・月次締めのフロー">
+    <bpmndi:BPMNPlane id="BPMNPlane_flow5" bpmnElement="Collaboration_flow5">
+      <bpmndi:BPMNShape id="Participant_PG_di" bpmnElement="Participant_PG" isHorizontal="true">
+        <dc:Bounds x="20" y="20" width="1834" height="720" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_G_W_di" bpmnElement="Lane_G_W" isHorizontal="true">
+        <dc:Bounds x="54" y="20" width="1800" height="150" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_G_M_di" bpmnElement="Lane_G_M" isHorizontal="true">
+        <dc:Bounds x="54" y="170" width="1800" height="150" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_G_S_di" bpmnElement="Lane_G_S" isHorizontal="true">
+        <dc:Bounds x="54" y="320" width="1800" height="260" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_G_G_di" bpmnElement="Lane_G_G" isHorizontal="true">
+        <dc:Bounds x="54" y="580" width="1800" height="160" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_w_start_di" bpmnElement="G_w_start">
+        <dc:Bounds x="161" y="77" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="140" y="119" width="78" height="17" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_ukeire_di" bpmnElement="G_ukeire">
+        <dc:Bounds x="269" y="53" width="136" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_m_start_di" bpmnElement="G_m_start">
+        <dc:Bounds x="161" y="227" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="146" y="269" width="65" height="17" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_jisseki_di" bpmnElement="G_jisseki">
+        <dc:Bounds x="269" y="203" width="136" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_ukeire_s_di" bpmnElement="G_ukeire_s">
+        <dc:Bounds x="427" y="348" width="136" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_jisseki_s_di" bpmnElement="G_jisseki_s">
+        <dc:Bounds x="427" y="468" width="136" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_join_di" bpmnElement="G_join" isMarkerVisible="true">
+        <dc:Bounds x="628" y="425" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_shoukai_di" bpmnElement="G_shoukai">
+        <dc:Bounds x="743" y="618" width="136" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_shisan_di" bpmnElement="G_shisan">
+        <dc:Bounds x="901" y="408" width="136" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_kake_di" bpmnElement="G_kake" isMarkerVisible="true">
+        <dc:Bounds x="1102" y="425" width="50" height="50" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1075" y="400" width="104" height="17" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_hosei_di" bpmnElement="G_hosei">
+        <dc:Bounds x="1059" y="618" width="136" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_shime_di" bpmnElement="G_shime">
+        <dc:Bounds x="1217" y="618" width="136" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_kahi_di" bpmnElement="G_kahi" isMarkerVisible="true">
+        <dc:Bounds x="1418" y="425" width="50" height="50" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1404" y="400" width="78" height="17" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_fuka_end_di" bpmnElement="G_fuka_end">
+        <dc:Bounds x="1583" y="642" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1549" y="684" width="104" height="51" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_hozon_di" bpmnElement="G_hozon">
+        <dc:Bounds x="1533" y="408" width="136" height="84" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="G_end_di" bpmnElement="G_end">
+        <dc:Bounds x="1741" y="432" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1714" y="474" width="91" height="34" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_flow5_1_di" bpmnElement="Flow_flow5_1">
+        <di:waypoint x="197" y="95" />
+        <di:waypoint x="269" y="95" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_2_di" bpmnElement="Flow_flow5_2">
+        <di:waypoint x="405" y="95" />
+        <di:waypoint x="416" y="95" />
+        <di:waypoint x="416" y="390" />
+        <di:waypoint x="427" y="390" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_3_di" bpmnElement="Flow_flow5_3">
+        <di:waypoint x="197" y="245" />
+        <di:waypoint x="269" y="245" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_4_di" bpmnElement="Flow_flow5_4">
+        <di:waypoint x="337" y="287" />
+        <di:waypoint x="337" y="510" />
+        <di:waypoint x="427" y="510" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_5_di" bpmnElement="Flow_flow5_5">
+        <di:waypoint x="563" y="390" />
+        <di:waypoint x="653" y="390" />
+        <di:waypoint x="653" y="425" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_6_di" bpmnElement="Flow_flow5_6">
+        <di:waypoint x="563" y="510" />
+        <di:waypoint x="653" y="510" />
+        <di:waypoint x="653" y="475" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_7_di" bpmnElement="Flow_flow5_7">
+        <di:waypoint x="678" y="450" />
+        <di:waypoint x="811" y="450" />
+        <di:waypoint x="811" y="618" />
+        <bpmndi:BPMNLabel><dc:Bounds x="686" y="430" width="104" height="17" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_8_di" bpmnElement="Flow_flow5_8">
+        <di:waypoint x="879" y="660" />
+        <di:waypoint x="890" y="660" />
+        <di:waypoint x="890" y="450" />
+        <di:waypoint x="901" y="450" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_9_di" bpmnElement="Flow_flow5_9">
+        <di:waypoint x="1037" y="450" />
+        <di:waypoint x="1102" y="450" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_10_di" bpmnElement="Flow_flow5_10">
+        <di:waypoint x="1127" y="475" />
+        <di:waypoint x="1127" y="618" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1134" y="482" width="104" height="17" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_11_di" bpmnElement="Flow_flow5_11">
+        <di:waypoint x="1059" y="660" />
+        <di:waypoint x="969" y="660" />
+        <di:waypoint x="969" y="492" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_12_di" bpmnElement="Flow_flow5_12">
+        <di:waypoint x="1152" y="450" />
+        <di:waypoint x="1285" y="450" />
+        <di:waypoint x="1285" y="618" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1160" y="430" width="26" height="17" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_13_di" bpmnElement="Flow_flow5_13">
+        <di:waypoint x="1353" y="660" />
+        <di:waypoint x="1386" y="660" />
+        <di:waypoint x="1386" y="450" />
+        <di:waypoint x="1418" y="450" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_14_di" bpmnElement="Flow_flow5_14">
+        <di:waypoint x="1468" y="450" />
+        <di:waypoint x="1533" y="450" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1476" y="430" width="26" height="17" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_15_di" bpmnElement="Flow_flow5_15">
+        <di:waypoint x="1443" y="475" />
+        <di:waypoint x="1443" y="660" />
+        <di:waypoint x="1583" y="660" />
+        <bpmndi:BPMNLabel><dc:Bounds x="1451" y="640" width="39" height="17" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_flow5_16_di" bpmnElement="Flow_flow5_16">
+        <di:waypoint x="1669" y="450" />
+        <di:waypoint x="1741" y="450" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
