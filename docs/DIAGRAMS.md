@@ -404,6 +404,19 @@ T_LOT_HORYUU          T_FUTEKIGOU                T_KENSA_KEKKA_MEISAI
 .                     .                          M_KENSA_KIKAKU_KOUMOKU*
 ```
 
+### dm_er_e4 製造指示（exec）
+
+実行（製造指示）。何を（製品BOPの版と発行する品目）・どこで（製造拠点）・いつまでに・いくつ作るか。現品票の発行でロットが指示を指し、工程の産出・分割・統合（同じ指示どうし）・引継ぎで受け継ぐ。進み具合は紐づいたロットから毎回数え、表に持たない。受注明細は任意（受注から作ったとき）。
+
+```grid
+M_SEIHIN_BOP*  T_SEIZOU_SHIJI  T_JUCHU_MEISAI*
+M_HINMOKU*     T_LOT*          M_KYOTEN*
+```
+
+- 線を引かない T_LOT.HINMOKU_ID
+- 線を引かない T_LOT.SEIHIN_BOP_ID
+- 線を引かない T_LOT.SHOZAI_KYOTEN_ID
+
 ### dm_er_s1 出荷・受入・ロット対応（stock）
 
 在庫・系譜（出荷・受入・ロット対応）。法人間ロット対応はロットを2回参照する（出荷側・受入側）。受発注の伝票は持たず、相手の伝票番号は GAIBU_DENPYOU_NO に文字列で残す。点線はビューの導出元。

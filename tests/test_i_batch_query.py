@@ -71,7 +71,12 @@ async def ref_sagyou_list(db, kyoten_cd, koutei_cds=None):
         row = {"lot_id": lot["lot_id"], "genpinhyo_no": lot["genpinhyo_no"], "itm_cd": lot["itm_cd"], "sub1": lot["sub1"],
                "hinmoku_mei": lot["hinmoku_mei"], "suuryou": lot["genzai_suuryou"], "tani": lot["tani"],
                "step_no": si["step_no"], "koutei_cd": si["koutei_cd"], "koutei_mei": si["koutei_mei"],
-               "machi_fun": info["machi_fun"], "hyoujun_chouka": info["chouka"], "koutei_jisseki_id": None}
+               "machi_fun": info["machi_fun"], "hyoujun_chouka": info["chouka"], "koutei_jisseki_id": None,
+               # 製造指示の納期・優先度（DESIGN_NOTES 166。並びの比較のために足した）
+               "seizou_shiji_no": lot["seizou_shiji_no"],
+               "nouki_bi": str(lot["seizou_nouki_bi"])[:10] if lot["seizou_nouki_bi"] else None,
+               "yuusendo_kbn": lot["seizou_yuusendo_kbn"]}
+        row["nouki_okure"] = bool(row["nouki_bi"] and row["nouki_bi"] < to_local(now, k.get("timezone")).date().isoformat())
         if lot["koutei_joutai_kbn"] == "WAIT":
             if lot["horyuu_flg"] or lot["hinshitsu_joutai_kbn"] == "FAIL":
                 continue
@@ -86,6 +91,8 @@ async def ref_sagyou_list(db, kyoten_cd, koutei_cds=None):
             row["koutei_jisseki_id"] = j["koutei_jisseki_id"]
             row["machi_fun"] = int(kj._minutes(j["chakushu_nichiji"], now))
             chuu.append(row)
+    dekiru.sort(key=kj.sagyou_jun)
+    chuu.sort(key=kj.sagyou_jun)
     return {"chakushu_dekiru": dekiru, "sagyouchuu": chuu}
 
 

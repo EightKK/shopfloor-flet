@@ -13,6 +13,7 @@ from ._common import (add_rireki, add_ukeharai, buzai_shiyou_chuu, create_lot, g
                       next_doc_no, step_info)
 from .errors import GyoumuError
 from . import _hikiate as H
+from . import seizou_shiji
 from genpin.schema.codes import HENKAN_RIYUU_BY_SHUBETSU, label
 
 # 他のサービスから使う内部部品（UI からは使わない。SERVICE_API.md に載せない）
@@ -90,7 +91,8 @@ async def bunkatsu_core(db: Database, user: str, shori: str, lot: dict, kiridash
                               basho_id=basho_id if basho_id is not None else lot["shozai_hokan_basho_id"],
                               gaibu_shiji_no=lot["gaibu_shiji_no"], youto=lot["youto_kbn"],
                               modorisaki_step_id=lot["modorisaki_koutei_group_step_id"],
-                              fukkisaki_step_id=lot["fukkisaki_koutei_group_step_id"], now=now)
+                              fukkisaki_step_id=lot["fukkisaki_koutei_group_step_id"],
+                              seizou_shiji_id=lot["seizou_shiji_id"], now=now)
         await add_output(db, user, shori, h["lot_henkan_id"], nl, q, shutsuryoku_kbn or "GOOD")
         await add_ukeharai(db, user, shori, lot_id=nl["lot_id"], houjin_id=nl["shoyuu_houjin_id"],
                            hinmoku_id=nl["hinmoku_id"], kyoten_id=nl["shozai_kyoten_id"], kbn="OUTPUT", suuryou=q,
@@ -144,6 +146,7 @@ async def bunkatsu(db: Database, user: str, genpinhyo_no: str, kiridashi_suuryou
             raise GyoumuError("BUNKATSU_SUURYOU_FUSEI", goukei=total, genzai=lot["genzai_suuryou"])
         await H.check_nokori(db, lot, D(lot["genzai_suuryou"]) - total, shukka_meisai_id=shukka_meisai_id)
         h, news = await bunkatsu_core(db, user, SHORI_BUNKATSU, lot, qs, riyuu_kbn=henkan_riyuu_kbn)
+        await seizou_shiji.joutai_minaoshi(db, user, lot_ids=[lot["lot_id"]])
         moto = await get_lot(db, lot_id=lot["lot_id"])
     return {"lot_henkan_no": h["lot_henkan_no"], "lot_henkan_id": h["lot_henkan_id"], "moto_lot": lot_summary(moto),
             "shin_lots": [lot_summary(x) for x in news]}
@@ -203,7 +206,9 @@ async def tougou(db: Database, user: str, genpinhyo_nos: list[str], kyoten_cd: s
                               step_id=base["genzai_koutei_group_step_id"], koutei_joutai=base["koutei_joutai_kbn"],
                               basho_id=base["shozai_hokan_basho_id"], youto=base["youto_kbn"],
                               gaibu_shiji_no=base["gaibu_shiji_no"] if all(
-                                  lt["gaibu_shiji_no"] == base["gaibu_shiji_no"] for lt in lots) else None, now=now)
+                                  lt["gaibu_shiji_no"] == base["gaibu_shiji_no"] for lt in lots) else None,
+                              seizou_shiji_id=base["seizou_shiji_id"] if all(   # 混載の規則には入れない（DESIGN_NOTES 162）
+                                  lt["seizou_shiji_id"] == base["seizou_shiji_id"] for lt in lots) else None, now=now)
         await add_output(db, user, SHORI_TOUGOU, h["lot_henkan_id"], nl, total, "GOOD")
         await add_ukeharai(db, user, SHORI_TOUGOU, lot_id=nl["lot_id"], houjin_id=nl["shoyuu_houjin_id"],
                            hinmoku_id=nl["hinmoku_id"], kyoten_id=nl["shozai_kyoten_id"], kbn="OUTPUT", suuryou=total,
@@ -212,6 +217,7 @@ async def tougou(db: Database, user: str, genpinhyo_nos: list[str], kyoten_cd: s
             await add_rireki(db, user, SHORI_TOUGOU, lot=nl, usage_id=nl["genzai_bop_shiyou_kasho_id"],
                              step_id=nl["genzai_koutei_group_step_id"], jishou="ARRIVE",
                              kyoten_id=nl["shozai_kyoten_id"], now=now)
+        await seizou_shiji.joutai_minaoshi(db, user, lot_ids=[lt["lot_id"] for lt in lots] + [nl["lot_id"]])
         moto = [await get_lot(db, lot_id=lt["lot_id"]) for lt in lots]
     return {"lot_henkan_no": h["lot_henkan_no"], "lot_henkan_id": h["lot_henkan_id"], "shin_lot": lot_summary(nl),
             "moto_lots": [lot_summary(x) for x in moto]}

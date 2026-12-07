@@ -42,6 +42,14 @@ def _hin(row: dict) -> str:
     return f"{row.get('itm_cd') or ''} {row.get('sub1') or ''}".strip()
 
 
+def _no_cell(x: dict) -> ft.Control:
+    """ロット明細の現品票番号（製造指示に紐づくロットは下に指示番号。DESIGN_NOTES 162）。"""
+    no = C.txt(x["genpinhyo_no"], T.FS_BODY, bold=True, no_wrap=True)
+    if not x.get("seizou_shiji_no"):
+        return no
+    return ft.Column([no, C.txt(x["seizou_shiji_no"], T.FS_SMALL, color=T.SUB, no_wrap=True)], spacing=0, tight=True)
+
+
 def _hk(v, tani: str = "", *, bold: bool = False) -> ft.Control:
     """引当済・引当可能のセル（0 は「—」。DESIGN_NOTES 137）。"""
     q = _d(v)
@@ -417,12 +425,12 @@ class Zaiko:
         for x in m:
             horyuu = C.txt("保留中" if x["horyuu_flg"] else "なし", T.FS_SUB, color=T.RED if x["horyuu_flg"] else T.TEXT)
             if stock:
-                rows.append([C.txt(x["genpinhyo_no"], T.FS_BODY, bold=True), f"{C.fmt_qty(x['suuryou'])} {x['tani']}",
+                rows.append([_no_cell(x), f"{C.fmt_qty(x['suuryou'])} {x['tani']}",
                              _hk(x.get("hikiate_zumi"), x["tani"]), _hk(x.get("hikiate_kanou"), x["tani"], bold=True), "",
                              label("HINSHITSU_JOUTAI_KBN", x["hinshitsu_joutai_kbn"]), horyuu,
                              f"{x['keika_nissuu_touroku']}日", "", C.txt(x["idou_denpyou_no"] or "", T.FS_SUB)])
                 continue
-            rows.append([C.txt(x["genpinhyo_no"], T.FS_BODY, bold=True), f"{C.fmt_qty(x['suuryou'])} {x['tani']}",
+            rows.append([_no_cell(x), f"{C.fmt_qty(x['suuryou'])} {x['tani']}",
                          label("HINSHITSU_JOUTAI_KBN", x["hinshitsu_joutai_kbn"]), horyuu,
                          C.txt(f"{x['step_no']} {x['koutei_mei']}　{label('KOUTEI_JOUTAI_KBN', x['koutei_joutai_kbn'])}"
                                if x["step_no"] else "—", T.FS_SUB, max_lines=2),
@@ -519,8 +527,10 @@ class Zaiko:
                 continue
             rows.append([
                 ft.Column([C.txt(x["genpinhyo_no"], T.FS_BODY, bold=True, no_wrap=True),
-                           C.txt(f"{x['step_no']} {x['koutei_mei']}　{label('KOUTEI_JOUTAI_KBN', x['koutei_joutai_kbn'])}"
-                                 if x["step_no"] else "—", T.FS_SMALL, color=T.SUB, max_lines=1)], spacing=0, tight=True),
+                           C.txt((f"{x['step_no']} {x['koutei_mei']}　{label('KOUTEI_JOUTAI_KBN', x['koutei_joutai_kbn'])}"
+                                  if x["step_no"] else "—")
+                                 + (f"　{x['seizou_shiji_no']}" if x.get("seizou_shiji_no") else ""),
+                                 T.FS_SMALL, color=T.SUB, max_lines=1)], spacing=0, tight=True),
                 f"{C.fmt_qty(x['suuryou'])} {x['tani']}",
                 ft.Column([C.txt(label("HINSHITSU_JOUTAI_KBN", x["hinshitsu_joutai_kbn"]), T.FS_SUB)]
                           + ([C.txt("保留中", T.FS_SUB, color=T.RED)] if x["horyuu_flg"] else []), spacing=0, tight=True),

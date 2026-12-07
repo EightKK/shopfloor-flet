@@ -310,6 +310,7 @@ async def _masters(db: Database) -> _Ids:
                                "jouken": '{"hikaku": "HYOUJUN_LT"}', "tsuuchisaki": "leader-th1", "yuukou_flg": 1})
     await seed_genka(db)
     await seed_juchu_master(db)
+    await seed_seizou_shiji_master(db)
     return I
 
 
@@ -458,6 +459,33 @@ async def seed_juchu_master(db: Database, user: str = SEED) -> int:
     return n
 
 
+# 製造指示（DESIGN_NOTES 161〜）。機能 SEIZOU_SHIJI の権限：(ロール, 強さ)。班長が登録、作業者・営業は参照（DESIGN_NOTES 167）
+SEIZOU_KENGEN = [("LEADER", "WRITE"), ("OPERATOR", "READ"), ("EIGYOU", "READ")]
+# 製造指示のアラート条件：(法人, ルールコード, 対象, 条件, 通知先)
+SEIZOU_ALERT = [("A", "AL-SEIZOU", "SEIZOU_OKURE", "{}", "leader-jp1")]
+
+
+async def seed_seizou_shiji_master(db: Database, user: str = SEED) -> int:
+    """製造指示の権限（M_ROLE_KENGEN）とアラート条件を入れる。コードで引き、無いもの・登録済みのものは飛ばす。
+    サンプルの投入と、製造指示の表が無かった版の DB を移行するとき（migrate.UPGRADES）に使う。入れた行数を返す。"""
+    n = 0
+    for role_cd, kg in SEIZOU_KENGEN:
+        r = await one(db, "SELECT role_id FROM M_ROLE WHERE role_cd = $1 AND sakujo_flg = 0", [role_cd])
+        if not r or await one(db, "SELECT 1 AS x FROM M_ROLE_KENGEN WHERE role_id = $1 AND kinou_cd = 'SEIZOU_SHIJI' "
+                                  "AND sakujo_flg = 0", [r["role_id"]]):
+            continue
+        await insert(db, "M_ROLE_KENGEN", {"role_id": r["role_id"], "kinou_cd": "SEIZOU_SHIJI", "kengen_kbn": kg}, user, SEED)
+        n += 1
+    for hj, cd, kbn, jouken, saki in SEIZOU_ALERT:
+        h = await one(db, "SELECT houjin_id FROM M_HOUJIN WHERE houjin_cd = $1 AND sakujo_flg = 0", [hj])
+        if not h or await one(db, "SELECT 1 AS x FROM M_ALERT_RULE WHERE alert_rule_cd = $1 AND sakujo_flg = 0", [cd]):
+            continue
+        await insert(db, "M_ALERT_RULE", {"houjin_id": h["houjin_id"], "alert_rule_cd": cd, "taishou_kbn": kbn,
+                                          "jouken": jouken, "tsuuchisaki": saki, "yuukou_flg": 1}, user, SEED)
+        n += 1
+    return n
+
+
 # 作業標準：(法人, 品目コード, SUB1, 工程コード, 版, 標準作業時間（分）, 注意事項, [(手順番号, 手順の内容, 管理のポイント)])
 SAGYOU_HYOUJUN = [
     ("A", "SEMI-2030", "", "SEIKEI", 1, 45, "金型を替えた直後は、初品の確認が済むまで量産に入らない", [
@@ -595,10 +623,11 @@ async def _history(db: Database, I: _Ids) -> None:
         await at(t1)
         return await kj.kanryou(db, user, j["koutei_jisseki_id"], ryouhin_suu=ryouhin, rank_suu=rank, furyou=furyou)
 
-    async def issue(no, bop, qty, t, gaibu=None):
+    async def issue(no, bop, qty, t, gaibu=None, shiji=None):
         await at(t)
         return await genpinhyo.hakkou(db, "nakamura", seihin_bop_id=I[bop], hinmoku_id=I["i:A:SEMI-2030:"], suuryou=qty,
-                                      kyoten_cd="JP1", genpinhyo_no=no, gaibu_shiji_no=gaibu)
+                                      kyoten_cd="JP1", genpinhyo_no=no, gaibu_shiji_no=gaibu,
+                                      seizou_shiji_no=MO.get(shiji) if shiji else None)
 
     async def move(no, saki, t0, t1=None, user="ito", bin_no=None):
         await at(t0)
@@ -609,6 +638,8 @@ async def _history(db: Database, I: _Ids) -> None:
         return r
 
     FG, SEMI = "bop:FG-7310-A:v3", "bop:SEMI-2040:v2"
+    # ---- 製造指示（DESIGN_NOTES 168）。発行より前に登録し、発行で紐づける ----
+    MO = await _demo_seizou_shiji(db, I, at)
     # ---- H1：1770（FG v3, 600）→ ランクA 1777 はK社でリード加工 → タイへ出荷 → タイで組立 → 製品を日本へ ----
     await issue("JP1-0004821770", FG, 600, jst(17, 8), gaibu="PO-26-11-0101")
     await step("JP1-0004821770", "JP1", "S1003", jst(17, 8, 30), jst(17, 10, 30), souchi="CL-120-01", ryouhin=600,
@@ -698,9 +729,9 @@ async def _history(db: Database, I: _Ids) -> None:
     await issue("JP1-0004821785", SEMI, 480, jst(23, 8))
     await step("JP1-0004821785", "JP1", "S1003", jst(23, 9), jst(23, 11), souchi="CL-120-01", ryouhin=480, sagyouku="SM1")
     await step("JP1-0004821785", "JP1", "S1002", jst(24, 9), jst(24, 10), ryouhin=480, user="sato", sagyouku="PL1")
-    await issue("JP1-0004821802", SEMI, 500, jst(25, 16))
+    await issue("JP1-0004821802", SEMI, 500, jst(25, 16), shiji="B")
     await step("JP1-0004821802", "JP1", "S1003", jst(26, 8), jst(26, 10), souchi="CL-120-01", ryouhin=500, sagyouku="SM1")
-    await issue("JP1-0004821808", SEMI, 450, jst(26, 9))
+    await issue("JP1-0004821808", SEMI, 450, jst(26, 9), shiji="C")
     await step("JP1-0004821808", "JP1", "S1006", jst(26, 14), jst(26, 16), souchi="CL-120-02", ryouhin=450, sagyouku="SM1")
     await issue("JP1-0004821797", SEMI, 400, jst(26, 10))
     await at(jst(27, 7))
@@ -716,15 +747,15 @@ async def _history(db: Database, I: _Ids) -> None:
     j = await kj.kaishi(db, "sato", genpinhyo_no="JP1-0004821812", kyoten_cd="JP1", sagyousha_cd="S1002", sagyouku_cd="PL1")
     await at(jst(27, 7, 45))
     await kj.chuudan(db, "sato", j["koutei_jisseki_id"], "DANDORI")
-    await issue("JP1-0004821814", SEMI, 320, jst(27, 7, 10))
+    await issue("JP1-0004821814", SEMI, 320, jst(27, 7, 10), shiji="C")
     await issue("JP1-0004821815", FG, 280, jst(25, 8))
     await step("JP1-0004821815", "JP1", "S1006", jst(25, 9), jst(25, 11), souchi="CL-120-02", ryouhin=280, sagyouku="SM1")
     await issue("JP1-0004821816", SEMI, 150, jst(27, 7, 20), gaibu="PO-26-11-0131")
-    await issue("JP1-0004821817", FG, 360, jst(24, 8))
+    await issue("JP1-0004821817", FG, 360, jst(24, 8), shiji="D")
     await step("JP1-0004821817", "JP1", "S1003", jst(24, 9), jst(24, 11), souchi="CL-120-01", ryouhin=360, sagyouku="SM1")
     await step("JP1-0004821817", "JP1", "S1002", jst(25, 13), jst(25, 14), ryouhin=358, furyou={"IBUTSU": 2},
                user="sato", sagyouku="PL1")
-    await _demo_hikitsugi(db, I, at, step)
+    await _demo_hikitsugi(db, I, at, step, MO)
     await _demo_souko_renkei(db, I, at)
     # 工程で単位が変わる例：フープ3本（打抜きで 15000 個になる）。事前発行の番号を使い、採番の続きに影響させない
     await at(jst(27, 8))
@@ -734,7 +765,7 @@ async def _history(db: Database, I: _Ids) -> None:
     await _set_tsugi(db, I, "JP1", 4821803)
 
 
-async def _demo_hikitsugi(db: Database, I: _Ids, at, step) -> None:
+async def _demo_hikitsugi(db: Database, I: _Ids, at, step, MO: dict) -> None:
     """発行の時点では最終製品が決まらない例（DESIGN_NOTES 93）。中間品111 を工程グループA（プレス・バリ取り）まで流し、
     在庫になったところで次の製品（塗装仕上げ＝111X／溶接組立＝111Y）を選ぶ。すべて JP1。現品票は事前発行の番号を使い、
     品目が変わる工程で作る現品票は 4790930 から採番する（画面設計の通しの例の番号に影響させない）。
@@ -742,6 +773,7 @@ async def _demo_hikitsugi(db: Database, I: _Ids, at, step) -> None:
     - 4790912：A を終えて 111X に引き継いだ直後（塗装の開始待ち。選び直し・未定に戻すができる）
     - 4790913：A を終えて 111Y に引き継ぎ、溶接・梱包まで終えた（溶接で 111Y の現品票ができる）
     - 4790914：発行しただけ（プレスの開始待ち）
+    4790911 は製造指示 A（200）で発行する（A を終えて在庫になるので指示は完了。DESIGN_NOTES 168）。
     """
     from genpin.services import genpinhyo, koutei_jisseki as kj
     mae = (await one(db, "SELECT tsugi_no FROM M_SAIBAN_HANI WHERE saiban_hani_id = $1", [I["sh:JP1"]]))["tsugi_no"]
@@ -750,7 +782,8 @@ async def _demo_hikitsugi(db: Database, I: _Ids, at, step) -> None:
                        ("JP1-0004790914", 180, 26)]:
         await at(jst(d, 8))
         await genpinhyo.hakkou(db, "nakamura", seihin_bop_id=I["bop:MID-111:v1"], hinmoku_id=I["i:A:MID-111:"], suuryou=qty,
-                               kyoten_cd="JP1", genpinhyo_no=no)
+                               kyoten_cd="JP1", genpinhyo_no=no,
+                               seizou_shiji_no=MO["A"] if no == "JP1-0004790911" else None)
     for no, qty, d, h in [("JP1-0004790913", 120, 23, 9), ("JP1-0004790911", 200, 24, 9), ("JP1-0004790912", 150, 24, 10)]:
         await step(no, "JP1", "S1006", jst(d, h), jst(d, h, 50), ryouhin=qty, sagyouku="SM1")
         await step(no, "JP1", "S1006", jst(d, h + 4), jst(d, h + 4, 50), ryouhin=qty, sagyouku="SM1")
@@ -764,6 +797,29 @@ async def _demo_hikitsugi(db: Database, I: _Ids, at, step) -> None:
     await at(jst(25, 9))
     await kj.hikitsugi(db, "nakamura", "JP1-0004790912", I["bop:FG-111X:v1"])
     await _set_tsugi(db, I, "JP1", mae)
+
+
+async def _demo_seizou_shiji(db: Database, I: _Ids, at) -> dict[str, str]:
+    """製造指示のサンプル（DESIGN_NOTES 168）。すべて JP1（法人A）。11/22 に登録し、発行で紐づける。戻り値 {記号: 製造指示番号}。
+      A 中間品111（200。4790911 を発行 → 工程グループAを終えて在庫＝完了）／
+      B SEMI-2040 v2（500。急ぎ。1802 を発行＝仕掛中）／
+      C SEMI-2040 v2（1000。1808・1814 を発行＝一部発行）／
+      D FG-7310-A v3（360。11/26 納期。1817 を発行＝納期遅れ）／
+      E SEMI-2040 v2（300。急ぎ。12/3 納期で未発行＝発行遅れ）
+    受注 J7 から作る指示（F）は _demo_seizou_juchu で作る。"""
+    from genpin.services import seizou_shiji
+    await at(jst(22, 9))
+    out = {}
+    for key, bop, item, qty, nouki, yuusendo, gaibu in [
+            ("A", "bop:MID-111:v1", "i:A:MID-111:", 200, "2026-11-30", "NORMAL", None),
+            ("B", "bop:SEMI-2040:v2", "i:A:SEMI-2030:", 500, "2026-12-25", "HIGH", "PO-26-11-0120"),
+            ("C", "bop:SEMI-2040:v2", "i:A:SEMI-2030:", 1000, "2027-01-15", "NORMAL", None),
+            ("D", "bop:FG-7310-A:v3", "i:A:SEMI-2030:", 360, "2026-11-26", "NORMAL", None),
+            ("E", "bop:SEMI-2040:v2", "i:A:SEMI-2030:", 300, "2026-12-03", "HIGH", None)]:
+        r = await seizou_shiji.touroku(db, "nakamura", seihin_bop_id=I[bop], hinmoku_id=I[item], suuryou=qty, nouki_bi=nouki,
+                                       kyoten_cd="JP1", yuusendo=yuusendo, gaibu_shiji_no=gaibu)
+        out[key] = r["seizou_shiji_no"]
+    return out
 
 
 async def _demo_souko_renkei(db: Database, I: _Ids, at) -> None:
@@ -806,6 +862,8 @@ async def _demo_souko_renkei(db: Database, I: _Ids, at) -> None:
                       meisai=[{"genpinhyo_no": "TH1-0007100003", "suuryou": 50}], gaibu_denpyou_no="TC-SO-0457")
     # 受注：状態の違う受注（分納・出荷準備・引当・自動解除・納期遅れ。DESIGN_NOTES 132）。出荷の確定は連携の前に済ませる
     await _demo_juchu(db, I, at)
+    # 製造指示：受注 J7（グループ法人向けの製品）の行から作った指示（未発行。DESIGN_NOTES 168）
+    await _demo_seizou_juchu(db, I, at)
     # 連携：送るデータを作って送信（販売管理を止めておき、失敗→再送を試せるようにする）
     await at(jst(27, 9, 30))
     await kanri.renkei_sakusei(db, "admin")
@@ -825,6 +883,15 @@ async def _demo_souko_renkei(db: Database, I: _Ids, at) -> None:
                                                 '"souchi": "AS-50-01"}', "PROCESSED")]:
         await insert(db, "T_RENKEI_JUSHIN", {"houjin_id": I[hj], "message_id": mid, "soushinmoto_kbn": moto,
                                              "naiyou": naiyou, "joutai_kbn": st}, "admin", "KANRI.RENKEI_JUSHIN")
+
+
+async def _demo_seizou_juchu(db: Database, I: _Ids, at) -> None:
+    """受注 J7（TH-PO-26-0470。製品 FG-7310-A 30 個、12/15 納期）の行から製造指示（F）を作る（未発行）。"""
+    from genpin.services import seizou_shiji
+    j = await one(db, "SELECT juchu_no FROM T_JUCHU WHERE kokyaku_chuumon_no = 'TH-PO-26-0470' AND sakujo_flg = 0")
+    await at(jst(26, 13, 30))
+    await seizou_shiji.touroku(db, "nakamura", seihin_bop_id=I["bop:FG-7310-A:v3"], hinmoku_id=I["i:A:SEMI-2030:"],
+                               suuryou=30, nouki_bi="2026-12-11", kyoten_cd="JP1", juchu_no=j["juchu_no"], gyou_no=1)
 
 
 async def _demo_juchu(db: Database, I: _Ids, at) -> None:

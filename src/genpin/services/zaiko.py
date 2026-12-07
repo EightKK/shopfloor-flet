@@ -373,6 +373,7 @@ async def zaiko_lot_meisai(db: Database, *, houjin_cd: str | None = None, kyoten
               'keika_nissuu_touroku': int（現品票の登録からの日数）,'kikan': 経過期間の名前,
               'tairyuu': None | {'keika_nissuu','hyoujun_lt','chouka','machi_fun'}（現在ステップがある仕掛中・輸送中のみ。tairyuu_info）,
               'idou_denpyou_no','idou_moto_kyoten_cd','shuppatsu_nichiji'（輸送中の移動伝票。無ければ None）,
+              'seizou_shiji_no'（製造指示。無ければ None）,
               'hikiate_zumi'（受注の引当中＋出荷準備中）,'hikiate_kanou'（良品在庫なら 数量−引当中−準備中の出荷、ほかは0）}]
               （現品票番号順）
     """
@@ -423,7 +424,7 @@ async def zaiko_lot_meisai(db: Database, *, houjin_cd: str | None = None, kyoten
                     "touroku_nichiji": r["touroku_nichiji"], "keika_nissuu_touroku": days,
                     "kikan": _kikan_label(days, kugiri), "tairyuu": tairyuu,
                     "idou_denpyou_no": d.get("idou_denpyou_no"), "idou_moto_kyoten_cd": d.get("idou_moto_kyoten_cd"),
-                    "shuppatsu_nichiji": d.get("shuppatsu_nichiji"),
+                    "shuppatsu_nichiji": d.get("shuppatsu_nichiji"), "seizou_shiji_no": r["seizou_shiji_no"],
                     "hikiate_zumi": D(r["hk_hikiate"]) + D(r["hk_junbi"]),
                     "hikiate_kanou": max(D(r["genzai_suuryou"]) - D(r["hk_hikiate"]) - D(r["hk_haibun"]), Decimal(0))
                     if r["butsuri_joutai_kbn"] == "STOCK" and not r["horyuu_flg"] and r["hinshitsu_joutai_kbn"] != "FAIL"

@@ -261,6 +261,18 @@ EN: dict[str, str] = {
     "受注の取込（CSV・Excel）": "Import orders (CSV / Excel)", "引き当てる数量": "Qty to allocate",
     "受注が選ばれていません": "No order selected", "受注はありません": "No orders", "引当数": "Allocated qty", "外した日時": "Released at",
     "受注数": "Order qty", "ファイルの行": "File row", "受注の取込": "Import orders", "結果": "Result",
+    # 製造指示（DESIGN_NOTES 161〜）
+    "製造指示": "Manufacturing orders", "新しい製造指示": "New manufacturing order", "製造指示一覧": "Manufacturing orders",
+    "製造拠点": "Production site", "優先度": "Priority", "急ぎ": "Urgent", "通常": "Normal", "低": "Low", "打切り": "Close",
+    "打ち切る": "Close it", "発行済": "Issued", "未発行": "Not issued", "着手期限": "Start by", "仕上がり見込み": "Expected finish",
+    "指示数量": "Order qty", "発行する品目": "Item to issue", "工程別の仕掛": "WIP by process", "理由": "Reason",
+    "遅れ見込み": "Expected late", "発行遅れ": "Late issue", "製造指示を作る": "Create manufacturing order",
+    "製造指示を選ぶ（任意）": "Select manufacturing order (optional)", "製造指示なし": "No manufacturing order",
+    "製造指示を直す": "Change manufacturing order", "製品BOPを選ぶ": "Select product BOP", "発行する品目を選ぶ": "Select item",
+    "製造拠点を選ぶ": "Select site", "何を・どこで": "What / where", "いつまでに・いくつ": "When / how many",
+    "製造指示が選ばれていません": "No manufacturing order selected", "条件に合う製造指示はありません": "No manufacturing orders match",
+    "製造指示・品目": "Order / item", "発行 / 指示": "Issued / ordered", "工程の残る仕掛はありません": "No remaining WIP",
+    "製造指示の遅れ": "Late manufacturing orders", "製品BOP（承認済）": "Product BOP (approved)",
 }
 
 

@@ -2,9 +2,9 @@
 
 **Live demo: https://eightkk.github.io/shopfloor-flet/**
 
-現品票（ロットに付けるラベル）を中心に、現品票の発行、工程実績の入力、ロットの分割・統合、在庫照会、移動・出荷・受入、トレース（系譜）照会、受注のロット引当と出荷、受払表（数量・金額）と月次締めを **ブラウザだけで** 試せるアプリです。Python の [Flet](https://flet.dev) 1.1.4 で画面を作り、静的サイトとして出力します（Python はブラウザ内の Pyodide で動き、DB は [PGlite](https://pglite.dev)＝WebAssembly 版 PostgreSQL を IndexedDB に保存）。サーバーは不要で、実行時に CDN 等の外部へも取りに行きません。
+現品票（ロットに付けるラベル）を中心に、製造指示（何をいつまでにいくつ作るか）、現品票の発行、工程実績の入力、ロットの分割・統合、在庫照会、移動・出荷・受入、トレース（系譜）照会、受注のロット引当と出荷、受払表（数量・金額）と月次締めを **ブラウザだけで** 試せるアプリです。Python の [Flet](https://flet.dev) 1.1.4 で画面を作り、静的サイトとして出力します（Python はブラウザ内の Pyodide で動き、DB は [PGlite](https://pglite.dev)＝WebAssembly 版 PostgreSQL を IndexedDB に保存）。サーバーは不要で、実行時に CDN 等の外部へも取りに行きません。
 
-> **English.** A prototype shop-floor production tracking app (lot labels, process results, lot split/merge, inventory, sales orders with lot allocation, shipping, stock ledger with moving-average costing and monthly closing, traceability) built with Flet 1.1.4 and exported as a fully static site: Python runs in the browser on Pyodide, and the database is PGlite persisted in IndexedDB. No server, no CDN at run time. The UI and docs are in Japanese. Sample data loads on first start, and your data stays in your own browser.
+> **English.** A prototype shop-floor production tracking app (manufacturing orders, lot labels, process results, lot split/merge, inventory, sales orders with lot allocation, shipping, stock ledger with moving-average costing and monthly closing, traceability) built with Flet 1.1.4 and exported as a fully static site: Python runs in the browser on Pyodide, and the database is PGlite persisted in IndexedDB. No server, no CDN at run time. The UI and docs are in Japanese. Sample data loads on first start, and your data stays in your own browser.
 
 ![工程実績入力](docs/screenshots/04_koutei_jisseki_open.png)
 
@@ -13,6 +13,7 @@
 | 画面 | 内容 |
 |---|---|
 | ホーム | 拠点の状況、業務の流れ（段階ごとの入口と待ちの件数） |
+| 製造指示 | 何を・どこで・いつまでに・いくつ作るかの登録（受注明細からも）、現品票の発行の紐づけと上限、進み具合（ロットから数える・自動で完了）、納期遅れ・遅れ見込み・発行遅れの警告。計画・所要量・負荷・日程の計算はしない |
 | 現品票発行・工程実績入力・分割・統合 | 現場端末の画面。スキャン、着手時の検証、装置・作業者・部材の照合、中断・再開、不良、完了 |
 | 品質・訂正 | 不適合の起票と処置（リワーク・特別採用・廃棄）、保留の解除、検査記録、完了の取消 |
 | 在庫照会・移動・出荷・受入・倉庫 | 5つの見方の在庫（引当済・引当可能の数も）と受払表（拠点×工程×品目。金額は受入単価と工数×賃率からの総平均、月次締め）、法人内移動・外注支給・法人間出荷・受入（受入単価）、出荷のピッキング、棚卸 |

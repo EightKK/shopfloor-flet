@@ -25,7 +25,8 @@ async def saiban(db: Database, user: str, kyoten_cd: str) -> dict:
 
 
 async def hakkou(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int, suuryou, kyoten_cd: str | None = None,
-                 gaibu_shiji_no: str | None = None, genpinhyo_no: str | None = None, youto: str = "NORMAL") -> dict:
+                 gaibu_shiji_no: str | None = None, genpinhyo_no: str | None = None, youto: str = "NORMAL",
+                 seizou_shiji_no: str | None = None) -> dict:
     """現品票を発行して仕掛を始める（仕掛開始）。
 
     引数:
@@ -36,12 +37,16 @@ async def hakkou(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int
         gaibu_shiji_no… 外部指示番号（参照のみ。検証・集計に使わない）
         genpinhyo_no  … 事前印刷のラベル番号を使うとき（拠点の範囲内で未使用であること）
         youto         … 用途 NORMAL/SAMPLE/EVAL
-    記録: T_LOT（仕掛中・未判定・最初のステップの待ち）、T_GENPINHYO_HAKKOU_RIREKI（仕掛開始）、
+        seizou_shiji_no … 製造指示（任意）。未完了で、製品BOP・品目・発行拠点が指示と同じで、発行済＋この数量が指示数量以下で
+                          あること。ロットを指示に紐づけ、指示の完了を見直す（DESIGN_NOTES 162・164）
+    記録: T_LOT（仕掛中・未判定・最初のステップの待ち。製造指示）、T_GENPINHYO_HAKKOU_RIREKI（仕掛開始）、
           T_LOT_UKEHARAI（産出＋、発生元＝現品票発行）、T_LOT_KOUTEI_RIREKI（到着）
     戻り値: {'lot': lot_summary, 'genpinhyo_no', 'koutei': {'step_no','koutei_mei','jisshi_kyoten_cd','jisshi_kyoten_mei'},
-             'genpinhyo_hakkou_rireki_id'}
-    例外: BOP_MI_SHOUNIN, BOP_HINMOKU_CHIGAI, SAIBAN_HANI_NASHI, GENPINHYO_NO_FUSEI
+             'genpinhyo_hakkou_rireki_id', 'seizou_shiji_no'}
+    例外: BOP_MI_SHOUNIN, BOP_HINMOKU_CHIGAI, SAIBAN_HANI_NASHI, GENPINHYO_NO_FUSEI,
+          SEIZOU_SHIJI_JOUTAI, SEIZOU_SHIJI_FUICCHI, SEIZOU_SHIJI_CHOUKA（製造指示を指定したとき）
     """
+    from . import seizou_shiji   # 循環 import を避ける
     q = D(suuryou)
     if q <= 0:
         raise GyoumuError("SUURYOU_FUSEI", suuryou=suuryou)
@@ -63,17 +68,24 @@ async def hakkou(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int
             raise GyoumuError("BOP_HINMOKU_CHIGAI", itm_cd=item["itm_cd"])
         si = await step_info(db, usage, step)
         k = await get_kyoten(db, kyoten_cd) if kyoten_cd else await get_kyoten(db, kyoten_id=si["jisshi_kyoten_id"])
+        shiji = None
+        if seizou_shiji_no:
+            shiji = await seizou_shiji.hakkou_kenshou(db, seizou_shiji_no, seihin_bop_id=seihin_bop_id, hinmoku_id=hinmoku_id,
+                                                      kyoten_id=k["kyoten_id"], suuryou=q)
         now = utcnow()
         lot = await create_lot(db, user, SHORI_HAKKOU, houjin_id=bop["houjin_id"], hinmoku_id=hinmoku_id, suuryou=q,
                                tani=item["kijun_tani"], kyoten=k, hakkou_kbn="START", butsuri="WIP",
                                seihin_bop_id=seihin_bop_id, usage_id=usage, step_id=step, koutei_joutai="WAIT",
-                               gaibu_shiji_no=gaibu_shiji_no, youto=youto, genpinhyo_no=genpinhyo_no, now=now)
+                               gaibu_shiji_no=gaibu_shiji_no, youto=youto, genpinhyo_no=genpinhyo_no,
+                               seizou_shiji_id=shiji["seizou_shiji_id"] if shiji else None, now=now)
         await add_ukeharai(db, user, SHORI_HAKKOU, lot_id=lot["lot_id"], houjin_id=bop["houjin_id"],
                            hinmoku_id=hinmoku_id, kyoten_id=k["kyoten_id"], kbn="OUTPUT", suuryou=q,
                            src_kbn="HAKKOU", src_id=lot["genpinhyo_hakkou_rireki_id"], now=now)
         await add_rireki(db, user, SHORI_HAKKOU, lot=lot, usage_id=usage, step_id=step, jishou="ARRIVE",
                          kyoten_id=k["kyoten_id"], now=now)
-    return {"lot": lot_summary(lot), "genpinhyo_no": lot["genpinhyo_no"],
+        if shiji:
+            await seizou_shiji.joutai_minaoshi(db, user, seizou_shiji_ids=[shiji["seizou_shiji_id"]])
+    return {"lot": lot_summary(lot), "genpinhyo_no": lot["genpinhyo_no"], "seizou_shiji_no": seizou_shiji_no or None,
             "genpinhyo_hakkou_rireki_id": lot["genpinhyo_hakkou_rireki_id"],
             "koutei": {"step_no": si["step_no"], "koutei_mei": si["koutei_mei"],
                        "jisshi_kyoten_cd": si["jisshi_kyoten_cd"], "jisshi_kyoten_mei": si["jisshi_kyoten_mei"]}}
@@ -112,6 +124,7 @@ async def lot_shousai(db: Database, genpinhyo_no: str) -> dict:
     lot = await get_lot(db, genpinhyo_no)
     res = lot_summary(lot)
     res.update({"seihin_bop_id": lot["seihin_bop_id"], "gaibu_shiji_no": lot["gaibu_shiji_no"],
+                "seizou_shiji_no": lot["seizou_shiji_no"],
                 "genzai_bop_shiyou_kasho_id": lot["genzai_bop_shiyou_kasho_id"],
                 "genzai_koutei_group_step_id": lot["genzai_koutei_group_step_id"],
                 "modorisaki_koutei_group_step_id": lot["modorisaki_koutei_group_step_id"],

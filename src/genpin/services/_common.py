@@ -83,12 +83,14 @@ LOT_SELECT = """
 SELECT l.*, i.itm_cd, i.sub1, i.sub2, i.sub3, i.hinmoku_mei, i.kijun_tani, i.hinmoku_kbn,
        h.houjin_cd, k.kyoten_cd AS shozai_kyoten_cd, k.kyoten_mei AS shozai_kyoten_mei, k.kyoten_kbn AS shozai_kyoten_kbn,
        hb.hokan_basho_cd AS shozai_hokan_basho_cd, hb.hokan_basho_mei AS shozai_hokan_basho_mei,
+       ss.seizou_shiji_no, ss.nouki_bi AS seizou_nouki_bi, ss.yuusendo_kbn AS seizou_yuusendo_kbn,
        """ + "(" + BUZAI_SHIYOU_CHUU_SQL + ") AS buzai_shiyou_jisseki_no" + """
   FROM T_LOT l
   JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
   JOIN M_HOUJIN h ON h.houjin_id = l.shoyuu_houjin_id
   JOIN M_KYOTEN k ON k.kyoten_id = l.shozai_kyoten_id
   LEFT JOIN M_HOKAN_BASHO hb ON hb.hokan_basho_id = l.shozai_hokan_basho_id
+  LEFT JOIN T_SEIZOU_SHIJI ss ON ss.seizou_shiji_id = l.seizou_shiji_id
  WHERE l.sakujo_flg = 0
 """
 
@@ -411,8 +413,9 @@ async def create_lot(db: Database, user: str, shori: str, *, houjin_id: int, hin
                      koutei_joutai: str | None = None, basho_id: int | None = None, gaibu_shiji_no: str | None = None,
                      shiiresaki_lot_no: str | None = None, youto: str = "NORMAL", genpinhyo_no: str | None = None,
                      modorisaki_step_id: int | None = None, fukkisaki_step_id: int | None = None,
-                     now: datetime | None = None) -> dict:
+                     seizou_shiji_id: int | None = None, now: datetime | None = None) -> dict:
     """新しいロット（現品票）を作り、現品票発行履歴を追記する。受払は呼び出し側で追記する。
+    seizou_shiji_id＝製造指示（発行で付け、完了の産出・不良・分割・統合・引継ぎで元のロットから受け継ぐ。DESIGN_NOTES 162）
 
     戻り値: T_LOT の行（get_lot の形）に 'genpinhyo_hakkou_rireki_id' を足した dict
     """
@@ -425,7 +428,7 @@ async def create_lot(db: Database, user: str, shori: str, *, houjin_id: int, hin
         "genzai_koutei_group_step_id": step_id, "koutei_joutai_kbn": koutei_joutai,
         "modorisaki_koutei_group_step_id": modorisaki_step_id, "fukkisaki_koutei_group_step_id": fukkisaki_step_id,
         "shozai_kyoten_id": kyoten["kyoten_id"], "shozai_hokan_basho_id": basho_id, "shiiresaki_lot_no": shiiresaki_lot_no,
-        "gaibu_shiji_no": gaibu_shiji_no, "youto_kbn": youto}, user, shori)
+        "gaibu_shiji_no": gaibu_shiji_no, "youto_kbn": youto, "seizou_shiji_id": seizou_shiji_id}, user, shori)
     rid = await insert(db, "T_GENPINHYO_HAKKOU_RIREKI", {
         "houjin_id": houjin_id, "lot_id": lot_id, "genpinhyo_no": no, "hakkou_kbn": hakkou_kbn,
         "saiban_hani_id": hani_id, "kyoten_id": kyoten["kyoten_id"], "hakkou_nichiji": now}, user, shori)

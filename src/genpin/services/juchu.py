@@ -896,7 +896,8 @@ async def juchu_shousai(db: Database, juchu_no: str, *, fusoku_nissuu: int = FUS
                          'kingaku','shukka_kingaku','shinchoku','keikoku',
                          'hikiate': [{'genpinhyo_no','suuryou','joutai_kbn'（引当中・出荷準備中・出荷済）,'shukka_no','lot_suuryou',
                                       'hokan_basho_mei'}],
-                         'kaijo': [{'genpinhyo_no','suuryou','joutai_kbn'（解除・自動解除）,'kaijo_nichiji','kaijo_riyuu'}]}],
+                         'kaijo': [{'genpinhyo_no','suuryou','joutai_kbn'（解除・自動解除）,'kaijo_nichiji','kaijo_riyuu'}],
+                         'seizou_shiji': [この行から作った製造指示（seizou_shiji.juchu_meisai_betsu の形）]}],
              'shukka': [{'shukka_no','joutai_kbn','shukka_nichiji'}]}
     """
     j = await _juchu(db, juchu_no)
@@ -914,9 +915,12 @@ async def juchu_shousai(db: Database, juchu_no: str, *, fusoku_nissuu: int = FUS
                              LEFT JOIN T_SHUKKA s ON s.shukka_id = x.shukka_id
                             WHERE h.juchu_meisai_id = ANY($1::bigint[]) AND h.sakujo_flg = 0
                             ORDER BY h.juchu_hikiate_id""", [int_array(ids)])
+    from . import seizou_shiji   # 循環 import を避ける
+    shiji = await seizou_shiji.juchu_meisai_betsu(db, ids)
     meisai = []
     for m in ms:
         g = _gyou_view(m, sm[m["juchu_meisai_id"]], keta, kyou, fusoku_nissuu, jm.get(m["juchu_meisai_id"]))
+        g["seizou_shiji"] = shiji.get(m["juchu_meisai_id"], [])
         mine = [h for h in hs if h["juchu_meisai_id"] == m["juchu_meisai_id"]]
         g["hikiate"] = [{"genpinhyo_no": h["genpinhyo_no"], "suuryou": D(h["suuryou"]), "joutai_kbn": h["joutai_kbn"],
                          "shukka_no": h["shukka_no"], "lot_suuryou": D(h["lot_suuryou"]), "hokan_basho_mei": h["hokan_basho_mei"]}

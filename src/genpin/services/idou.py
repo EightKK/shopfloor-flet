@@ -17,6 +17,7 @@ from ._common import (add_rireki, add_ukeharai, buzai_shiyou_chuu, create_lot, f
 from .errors import GyoumuError
 from . import _hikiate as H
 from . import genka
+from . import seizou_shiji
 
 S_SHUPPATSU = "IDOU.SHUPPATSU"
 S_TOUCHAKU = "IDOU.TOUCHAKU"
@@ -70,6 +71,7 @@ async def idou_shuppatsu(db: Database, user: str, genpinhyo_no: str, idou_saki_k
             user, S_SHUPPATSU)
         await update(db, "T_LOT", lot["lot_id"], {"butsuri_joutai_kbn": "TRANSIT", "shozai_kyoten_id": saki["kyoten_id"],
                                                   "shozai_hokan_basho_id": basho}, user, S_SHUPPATSU)
+        await seizou_shiji.joutai_minaoshi(db, user, lot_ids=[lot["lot_id"]])
         lot = await get_lot(db, lot_id=lot["lot_id"])
     kubun = "GAICHUU_SHIKYUU" if saki["kyoten_kbn"] == "SUBCON" else (
         "GAICHUU_MODORI" if moto["kyoten_kbn"] == "SUBCON" else "HOUJINNAI")
@@ -101,6 +103,7 @@ async def idou_touchaku(db: Database, user: str, idou_denpyou_no: str, *, hokan_
             await add_rireki(db, user, S_TOUCHAKU, lot=lot, usage_id=lot["genzai_bop_shiyou_kasho_id"],
                              step_id=lot["genzai_koutei_group_step_id"], jishou="ARRIVE",
                              kyoten_id=d["idou_saki_kyoten_id"], now=now)
+        await seizou_shiji.joutai_minaoshi(db, user, lot_ids=[lot["lot_id"]])
         lot = await get_lot(db, lot_id=lot["lot_id"])
     return {"idou_denpyou_no": idou_denpyou_no, "lot": lot_summary(lot)}
 
@@ -214,6 +217,7 @@ async def ship_lot(db: Database, user: str, shori: str, k: dict, sid: int, lot: 
             await add_rireki(db, user, shori, lot=lot, usage_id=si["bop_shiyou_kasho_id"],
                              step_id=si["koutei_group_step_id"], jishou="COMPLETE", kyoten_id=k["kyoten_id"], now=now)
     await update(db, "T_LOT", lot["lot_id"], vals, user, shori)
+    await seizou_shiji.joutai_minaoshi(db, user, lot_ids=[lot["lot_id"]])   # 製造指示の完了（DESIGN_NOTES 164）
 
 
 async def _taiou_hinmoku(db: Database, moto_hinmoku_id: int, saki_houjin_id: int) -> tuple[dict, Decimal]:

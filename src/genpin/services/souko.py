@@ -19,6 +19,7 @@ from ._common import BUZAI_SHIYOU_CHUU_SQL, LOT_SELECT, get_kyoten, get_lot, int
 from .errors import GyoumuError
 from . import _hikiate as H
 from . import idou
+from . import seizou_shiji
 from .lot_henkan import bunkatsu
 
 S_HAIBUN = "SOUKO.HAIBUN"
@@ -439,6 +440,7 @@ async def tanaoroshi_kakutei(db: Database, user: str, tanaoroshi_no: str) -> dic
             await update(db, "T_LOT", lot["lot_id"], {"genzai_suuryou": D(m["jitsudana_suuryou"])}, user, S_TANA_KAKUTEI)
             chousei.append({"genpinhyo_no": lot["genpinhyo_no"], "zougen": z, "lot_id": lot["lot_id"]})
         await update(db, "T_TANAOROSHI", t["tanaoroshi_id"], {"joutai_kbn": "CONFIRMED"}, user, S_TANA_KAKUTEI)
+        await seizou_shiji.joutai_minaoshi(db, user, lot_ids=[c["lot_id"] for c in chousei])   # DESIGN_NOTES 164
         kaijo = await H.seiri(db, user, S_TANA_KAKUTEI, [c.pop("lot_id") for c in chousei if c["zougen"] < 0],
                               f"棚卸 {tanaoroshi_no}", now)
         for c in chousei:

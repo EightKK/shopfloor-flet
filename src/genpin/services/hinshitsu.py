@@ -15,6 +15,7 @@ from ._common import (LOT_SELECT, add_rireki, add_ukeharai, buzai_shiyou_chuu, g
 from .errors import GyoumuError
 from . import _hikiate as H
 from . import koutei_jisseki as kj
+from . import seizou_shiji
 
 S_KIHYOU = "HINSHITSU.FUTEKIGOU_KIHYOU"
 S_SHOCHI = "HINSHITSU.SHOCHI_KETTEI"
@@ -248,6 +249,7 @@ async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: 
             kaijo += await H.seiri(db, user, S_SHOCHI, [lot["lot_id"]], f"廃棄（{f['futekigou_no']}）", now)
         await update(db, "T_FUTEKIGOU", f["futekigou_id"], {"shochi_kbn": shochi_kbn, "shouninsha": user,
                                                              "joutai_kbn": "CLOSED"}, user, S_SHOCHI)
+        await seizou_shiji.joutai_minaoshi(db, user, lot_ids=[lot["lot_id"]])   # 製造指示の完了（DESIGN_NOTES 164）
         lot = await get_lot(db, lot_id=lot["lot_id"])
     return {"futekigou_no": f["futekigou_no"], "shochi_kbn": shochi_kbn, "lot": lot_summary(lot), "ikisaki": ikisaki,
             "jidou_kaijo": kaijo}

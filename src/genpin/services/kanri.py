@@ -290,7 +290,8 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
       いない保留）／STOCK_DIFF 棚卸差異（最後に確定した棚卸の差異）／INTEG_ERROR 連携エラー（送信の失敗）／
       NOUKI_OKURE 納期遅れ（納期を過ぎて残数のある受注の行）／HIKIATE_FUSOKU 引当不足（条件 {"nissuu": N}：納期まで N 日以内
       〈過ぎたものも〉で引当待ちのある行。既定 3）／HIKIATE_KAIJO 引当の自動解除（自動で外れた引当があり、まだ引当待ちのある行）。
-      受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定
+      受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定／SEIZOU_OKURE 製造指示の遅れ（未完了の製造指示のうち、
+      納期遅れ・遅れ見込み・発行遅れのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166）
     戻り値: [{'alert_rule_cd','taishou_kbn','taishou_mei','tsuuchisaki','houjin_cd','kensuu','items': [文字列]}]
     """
     from . import zaiko
@@ -340,6 +341,13 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
                 for e in j["keikoku"]:
                     if e["code"] == code:
                         items.append(f"{j['juchu_no']}-{e['detail']['gyou_no']}　{j['saki_mei']}　{e['message']}")
+        elif kbn == "SEIZOU_OKURE":
+            from . import seizou_shiji
+            mei = {"SEIZOU_NOUKI_OKURE": "納期遅れ", "SEIZOU_OKURE_MIKOMI": "遅れ見込み", "SEIZOU_HAKKOU_OKURE": "発行遅れ"}
+            for x in await seizou_shiji.ichiran(db, houjin_cd=r["houjin_cd"], joutai_kbn="OPEN", keikoku_nomi=True, limit=None):
+                hin = f"{x['itm_cd']} {x['sub1']}" if x["sub1"] else x["itm_cd"]
+                items.append(f"{x['seizou_shiji_no']}　{hin}　納期 {x['nouki_bi']}　"
+                             + "・".join(dict.fromkeys(mei.get(e["code"], e["code"]) for e in x["keikoku"])))
         elif kbn == "INTEG_ERROR":
             for m in await db.query("SELECT message_id, saisou_kaisuu FROM T_RENKEI_SOUSHIN WHERE joutai_kbn = 'FAILED' "
                                     "AND houjin_id = $1 AND sakujo_flg = 0 ORDER BY message_id", [r["houjin_id"]]):

@@ -94,6 +94,10 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
     "T_JUCHU_HIKIATE.JOUTAI_KBN": [("HIKIATE", "引当中", "Allocated"), ("JUNBI", "出荷準備中", "Preparing"),
                                    ("SHUKKA", "出荷済", "Shipped"), ("KAIJO", "解除", "Released"),
                                    ("JIDOU_KAIJO", "自動解除", "Auto-released")],
+    # ---- 製造指示（DESIGN_NOTES 161〜） ----
+    "T_SEIZOU_SHIJI.JOUTAI_KBN": [("OPEN", "未完了", "Open"), ("DONE", "完了", "Done"), ("CLOSED", "打切り", "Closed"),
+                                  ("CANCELLED", "取消", "Cancelled")],
+    "YUUSENDO_KBN": [("HIGH", "急ぎ", "Urgent"), ("NORMAL", "通常", "Normal"), ("LOW", "低", "Low")],
     "HEN_KBN": [("HENKAN", "変換", "Transaction"), ("INTERCO", "法人間", "Intercompany"), ("PAID_SUPPLY", "有償支給", "Paid supply")],
     # ---- 共通 ----
     "M_USER.JOUTAI_KBN": [("ACTIVE", "有効", "Active"), ("SUSPENDED", "停止", "Suspended")],
@@ -106,13 +110,18 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
     "M_ALERT_RULE.TAISHOU_KBN": [("STAGNATION", "滞留", "Stagnation"), ("LONG_HOLD", "保留長期化", "Long hold"),
                                  ("STOCK_DIFF", "在庫差異", "Stock difference"), ("INTEG_ERROR", "連携エラー", "Integration error"),
                                  ("NOUKI_OKURE", "納期遅れ", "Overdue order"), ("HIKIATE_FUSOKU", "引当不足", "Short allocation"),
-                                 ("HIKIATE_KAIJO", "引当の自動解除", "Allocation auto-released")],
+                                 ("HIKIATE_KAIJO", "引当の自動解除", "Allocation auto-released"),
+                                 ("SEIZOU_OKURE", "製造指示の遅れ", "Late manufacturing order")],
     # ---- 区分列ではないがコードマスタで持つもの（CHECK 制約は掛けない） ----
     # 受注・受注明細の進み具合（services/juchu.py が数量から決める表示用の状態。DESIGN_NOTES 122）
     "JUCHU_SHINCHOKU": [("MI_HIKIATE", "未引当", "Not allocated"), ("ICHIBU", "一部引当", "Partly allocated"),
                         ("HIKIATE_ZUMI", "引当済", "Allocated"), ("JUNBI", "出荷準備中", "Preparing shipment"),
                         ("BUNNOU", "分納中", "Partly shipped"), ("KANRYOU", "完了", "Done"),
                         ("UCHIKIRI", "打ち切り", "Closed"), ("TORIKESHI", "取消", "Cancelled")],
+    # 製造指示の進み具合（services/seizou_shiji.py がロットから決める表示用の状態。DESIGN_NOTES 163）
+    "SEIZOU_SHINCHOKU": [("MI_HAKKOU", "未発行", "Not issued"), ("ICHIBU", "一部発行", "Partly issued"),
+                         ("SHIKAKARI", "仕掛中", "In process"), ("KANRYOU", "完了", "Done"),
+                         ("UCHIKIRI", "打切り", "Closed"), ("TORIKESHI", "取消", "Cancelled")],
     # 不良理由：共通の一覧。工程ごとの一覧は "FURYOU_RIYUU_CD:<工程コード>" に持ち、あればそちらを優先する。
     "FURYOU_RIYUU_CD": [("DAKON", "打痕", "Dent"), ("IBUTSU", "異物付着", "Foreign matter"), ("HENKEI", "変形", "Deformation"),
                         ("SUNPOU", "寸法不良", "Dimension NG"), ("MAKUATSU", "膜厚不足", "Thin plating"),
@@ -186,6 +195,8 @@ COLUMN_CODES: dict[tuple[str, str], str] = {
     ("T_RENKEI_JUSHIN", "SOUSHINMOTO_KBN"): "SOUSHINMOTO_KBN",
     ("T_RENKEI_JUSHIN", "JOUTAI_KBN"): "T_RENKEI_JUSHIN.JOUTAI_KBN",
     ("M_ALERT_RULE", "TAISHOU_KBN"): "M_ALERT_RULE.TAISHOU_KBN",
+    ("T_SEIZOU_SHIJI", "JOUTAI_KBN"): "T_SEIZOU_SHIJI.JOUTAI_KBN",
+    ("T_SEIZOU_SHIJI", "YUUSENDO_KBN"): "YUUSENDO_KBN",
 }
 
 # 変換種別ごとに選べる理由（HENKAN_RIYUU_KBN）。ここに無い種別（加工・組立・選別）は理由を持たない（NULL）。

@@ -31,6 +31,9 @@ CASES = [
     ("/genpinhyo-hakkou", {}), ("/bunkatsu-tougou", {"no": "JP1-0004821810"}),
     ("/juchu", {}), ("/juchu", {"no": "SO-JP1-261126-0002"}), ("/juchu", {"no": "SO-JP1-261126-0001"}),
     ("/juchu", {"tab": "1"}), ("/master-hoshu", {"table": "M_HANBAI_TANKA"}), ("/souko", {"no": "SH-JP1-261126-0002"}),
+    # 製造指示（一覧・詳細・受注から作る）と、指示を選んだ状態の現品票発行
+    ("/seizou-shiji", {}), ("/seizou-shiji", {"no": "MO-JP1-261122-0003"}), ("/seizou-shiji", {"no": "MO-JP1-261126-0001"}),
+    ("/seizou-shiji", {"juchu": "SO-JP1-261126-0003", "gyou": "1"}), ("/genpinhyo-hakkou", {"shiji": "MO-JP1-261122-0005"}),
 ]
 
 

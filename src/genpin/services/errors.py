@@ -186,6 +186,23 @@ MESSAGES: dict[str, dict] = {
     "JUCHU_HIKIATE_FUSOKU": {"text": "納期 {nouki_bi}（{made}）で、引当が {fusoku} 足りません。", "level": "WARN"},
     "JUCHU_JIDOU_KAIJO": {"text": "{genpinhyo_no} の引当 {suuryou} を自動で外しました（{riyuu}）。再引当してください。",
                           "level": "WARN"},
+    # ---- 製造指示（services/seizou_shiji.py。DESIGN_NOTES 161〜） ----
+    "SEIZOU_SHIJI_JOUTAI": {"text": "製造指示 {seizou_shiji_no} は{joutai}のため、この操作はできません。"},
+    "SEIZOU_SHIJI_CHOUKA": {"text": "製造指示 {seizou_shiji_no} の発行の残りは {nokori} {tani} です（指定 {suuryou}）。"
+                                    "数量を減らすか、指示数量を変えてください。"},
+    "SEIZOU_SHIJI_FUICCHI": {"text": "製造指示 {seizou_shiji_no} と{koumoku}が違います（指示：{shiji}、指定：{shitei}）。"},
+    "SEIZOU_SUURYOU_KAGEN": {"text": "指示数量を {suuryou} にできません。発行済の {hakkou} より少なくできません。"},
+    "SEIZOU_TORIKESHI_FUKA": {"text": "製造指示 {seizou_shiji_no} は現品票を発行済のため取り消せません。残りを止めるときは打切りにしてください。"},
+    "SEIZOU_RIYUU_NASHI": {"text": "打切りの理由を入れてください。"},
+    "SEIZOU_HIZUKE_FUSEI": {"text": "日付が正しくありません（{hizuke}）。年-月-日で入れてください。"},
+    "SEIZOU_KYOTEN_FUSEI": {"text": "拠点 {kyoten_cd} は製品BOPの法人の拠点ではないため、製造拠点にできません。"},
+    "SEIZOU_JUCHU_FUSEI": {"text": "受注 {juchu_no} の行 {gyou_no} から製造指示を作れません（{riyuu}）。"},
+    # 製造指示の一覧・詳細・アラートの警告（level は WARN）
+    "SEIZOU_NOUKI_OKURE": {"text": "納期 {nouki_bi} を過ぎています（未完了 {zan}）。", "level": "WARN"},
+    "SEIZOU_OKURE_MIKOMI": {"text": "{genpinhyo_no} は残りの工程の標準LTで {mikomi_bi} に終わる見込みで、納期 {nouki_bi} に遅れます。",
+                            "level": "WARN"},
+    "SEIZOU_HAKKOU_OKURE": {"text": "着手期限 {kigen_bi}（納期 {nouki_bi} − 標準LT {lt} 日）を過ぎて、未発行が {mi_hakkou} 残っています。",
+                            "level": "WARN"},
     # ---- 原価：単価・賃率・月次締め（services/genka.py） ----
     "TANKA_FUSEI": {"text": "単価が正しくありません（{tanka}）。0以上の数を入れてください。"},
     "TANKA_SHIME_ZUMI": {"text": "受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。"},

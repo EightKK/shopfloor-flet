@@ -61,7 +61,8 @@ def _lot_row(ctx, r: dict, right: ft.Control) -> ft.Control:
 
 
 def _flow(ctx, counts: dict) -> ft.Control:
-    """業務の流れ：物が流れる順に段階を並べ、今そこで待っている件数を小札で出す。押すとその画面へ。"""
+    """業務の流れ：物が流れる順に段階を並べ、今そこで待っている件数を小札で出す。押すとその画面へ。
+    段階が8つあり1行では狭いので、4つずつ2行に折り返す（順は番号で示す。960px 幅でも名前が切れない）。"""
     by_route = {m.ROUTE: m for m in ctx.screens}
     cells: list[ft.Control] = []
     for i, f in enumerate(G.FLOW):
@@ -71,18 +72,18 @@ def _flow(ctx, counts: dict) -> ft.Control:
         foot = (C.badge(f"{label} {n}", "primary" if n else "neutral") if label is not None and n is not None
                 else ft.Container(height=22))
         fg = T.TEXT if ok else T.FAINT
-        cells.append(C.card(ft.Column([
+        cell = C.card(ft.Column([
             ft.Row([ft.Container(C.txt(str(i + 1), T.FS_SMALL, bold=True, color="#ffffff"), width=22, height=22,
                                  border_radius=11, bgcolor=T.PRIMARY if ok else T.FAINT, alignment=ft.Alignment.CENTER),
                     C.txt(f["title"], T.FS_SUB + 1, bold=True, color=fg, no_wrap=True)], spacing=8,
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
             C.annai(ft.Container(C.txt(f["nani"], T.FS_SMALL, color=T.SUB if ok else T.FAINT, max_lines=2), height=38)),
-            foot,
-        ], spacing=6, tight=True), padding=ft.Padding.symmetric(horizontal=12, vertical=12), expand=True,
-            on_click=(lambda ff=f: ctx.navigate(ff["route"], **ff["params"])) if ok else None, key=f"home_flow_{f['key']}"))
-        if i < len(G.FLOW) - 1:
-            cells.append(ft.Icon(ft.Icons.CHEVRON_RIGHT, size=20, color=T.FAINT))
-    return ft.Row(cells, spacing=2, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            ft.Row([foot]),
+        ], spacing=6, tight=True), padding=ft.Padding.symmetric(horizontal=12, vertical=12),
+            on_click=(lambda ff=f: ctx.navigate(ff["route"], **ff["params"])) if ok else None, key=f"home_flow_{f['key']}")
+        cell.col = {"xs": 6, "md": 3}
+        cells.append(cell)
+    return ft.ResponsiveRow(cells, spacing=10, run_spacing=10, vertical_alignment=ft.CrossAxisAlignment.START)
 
 
 def _link(text: str, on_click) -> ft.Control:
@@ -357,6 +358,10 @@ async def build(ctx, params: dict) -> ft.Control:
         counts["juchu"] = ("引当待ち", sum(1 for r in await juchu.juchu_ichiran(ctx.db, houjin_cd=u.get("houjin_cd"),
                                                                               joutai_kbn="OPEN", limit=None)
                                           if r["mi_hikiate_suu"] > 0))   # 件数を切らずに数える（DESIGN_NOTES 158）
+        from genpin.services import seizou_shiji
+
+        # 未発行が残る未完了の製造指示（法人の全拠点。DESIGN_NOTES 166）
+        counts["seizou"] = ("未発行", await seizou_shiji.mi_hakkou_kensuu(ctx.db, houjin_cd=u.get("houjin_cd")))
     except Exception as ex:  # noqa: BLE001
         ctx.log("home-error", "flow", str(ex))
     chouka = sorted([r for r in dekiru + chuu if r.get("hyoujun_chouka")], key=lambda r: -(r.get("machi_fun") or 0))

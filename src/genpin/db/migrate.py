@@ -133,6 +133,13 @@ async def _seed_juchu(db: Database) -> None:
     await seed_juchu_master(db)
 
 
+async def _seed_seizou_shiji(db: Database) -> None:
+    """製造指示の表を足した DB に、機能「製造指示」の権限（班長・営業・作業者のロールがあれば）と製造指示のアラート条件を
+    入れる。製造指示そのものは入れない（前の版の仕掛を指示に紐づけない）。"""
+    from genpin.schema.seed import seed_seizou_shiji_master
+    await seed_seizou_shiji_master(db)
+
+
 async def _shime_lot(db: Database) -> None:
     """月次締めロットの表を足した DB に、締めてある月ごとの起点（ロットの状態）を作る（DESIGN_NOTES 147）。"""
     from genpin.services.genka_keisan import shime_lot_saisakusei
@@ -161,6 +168,20 @@ def check_sql(table: str, column: str) -> str:
     if not c:
         raise ValueError(f"schema.sql に {table}.{column} の CHECK がありません")
     return f"ALTER TABLE {table} DROP CONSTRAINT {c.group(1)};\nALTER TABLE {table} ADD {c.group(0)};\n"
+
+
+def column_ddl(table: str, column: str) -> str:
+    """schema.sql にある表に後から足した列の SQL（ADD COLUMN と、その列の外部キー・検索用インデックス。定義は schema.sql のもの）。"""
+    sql = schema_sql()
+    m = re.search(rf"^CREATE TABLE {table} \(.*?\n\);", sql, re.S | re.M)
+    c = re.search(rf"^  {column} ([^\n]*?),?$", m.group(0), re.M) if m else None
+    if not c:
+        raise ValueError(f"schema.sql に {table}.{column} がありません")
+    out = [f"ALTER TABLE {table} ADD COLUMN {column} {c.group(1)};"]
+    out += [ln for ln in sql.splitlines()
+            if re.match(rf"^ALTER TABLE {table} ADD CONSTRAINT FK_{table}_{column} ", ln)
+            or re.match(rf"^CREATE INDEX IX_{table}_{column} ON ", ln)]
+    return "\n".join(out) + "\n"
 
 
 def schema_ddl(*tables: str) -> str:
@@ -250,6 +271,10 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
                 "JUCHU_SHINCHOKU"), _seed_juchu),
     # 月次締めロット（締めの起点のロットの状態。DESIGN_NOTES 143〜）。締めてある月の分は作り直す
     ("t_getsuji_shime_lot", "getsuji_shime_lot_id", schema_ddl("T_GETSUJI_SHIME_LOT"), _shime_lot),
+    # 製造指示とロットの製造指示（DESIGN_NOTES 161〜）。権限・アラート条件のサンプルを入れる（受注の移行の後：ロール「営業」を使う）
+    ("t_seizou_shiji", "seizou_shiji_id", schema_ddl("T_SEIZOU_SHIJI")
+     + code_sql("T_SEIZOU_SHIJI.JOUTAI_KBN", "YUUSENDO_KBN", "SEIZOU_SHINCHOKU"), _seed_seizou_shiji),
+    ("t_lot", "seizou_shiji_id", column_ddl("T_LOT", "SEIZOU_SHIJI_ID")),
 ]
 
 
@@ -266,6 +291,8 @@ WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = 'JISHOU_KBN' AN
 """),
     # アラートの対象「納期遅れ・引当不足・引当の自動解除」（DESIGN_NOTES 127）
     ("ck_m_alert_rule_1", "HIKIATE_KAIJO", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
+    # アラートの対象「製造指示の遅れ」（DESIGN_NOTES 166）
+    ("ck_m_alert_rule_1", "SEIZOU_OKURE", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
 ]
 
 

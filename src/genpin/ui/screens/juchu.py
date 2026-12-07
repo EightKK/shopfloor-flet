@@ -840,6 +840,32 @@ class Juchu:
             ctrls += [C.txt("引当を外した履歴", T.FS_SUB, color=T.SUB, bold=True), t2.control]
         if g["kanryou_riyuu"]:
             ctrls.append(C.txt(f"完了理由：{g['kanryou_riyuu']}", T.FS_SUB, color=T.SUB))
+        ctrls += self.seizou_parts(g)
+        return ctrls
+
+    def seizou_parts(self, g: dict) -> list[ft.Control]:
+        """行から作った製造指示と「製造指示を作る」（引当待ちが残る未完了の行。DESIGN_NOTES 166）。"""
+        shiji = g.get("seizou_shiji") or []
+        can_open = self.can("/seizou-shiji")
+        can_make = can_open and g["joutai_kbn"] == "OPEN" and g["mi_hikiate_suu"] > 0 and (
+            not self.ctx.kengen_mode or kengen_ari(self.u.get("kengen"), kengen.SEIZOU_SHIJI_TOUROKU))
+        if not shiji and not can_make:
+            return []
+        acts = [C.outline_button("製造指示を作る", lambda: self.ctx.navigate("/seizou-shiji", juchu=self.sel, gyou=g["gyou_no"]),
+                                 icon=ft.Icons.ASSIGNMENT_OUTLINED, key="btn_seizou", width=200)] if can_make else []
+        ctrls: list[ft.Control] = [ft.Row([C.txt("製造指示", T.FS_SUB, color=T.SUB, bold=True, expand=True), *acts],
+                                          vertical_alignment=ft.CrossAxisAlignment.CENTER)]
+        if shiji:
+            t = C.Table([("製造指示", 4), ("進み具合", 104), ("発行 / 指示", 3, "right"), ("", 8), ("納期", 100)],
+                        on_row_click=(lambda no: self.ctx.navigate("/seizou-shiji", no=no)) if can_open else None,
+                        scroll=False)
+            t.set_rows([[C.txt(s["seizou_shiji_no"], T.FS_SUB, bold=True, no_wrap=True),
+                         C.badge(label("SEIZOU_SHINCHOKU", s["shinchoku"]),
+                                 {"KANRYOU": "ok", "MI_HAKKOU": "neutral", "UCHIKIRI": "neutral", "TORIKESHI": "neutral"}
+                                 .get(s["shinchoku"], "primary")),
+                         C.txt(f"{C.fmt_qty(s['hakkou_suu'])} / {C.fmt_qty(s['shiji_suuryou'])} {s['tani']}", T.FS_SUB), "",
+                         C.txt(s["nouki_bi"], T.FS_SUB)] for s in shiji], [s["seizou_shiji_no"] for s in shiji])
+            ctrls.append(t.control)
         return ctrls
 
     def hk_view(self, g: dict) -> list[ft.Control]:

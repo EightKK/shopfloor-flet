@@ -56,6 +56,19 @@ def _hin(row: dict) -> str:
     return f"{row.get('itm_cd') or ''} {row.get('sub1') or ''}".strip()
 
 
+def _joutai_cell(r: dict) -> ft.Control:
+    """作業リストの「状態・納期」：状態の下に製造指示の納期（過ぎていれば橙の太字）と「急ぎ」の小札（DESIGN_NOTES 166）。
+    指示なしは状態だけ（960px 幅でも工程名を詰めないよう、納期は別の列にしない）。"""
+    st = C.txt(r["joutai"], T.FS_BODY)
+    if not r.get("nouki_bi"):
+        return st
+    okure = r.get("nouki_okure")
+    d = C.txt("納期 " + r["nouki_bi"][5:].replace("-", "/"), T.FS_SMALL, bold=okure, color=T.ORANGE if okure else T.SUB,
+              no_wrap=True)
+    return ft.Column([st, ft.Row(([C.badge("急ぎ", "primary")] if r.get("yuusendo_kbn") == "HIGH" else []) + [d], spacing=6,
+                                 tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)], spacing=2, tight=True)
+
+
 class Jisseki:
     def __init__(self, ctx, params: dict):
         self.ctx = ctx
@@ -263,10 +276,14 @@ class Jisseki:
             info = ft.Column([
                 C.genpin_no(r["genpinhyo_no"], T.FS_BODY + 1),
                 C.txt(r["hinmoku_mei"], T.FS_BODY, max_lines=1),
-                ft.Row([C.badge(str(r["step_no"]), "primary"), C.txt(r["koutei_mei"], T.FS_SUB, max_lines=1, expand=True)],
+                ft.Row([C.badge(str(r["step_no"]), "primary"), C.txt(r["koutei_mei"], T.FS_SUB, max_lines=1, expand=True)]
+                       + ([C.badge("急ぎ", "primary")] if r.get("yuusendo_kbn") == "HIGH" else []),
                        spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                C.txt(f"{C.fmt_qty(r['suuryou'])} {r.get('tani') or ''}　待ち {C.fmt_fun(r['machi_fun'])}", T.FS_SMALL,
-                      color=T.BAND_STOP if r.get("hyoujun_chouka") else T.SUB, max_lines=1),
+                ft.Row([C.txt(f"{C.fmt_qty(r['suuryou'])} {r.get('tani') or ''}　待ち {C.fmt_fun(r['machi_fun'])}", T.FS_SMALL,
+                              color=T.BAND_STOP if r.get("hyoujun_chouka") else T.SUB, max_lines=1, expand=True)]
+                       + ([C.txt(f"納期 {r['nouki_bi'][5:].replace('-', '/')}", T.FS_SMALL, bold=bool(r.get("nouki_okure")),
+                                 color=T.ORANGE if r.get("nouki_okure") else T.SUB, no_wrap=True)] if r.get("nouki_bi") else []),
+                       spacing=8),
             ], spacing=2, tight=True, expand=True)
             side = ft.Row([C.txt(state, T.FS_SUB, bold=True, color=T.BAND_STOP if tone == "stop" else T.PRIMARY_DARK),
                            ft.Icon(ft.Icons.CHEVRON_RIGHT, size=22, color=T.FAINT)], spacing=2, tight=True)
@@ -300,8 +317,8 @@ class Jisseki:
         rows = dekiru if self.tab == 0 else chuu
         scan = C.ScanField(self.ctx, "現品票をスキャン", self.on_scan_list, candidates=self.kouho_lots, key="scan_list")
         # 数量（右寄せ）と工程（左寄せ）が接して読み違えないよう、間に空きの列を置き、工程番号は小札にする
-        table = C.Table([("現品票番号", 220), ("品名", 3), ("数量", 100, "right"), ("", 20), ("工程", 3),
-                         ("状態", 110), ("待ち", 210, "right")], on_row_click=self.open_lot)
+        table = C.Table([("現品票番号", 200), ("品名", 3), ("数量", 100, "right"), ("", 20), ("工程", 3),
+                         ("状態・納期", 140), ("待ち", 180, "right")], on_row_click=self.open_lot)
         cells = []
         for r in rows:
             no = C.genpin_no(r["genpinhyo_no"], T.FS_BODY + 1)
@@ -317,7 +334,7 @@ class Jisseki:
                          vertical_alignment=ft.CrossAxisAlignment.END)
             koutei = ft.Row([C.badge(str(r["step_no"]), "neutral"), C.txt(r["koutei_mei"], T.FS_BODY, expand=True)],
                             spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
-            cells.append([no, name, qty, "", koutei, r["joutai"],
+            cells.append([no, name, qty, "", koutei, _joutai_cell(r),
                           ft.Row(wait, spacing=8, alignment=ft.MainAxisAlignment.END, tight=True)])
         table.set_rows(cells, keys=[r["genpinhyo_no"] for r in rows],
                        empty_text="着手できるロットはありません" if self.tab == 0 else "作業中のロットはありません")
@@ -374,6 +391,10 @@ class Jisseki:
             C.label_value("品名", lot["hinmoku_mei"], sub=_hin(lot)),
             C.label_value("工程", f"{kt['step_no']} {kt['koutei_mei']}"),
         ]
+        if lot.get("seizou_shiji_no"):   # 製造指示（納期・急ぎ。DESIGN_NOTES 166）
+            items.append(C.label_value("製造指示", lot["seizou_shiji_no"], size=T.FS_SUB,
+                                       sub=f"納期 {lot.get('seizou_nouki_bi') or '—'}"
+                                           + ("　急ぎ" if lot.get("seizou_yuusendo_kbn") == "HIGH" else "")))
         if y.get("souchi_hitsuyou") or (j and j.get("souchi")):
             if j and j.get("souchi"):
                 sv = "、".join(s["souchi_cd"] for s in j["souchi"])
@@ -1163,6 +1184,8 @@ class Jisseki:
                  ("保留", "保留中" if lot["horyuu_flg"] else "なし"),
                  ("所在", f"{lot['shozai_kyoten_cd']} {lot['shozai_kyoten_mei']}"
                           f"{('　' + lot['shozai_hokan_basho_mei']) if lot.get('shozai_hokan_basho_mei') else ''}")]
+        if lot.get("seizou_shiji_no"):
+            pairs.append(("製造指示", f"{lot['seizou_shiji_no']}　納期 {str(lot['seizou_nouki_bi'])[:10]}"))
         if lot.get("gaibu_shiji_no"):
             pairs.append(("外部指示番号", lot["gaibu_shiji_no"]))
         t = C.Table([("項目", 120), ("値", 3)], scroll=False, row_height=40)

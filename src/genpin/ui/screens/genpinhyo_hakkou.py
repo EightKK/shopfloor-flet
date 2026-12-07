@@ -1,6 +1,8 @@
 """現品票発行（仕掛開始）：製品BOP（版）と品目を選び、数量と任意の外部指示番号を入れて発行する。
 
-左＝製品BOP（版）と品目の選択、中央＝数量（テンキー）と外部指示番号、右＝最初のステップ・実施拠点と「現品票を発行」。
+左＝製品BOP（版）と品目の選択、中央＝製造指示（任意）・数量（テンキー）と外部指示番号、右＝最初のステップ・実施拠点と「現品票を発行」。
+製造指示を選ぶと製品BOP・品目・数量（未発行の残り）が入り、発行したロットが指示に紐づく（パラメータ shiji で選んだ状態で開く。
+DESIGN_NOTES 162）。製品BOP・品目を選び直すと指示は外す。
 発行後は現品票番号を大きく出す（ラベルの印刷は「ラベルを印刷しました」の表示だけ）。
 """
 from __future__ import annotations
@@ -10,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 import flet as ft
 
 from genpin.schema import codes
-from genpin.services import genpinhyo, master
+from genpin.services import genpinhyo, master, seizou_shiji
 
 from .. import components as C
 from .. import theme as T
@@ -22,6 +24,7 @@ ORDER = 10
 ICON = ft.Icons.NEW_LABEL_OUTLINED
 KENGEN = [("GENPINHYO", "WRITE")]   # 権限で出し分けるときに必要な権限（どれか1つ。services/kengen.py）
 TERMINAL = True
+KEIKOKU_MEI = {"SEIZOU_NOUKI_OKURE": "納期遅れ", "SEIZOU_OKURE_MIKOMI": "遅れ見込み", "SEIZOU_HAKKOU_OKURE": "発行遅れ"}
 
 
 class Hakkou:
@@ -38,6 +41,8 @@ class Hakkou:
         self.error = None
         self.show_all = False   # 承認済以外の版（廃止・作成中）も並べるか。選べないので既定は出さない
         self.gaibu = C.text_input("", hint="既存の指示番号（任意）", width=308, key="gaibu_shiji_no")
+        self.shiji_param: str | None = params.get("shiji") or None
+        self.shiji: dict | None = None      # 選んだ製造指示（seizou_shiji.hakkou_kouho の行）
         self.root = ft.Container(expand=True)
 
     # ---- データ ----
@@ -49,8 +54,52 @@ class Hakkou:
             ok = [b for b in self.bops if b["joutai_kbn"] == "APPROVED"]
             self.bop_id = ok[0]["seihin_bop_id"] if ok else None
         await self.select_bop(self.bop_id, draw=False)
+        if self.shiji_param:
+            kouho = await seizou_shiji.hakkou_kouho(self.ctx.db, self.ctx.user["kyoten_cd"])
+            s = next((x for x in kouho if x["seizou_shiji_no"] == self.shiji_param), None)
+            if s:
+                await self.apply_shiji(s, draw=False)
+            else:
+                self.ctx.notify(f"製造指示 {self.shiji_param} はこの拠点（{self.ctx.user.get('kyoten_cd')}）で発行できません", "warn")
+            self.shiji_param = None
+
+    async def apply_shiji(self, s: dict | None, draw: bool = True):
+        """製造指示を選ぶ：製品BOP・品目・数量（未発行の残り）を入れる。None で外す。"""
+        if s is None:
+            self.shiji = None
+        else:
+            if s["seihin_bop_id"] != self.bop_id:
+                await self.select_bop(s["seihin_bop_id"], draw=False)
+            if any(i["hinmoku_id"] == s["hinmoku_id"] for i in self.items):
+                self.item_id = s["hinmoku_id"]
+            self.shiji = s
+            self.qty = format(s["mi_hakkou_suu"].normalize(), "f")
+        self.error = None
+        self.ctx.log("hakkou-shiji", s["seizou_shiji_no"] if s else None)
+        if draw:
+            self.draw()
+
+    async def pick_shiji(self):
+        kouho = await C.run_guarded(self.ctx, lambda: seizou_shiji.hakkou_kouho(self.ctx.db, self.ctx.user["kyoten_cd"]))
+        if kouho is None:
+            return
+        items = [{"value": "", "label": "製造指示なし"}] + [
+            {"value": x["seizou_shiji_no"],
+             "label": f"{x['seizou_shiji_no']}　{x['bop_itm_cd']} {x['bop_sub1'] or ''}".rstrip() + f" 版{x['bop_han']}",
+             "sub": f"納期 {x['nouki_bi']}　未発行 {C.fmt_qty(x['mi_hakkou_suu'])} {x['tani']}"
+                    + ("　急ぎ" if x["yuusendo_kbn"] == "HIGH" else "")
+                    + ("　" + "・".join(dict.fromkeys(KEIKOKU_MEI.get(k["code"], "") for k in x["keikoku"]))
+                       if x["keikoku"] else "")}
+            for x in kouho]
+
+        async def chosen(v):
+            await self.apply_shiji(next((x for x in kouho if x["seizou_shiji_no"] == v), None))
+
+        C.choice_dialog(self.ctx, "製造指示（この拠点の未発行が残るもの）", items, chosen, height=420)
 
     async def select_bop(self, bop_id, draw=True):
+        if draw and self.shiji and self.shiji["seihin_bop_id"] != bop_id:
+            self.shiji = None   # 指示と違う製品BOPを選んだら指示は外す
         self.bop_id = bop_id
         self.bop = self.first = None
         self.items = []
@@ -95,6 +144,8 @@ class Hakkou:
         self.draw()
 
     def pick_item(self, hid):
+        if self.shiji and self.shiji["hinmoku_id"] != hid:
+            self.shiji = None
         self.item_id = hid
         self.error = None
         self.draw()
@@ -122,7 +173,8 @@ class Hakkou:
         async def run():
             return await genpinhyo.hakkou(self.ctx.db, self.ctx.user["user_cd"], seihin_bop_id=self.bop_id,
                                           hinmoku_id=it["hinmoku_id"], suuryou=q, kyoten_cd=self.ctx.user["kyoten_cd"],
-                                          gaibu_shiji_no=(self.gaibu.value or "").strip() or None)
+                                          gaibu_shiji_no=(self.gaibu.value or "").strip() or None,
+                                          seizou_shiji_no=self.shiji["seizou_shiji_no"] if self.shiji else None)
 
         async def on_err(ge):
             self.error = ge
@@ -131,7 +183,8 @@ class Hakkou:
         r = await C.run_guarded(self.ctx, run, on_error=on_err)
         if r:
             self.result = {**r, "gaibu": (self.gaibu.value or "").strip(), "item": it, "qty": q, "bop": self.bop}
-            self.ctx.log("hakkou", r["genpinhyo_no"], str(q))
+            self.ctx.log("hakkou", r["genpinhyo_no"], str(q), r.get("seizou_shiji_no"))
+            self.shiji = None
             self.draw()
 
     async def saihakkou(self):
@@ -199,7 +252,12 @@ class Hakkou:
                    spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             width=308, height=70, border=T.border_all(T.PRIMARY, 2), border_radius=T.RADIUS,
             padding=ft.Padding.symmetric(horizontal=14))
+        sj = self.shiji
+        shiji_btn = C.button(sj["seizou_shiji_no"] if sj else "製造指示を選ぶ（任意）", self.pick_shiji, selected=bool(sj),
+                             sub=f"納期 {sj['nouki_bi']}　残り {C.fmt_qty(sj['mi_hakkou_suu'])} {sj['tani']}" if sj else None,
+                             width=308, key="btn_shiji")
         center = ft.Container(ft.Column([
+            shiji_btn,
             C.txt("③ 数量", T.FS_SUB, color=T.SUB, bold=True), qty_box, C.Tenkey(self.key).control,
             ft.Container(height=6),
             C.txt("外部指示番号", T.FS_SUB, color=T.SUB, bold=True), self.gaibu,
@@ -227,6 +285,9 @@ class Hakkou:
             info.append(C.label_value("製品BOP", f"{self.bop['itm_cd']} {self.bop['sub1'] or ''}　版{self.bop['han']}"))
         if it:
             info.append(C.label_value("品目", it["hinmoku_mei"], sub=f"{it['itm_cd']} {it['sub1'] or ''}".strip()))
+        if self.shiji:
+            info.append(C.label_value("製造指示", self.shiji["seizou_shiji_no"],
+                                      sub=f"未発行 {C.fmt_qty(self.shiji['mi_hakkou_suu'])} {self.shiji['tani']}"))
         info.append(C.label_value("発行拠点", f"{u.get('kyoten_cd')} {u.get('kyoten_mei')}"))
         if self.error is not None:
             info.append(C.error_to_panel(self.error))
@@ -250,6 +311,8 @@ class Hakkou:
         ]
         if r.get("gaibu"):
             rows.append(C.label_value("外部指示番号", r["gaibu"]))
+        if r.get("seizou_shiji_no"):
+            rows.append(C.label_value("製造指示", r["seizou_shiji_no"]))
         main = ft.Column([
             C.status_line("発行しました。ラベルを印刷しました。", "ok", size=T.FS_H2),
             C.next_step("ラベルを現物に付け、最初の工程に着手します", key="tsugi"),
