@@ -560,6 +560,7 @@
 - JOUTAI_KBN 状態
 - NYUURYOKU_HOUSHIKI_KBN 入力方式
 - UK TANMATSU_TORIHIKI_ID 端末側取引ID
+- FK MAE_MODORISAKI_KOUTEI_GROUP_STEP_ID 復帰前の戻り先ステップ（この完了でリワークの復帰先を終えたときだけ。完了の取消で戻す）
 
 ### T_KOUTEI_JISSEKI_SAGYOUSHA 工程実績作業者
 
@@ -590,6 +591,7 @@
 - YAKUWARI_KBN 区分
 - UK (KOUTEI_JISSEKI_ID, LOT_ID, YAKUWARI_KBN)
 - SUURYOU 数量
+- MAE_BUTSURI_JOUTAI_KBN 完了前の物理状態（任意。対象の行だけ。完了で入れ、完了の取消で戻す）
 
 ### T_KOUTEI_JISSEKI_FURYOU 工程実績不良
 

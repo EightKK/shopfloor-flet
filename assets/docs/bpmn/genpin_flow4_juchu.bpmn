@@ -59,7 +59,7 @@
       <bpmn:incoming>Flow_flow4_17</bpmn:incoming>
       <bpmn:outgoing>Flow_flow4_5</bpmn:outgoing>
     </bpmn:userTask>
-    <bpmn:serviceTask id="S_kouho" name="出荷拠点の良品在庫を古い順に引き当てる">
+    <bpmn:serviceTask id="S_kouho" name="出荷拠点の良品在庫を期限の早い順に引当">
       <bpmn:incoming>Flow_flow4_5</bpmn:incoming>
       <bpmn:incoming>Flow_flow4_8</bpmn:incoming>
       <bpmn:outgoing>Flow_flow4_6</bpmn:outgoing>
@@ -85,7 +85,7 @@
       <bpmn:incoming>Flow_flow4_11</bpmn:incoming>
       <bpmn:outgoing>Flow_flow4_12</bpmn:outgoing>
     </bpmn:userTask>
-    <bpmn:userTask id="S_kakutei" name="出荷を確定">
+    <bpmn:userTask id="S_kakutei" name="出荷を確定（期限・出荷前検査を確かめる）">
       <bpmn:incoming>Flow_flow4_12</bpmn:incoming>
       <bpmn:outgoing>Flow_flow4_13</bpmn:outgoing>
     </bpmn:userTask>

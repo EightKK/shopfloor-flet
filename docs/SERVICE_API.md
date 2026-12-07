@@ -445,6 +445,9 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
     部材を使ったときは種別＝加工の変換で部材→対象ロットの投入を記録する（DESIGN_NOTES）。
 品目が変わる・ランク選別のステップ: T_LOT_HENKAN（加工・組立・選別）と入力（対象ロット全量＋部材）・出力（産出ロットごと）、
     新ロット（仕掛中、既定の行き先の待ち）と現品票（産出時発行）、受払（投入−・産出＋）を記録。対象ロットは消費済・数量0。
+リワークの復帰先（どちらの種類の工程でも）なら対象ロットの戻り先・復帰先を空にしてリワークの不適合を完了にし、空にする前の
+    戻り先を工程実績の MAE_MODORISAKI_KOUTEI_GROUP_STEP_ID に残す（DESIGN_NOTES 203・204。産出は受け継がない）。
+対象ロットの完了の前の物理状態を工程実績ロットの MAE_BUTSURI_JOUTAI_KBN に残す（DESIGN_NOTES 205）。
 戻り値:
   {'koutei_jisseki': _jisseki_view, 'lot_henkan_nos': [..], 'moto_lot': lot_summary,
    'kekka': {'tounyuu','ryouhin','furyou', 'rank': {ランク: 数}},
@@ -461,13 +464,16 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
 
 記録: 取消のロット変換（TORIKESHI_TAISHOU_LOT_HENKAN_ID＝元の変換）、打ち消しの T_LOT_UKEHARAI、
       T_LOT_KOUTEI_RIREKI（取消による戻り）。元の変換＝取消、工程実績＝取消。
-      ロットの数量・状態・現在ステップを着手前（待ち）に戻す。この完了で作ったロットは数量0・論理削除。
+      ロットの数量・状態・現在ステップを着手前（待ち）に戻す（物理状態は完了の前の値。DESIGN_NOTES 205）。この完了で作ったロットは数量0・論理削除。
 受注に引き当てたロット（この完了で作ったロット・戻した対象）が使えなくなれば、その引当を自動で外す。
-この完了で作ったロットの処置前（起票だけ）の不適合は論理削除し、それに結び付く保留を解除する（DESIGN_NOTES 198）。
+この完了で作ったロットの処置前（起票だけ）の不適合は論理削除する（DESIGN_NOTES 198）。そのロットを指す記録も片付ける：
+保留は解除、検査結果と明細・使用期限の変更履歴・棚卸の明細は論理削除（DESIGN_NOTES 201）。
+リワークの復帰先の完了なら、対象ロットの戻り先・復帰先を戻し、この完了で閉じたリワークの不適合を処置決定に戻す
+（工程実績の MAE_MODORISAKI_KOUTEI_GROUP_STEP_ID。DESIGN_NOTES 203）。
 戻り値: {'koutei_jisseki_id', 'torikeshi_lot_henkan_nos': [..], 'lot': lot_summary（対象ロット）,
          'mukou_lots': [現品票番号]（無効にした新ロット）,'jidou_kaijo': [..]（自動で外した引当）}
 例外: KANRYOU_TORIKESHI_SHOCHI_ZUMI（この完了で作ったロットか、完了の後に起票した対象ロットの不適合の処置が決まっている）、
-      KASHU_SHIYOU_ZUMI（下流で使用済み）、HIKITSUGI_ZUMI（次の製品BOP へ引き継いだ）、JISSEKI_JOUTAI（完了でない）
+      KASHU_SHIYOU_ZUMI（下流で使用済み。後の作業の一緒に加工する対象を含む）、HIKITSUGI_ZUMI（次の製品BOP へ引き継いだ）、JISSEKI_JOUTAI（完了でない）
 ```
 
 ### `koutei_jisseki.kensa_kekka_touroku(db: Database, user: str, genpinhyo_no: str, koutei_cd: str, hantei_kbn: str, *, meisai: list[dict] | None = None, nukitori_suu=None) -> dict`
