@@ -364,6 +364,9 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
      + code_sql("T_SEIZOU_SHIJI_JUUTOU.JUUTOU_KBN") + _SHINCHOKU_MEI, _juutou_ikou),
     # かんばん（DESIGN_NOTES 190〜）。権限・アラート条件のサンプルを入れる（設定そのものは入れない）
     ("m_kanban", "kanban_id", schema_ddl("M_KANBAN"), _seed_kanban),
+    # 復帰先の完了の取消でリワークを戻す（DESIGN_NOTES 203）。移行前の完了は値が無く、取り消してもリワークは戻らない
+    ("t_koutei_jisseki", "mae_modorisaki_koutei_group_step_id",
+     column_ddl("T_KOUTEI_JISSEKI", "MAE_MODORISAKI_KOUTEI_GROUP_STEP_ID")),
 ]
 
 
