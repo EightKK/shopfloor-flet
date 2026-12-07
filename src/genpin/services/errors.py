@@ -220,6 +220,8 @@ MESSAGES: dict[str, dict] = {
     "HORYUU_KAIJO_FUKA": {"text": "ロット {genpinhyo_no} は不合格か、処置前の不適合があるため、保留だけを解除できません。"
                                   "処置（特別採用・リワーク・廃棄）を決めてください。"},
     "KENSA_MI_NYUURYOKU": {"text": "判定していない検査項目があります（項目 {koumoku}）。測定値か OK・NG を入れてください。"},
+    "KENSA_HANTEI_FUSEI": {"text": "NG の検査項目があるため、総合判定を合格にできません（項目 {koumoku}）。"
+                                   "不合格か条件付きを選ぶか、測定値・判定を見直してください。"},
 }
 
 

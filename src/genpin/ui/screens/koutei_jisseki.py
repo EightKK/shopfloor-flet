@@ -460,6 +460,8 @@ class Jisseki:
             if y["souchi_hitsuyou"] and not self.souchi:
                 return "使う装置をスキャンしてください"
             return "「開始」を押して着手します"
+        if st in ("SAGYOU_CHUU", "CHUUDAN") and y["errors"]:   # 作業中に保留などになった（DESIGN_NOTES 160）
+            return "解除を待つか、「その他」から着手を取り消します"
         if st == "SAGYOU_CHUU":
             if y.get("kansan_error"):
                 return None
@@ -556,6 +558,9 @@ class Jisseki:
                     acts.append(C.primary_button("作業に加わる", lambda: self.add_worker(self.u["sagyousha_cd"]),
                                                  height=T.BTN_H, width=180, key="btn_join"))
                 center.append(C.error_to_panel(c, actions=acts))
+            if st in ("SAGYOU_CHUU", "CHUUDAN"):
+                for e in y["errors"][:1]:   # 作業中に保留・不合格になった。再開・完了は止まる（DESIGN_NOTES 160）
+                    center.append(C.error_to_panel(e))
             if self.scan_err:
                 center.append(C.error_to_panel(self.scan_err))
             elif self.last:

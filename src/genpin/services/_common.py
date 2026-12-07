@@ -365,12 +365,17 @@ async def saiban_genpinhyo(db: Database, user: str, shori: str, kyoten_id: int, 
 
 
 async def next_doc_no(db: Database, table: str, column: str, kind: str, kyoten: dict, now: datetime | None = None) -> str:
-    """伝票番号 {種別}-{拠点コード}-{拠点の現地日付 YYMMDD}-{連番4桁}（例 WR-JP1-261127-0024）。"""
+    """伝票番号 {種別}-{拠点コード}-{拠点の現地日付 YYMMDD}-{連番4桁}（例 WR-JP1-261127-0024）。
+    連番は接頭部に続く部分が数字だけの既存番号の数値としての最大値＋1（文字列の最大値では 9999 の次が重複する）。
+    9999 を超えたら桁が増える（…-10000）。"""
     now = now or utcnow()
     ymd = to_local(now, kyoten.get("timezone")).strftime("%y%m%d")
     prefix = f"{kind}-{kyoten['kyoten_cd']}-{ymd}-"
-    r = await one(db, f"SELECT max({column}) AS m FROM {table} WHERE {column} LIKE $1", [prefix + "%"])
-    seq = int(r["m"][len(prefix):]) + 1 if r and r["m"] else 1
+    # 接頭部に続く部分が数字だけの行だけを数値にして最大を取る（CASE で守るので数値にできない行は評価されない）
+    r = await one(db, f"""SELECT max(CASE WHEN substr({column}, $2::int) ~ '^[0-9]{{1,15}}$'
+                                     THEN substr({column}, $2::int)::bigint END) AS m
+                            FROM {table} WHERE {column} LIKE $1""", [prefix + "%", len(prefix) + 1])
+    seq = int(r["m"]) + 1 if r and r["m"] is not None else 1
     return f"{prefix}{seq:04d}"
 
 

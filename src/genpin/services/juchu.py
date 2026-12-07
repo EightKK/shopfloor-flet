@@ -825,16 +825,19 @@ def _juchu_shinchoku(gyou: list[dict]) -> str:
 
 async def juchu_ichiran(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None,
                         torihikisaki_cd: str | None = None, joutai_kbn: str | None = None, keikoku_nomi: bool = False,
-                        fusoku_nissuu: int = FUSOKU_NISSUU, limit: int = 200) -> list[dict]:
+                        fusoku_nissuu: int = FUSOKU_NISSUU, limit: int | None = 200) -> list[dict]:
     """受注の一覧（受注日の新しい順）。進み具合・金額・警告つき。
 
     引数: joutai_kbn＝T_JUCHU.JOUTAI_KBN（OPEN 未完了／DONE 完了／CANCELLED 取消。省略は全部）、keikoku_nomi＝警告のある受注だけ、
-          fusoku_nissuu＝「引当不足」を出す納期までの日数
+          fusoku_nissuu＝「引当不足」を出す納期までの日数、
+          limit＝返す件数（None は切らない）。keikoku_nomi=True のときは警告で絞ってから limit 件に切る
+          （警告のある受注を新しい順に limit 件。SQL では切らない。DESIGN_NOTES 158）
     戻り値: [{'juchu_no','juchusaki_kbn','saki_mei','torihikisaki_cd','aite_houjin_cd','kyoten_cd','juchu_bi','kokyaku_chuumon_no',
               'joutai_kbn','shinchoku'（JUCHU_SHINCHOKU のコード）,'nouki_bi'（未完了の行の最も早い納期。無ければ全行の最も早い納期）,
               'gyou_suu','hinmoku'（品目の要約）,'kingaku'（単価の無い行は数えない）,'tsuuka_cd',
               'mi_hikiate_suu'（引当待ちの合計）,'keikoku': [GyoumuError.to_dict()（WARN。detail に gyou_no）]}]
     """
+    sql_limit = f" LIMIT {int(limit)}" if limit is not None and not keikoku_nomi else ""
     rows = await db.query(f"""SELECT j.juchu_id, j.juchu_no, j.juchusaki_kbn, j.juchu_bi, j.kokyaku_chuumon_no, j.joutai_kbn,
                                      j.houjin_id, t.torihikisaki_cd, t.torihikisaki_mei AS saki_mei, a.houjin_cd AS aite_houjin_cd,
                                      k.kyoten_cd, k.timezone, h.kinou_tsuuka_cd AS tsuuka_cd
@@ -845,7 +848,7 @@ async def juchu_ichiran(db: Database, *, houjin_cd: str | None = None, kyoten_cd
                                WHERE j.sakujo_flg = 0 AND ($1::text IS NULL OR h.houjin_cd = $1)
                                  AND ($2::text IS NULL OR k.kyoten_cd = $2) AND ($3::text IS NULL OR t.torihikisaki_cd = $3)
                                  AND ($4::text IS NULL OR j.joutai_kbn = $4)
-                               ORDER BY j.juchu_bi DESC, j.juchu_no DESC LIMIT {int(limit)}""",
+                               ORDER BY j.juchu_bi DESC, j.juchu_no DESC{sql_limit}""",
                           [houjin_cd, kyoten_cd, torihikisaki_cd, joutai_kbn])
     if not rows:
         return []
@@ -867,6 +870,8 @@ async def juchu_ichiran(db: Database, *, houjin_cd: str | None = None, kyoten_cd
         kei = [e for g in gyou for e in g["keikoku"]]
         if keikoku_nomi and not kei:
             continue
+        if keikoku_nomi and limit is not None and len(out) >= limit:
+            break
         open_nouki = [g["nouki_bi"] for g in gyou if g["joutai_kbn"] == "OPEN"] or [g["nouki_bi"] for g in gyou]
         hin = list(dict.fromkeys(f"{g['itm_cd']}{' ' + g['sub1'] if g['sub1'] else ''}" for g in gyou))
         kin = [g["kingaku"] for g in gyou if g["kingaku"] is not None]

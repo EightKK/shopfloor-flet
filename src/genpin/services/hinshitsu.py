@@ -45,8 +45,9 @@ async def _release_holds(db: Database, user: str, shori: str, lot: dict, now) ->
 
 
 async def _require_not_working(db: Database, lot: dict):
-    j = await one(db, "SELECT koutei_jisseki_no FROM T_KOUTEI_JISSEKI WHERE lot_id = $1 AND joutai_kbn IN ('STARTED','PAUSED') "
-                      "AND sakujo_flg = 0 LIMIT 1", [lot["lot_id"]])
+    """作業中（着手・中断の工程実績の対象。一緒に加工する2本目以降の対象を含む）なら SAGYOU_CHUU_SHOCHI、
+    作業中の部材なら BUZAI_SHIYOU_CHUU（DESIGN_NOTES 153）。"""
+    j = await kj._active_jisseki(db, lot["lot_id"])
     if j:
         raise GyoumuError("SAGYOU_CHUU_SHOCHI", genpinhyo_no=lot["genpinhyo_no"], koutei_jisseki_no=j["koutei_jisseki_no"])
     if e := buzai_shiyou_chuu(lot):
@@ -127,8 +128,7 @@ async def lot_hinshitsu(db: Database, genpinhyo_no: str) -> dict:
                                 [lot["genzai_bop_shiyou_kasho_id"]]))
     holds = await db.query("SELECT horyuu_riyuu_kbn, bikou, horyuu_nichiji FROM T_LOT_HORYUU WHERE lot_id = $1 "
                            "AND kaijo_nichiji IS NULL AND sakujo_flg = 0 ORDER BY horyuu_nichiji", [lot["lot_id"]])
-    working = await one(db, "SELECT 1 AS x FROM T_KOUTEI_JISSEKI WHERE lot_id = $1 AND joutai_kbn IN ('STARTED','PAUSED') "
-                            "AND sakujo_flg = 0 LIMIT 1", [lot["lot_id"]])
+    working = await kj._active_jisseki(db, lot["lot_id"])
     return {"lot": {**lot_summary(lot), "shozai_hokan_basho_mei": lot["shozai_hokan_basho_mei"]}, "step": step,
             "horyuu": holds, "futekigou": _futekigou_view(await _open_futekigou(db, lot["lot_id"])),
             "rework_dekiru": rework, "sagyou_chuu": bool(working)}
@@ -315,10 +315,12 @@ async def kensa_touroku(db: Database, user: str, genpinhyo_no: str, koutei_cd: s
 
     meisai: [{'koumoku_no', 'sokuteichi'（計量）, 'hantei_kbn'（計数・目視の OK/NG）}]。計量は測定値から判定する。
     hantei_kbn: 総合判定 PASS/FAIL/COND。省略時は項目に NG が1つでもあれば FAIL、無ければ PASS。
-    記録: koutei_jisseki.kensa_kekka_touroku（T_KENSA_KEKKA・明細、ロットの品質状態）、不合格なら futekigou_kihyou
+        項目に NG があるのに PASS は指定できない（KENSA_HANTEI_FUSEI。COND は指定できる）。
+    記録: koutei_jisseki.kensa_kekka_touroku（T_KENSA_KEKKA・明細、ロットの品質状態）、不合格なら futekigou_kihyou。
+        いま不合格のロットは、合格・条件付きの判定では品質状態を変えない（処置で戻す。DESIGN_NOTES 154）。
     戻り値: {'kensa_kekka_no', 'hantei_kbn', 'ng_koumoku': [koumoku_no], 'futekigou_no'|None, 'lot': lot_summary,
-             'jidou_kaijo': [..]（不合格で自動で外した受注の引当）}
-    例外: KENSA_KIKAKU_NASHI、KENSA_MI_NYUURYOKU（判定できない項目がある）
+             'jidou_kaijo': [..]（不合格で自動で外した受注の引当）, 'hinshitsu_sueoki': bool（不合格のまま据え置いた）}
+    例外: KENSA_KIKAKU_NASHI、KENSA_MI_NYUURYOKU（判定できない項目がある）、KENSA_HANTEI_FUSEI
     """
     async with db.transaction():
         cand = await kensa_kikaku_kouho(db, genpinhyo_no)
@@ -339,6 +341,8 @@ async def kensa_touroku(db: Database, user: str, genpinhyo_no: str, koutei_cd: s
         if missing:
             raise GyoumuError("KENSA_MI_NYUURYOKU", koumoku=", ".join(str(x) for x in missing))
         hk = hantei_kbn or ("FAIL" if ng else "PASS")
+        if hk == "PASS" and ng:
+            raise GyoumuError("KENSA_HANTEI_FUSEI", koumoku=", ".join(str(x) for x in ng))
         r = await kj.kensa_kekka_touroku(db, user, genpinhyo_no, koutei_cd, hk, meisai=rows, nukitori_suu=nukitori_suu)
         fno = None
         kaijo = list(r["jidou_kaijo"])
@@ -353,7 +357,7 @@ async def kensa_touroku(db: Database, user: str, genpinhyo_no: str, koutei_cd: s
                 kaijo += fr["jidou_kaijo"]
         lot = await get_lot(db, genpinhyo_no)
     return {"kensa_kekka_no": r["kensa_kekka_no"], "hantei_kbn": hk, "ng_koumoku": ng, "futekigou_no": fno,
-            "lot": lot_summary(lot), "jidou_kaijo": kaijo}
+            "lot": lot_summary(lot), "jidou_kaijo": kaijo, "hinshitsu_sueoki": r["hinshitsu_sueoki"]}
 
 
 async def kensa_rireki(db: Database, genpinhyo_no: str) -> list[dict]:

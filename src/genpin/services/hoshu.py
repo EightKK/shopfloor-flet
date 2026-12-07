@@ -564,14 +564,16 @@ def _header_map(table: str, header: list[str]) -> tuple[dict[int, dict], list[st
 async def _resolve_ref(db: Database, c: dict, v: str, cache: dict) -> int | None:
     if v in (None, ""):
         return None
-    if re.fullmatch(r"\d+", str(v)):
-        return int(v)
     t = c["ref_table"]
     if t not in cache:
         cache[t] = await hoshu_sentakushi(db, t)
     hits = [r for r in cache[t] if r["cd"] == v] or [r for r in cache[t] if r["label"] == v]
     if len(hits) == 1:
         return hits[0]["value"]
+    if not hits and re.fullmatch(r"\d+", str(v)):       # コードにもラベルにも当たらない数字だけの値は ID（DESIGN_NOTES 156）
+        if any(int(r["value"]) == int(v) for r in cache[t]):
+            return int(v)
+        raise GyoumuError("HOSHU_ATAI_FUSEI", koumoku=c["jp"], atai=v, riyuu="見つかりません")
     raise GyoumuError("HOSHU_ATAI_FUSEI", koumoku=c["jp"], atai=v,
                       riyuu="同じコードが複数あります。ID か表示名で指定してください" if hits else "見つかりません")
 

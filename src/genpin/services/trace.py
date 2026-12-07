@@ -6,6 +6,7 @@ from genpin.db.base import Database, insert, one, update, utcnow
 from ._common import LOT_SELECT, get_lot, int_array
 from .errors import GyoumuError
 from . import _hikiate as H
+from . import koutei_jisseki as kj
 
 S_IKKATSU_HORYUU = "TRACE.IKKATSU_HORYUU"
 
@@ -194,12 +195,14 @@ async def eikyou_ikkatsu_horyuu(db: Database, user: str, genpinhyo_no: str, *, h
     数量が残っていて出荷済・消費済・廃棄でないロットを保留にする（すでに保留中のロットは飛ばす）。
 
     記録: ロットごとに T_LOT_HORYUU を1行（ロットの所有法人の HOUJIN_ID）と T_LOT.HORYUU_FLG＝1。1トランザクション。
+          保留にしたロットが作業中（着手）なら、その工程実績を中断にする（保留〈koutei_jisseki.horyuu〉と同じ。DESIGN_NOTES 159）。
     戻り値: {'horyuu': [現品票番号], 'sumi': [すでに保留中], 'taishougai': [{'genpinhyo_no','butsuri_joutai_kbn'}],
              'shukka': 前方のときの出荷先（顧客への連絡用。zenpou_trace の 'shukka'）,
-             'jidou_kaijo': [..]（保留にしたロットの受注の引当を自動で外したもの）}
+             'jidou_kaijo': [..]（保留にしたロットの受注の引当を自動で外したもの）,
+             'chuudan_koutei_jisseki_ids': [中断にした工程実績のID]}
     """
     tr = await (zenpou_trace(db, genpinhyo_no) if houkou == "ZENPOU" else koukou_trace(db, genpinhyo_no))
-    held, sumi, gai, ids = [], [], [], []
+    held, sumi, gai, ids, chuudan = [], [], [], [], []
     async with db.transaction():
         now = utcnow()
         for n in tr["nodes"]:
@@ -215,10 +218,13 @@ async def eikyou_ikkatsu_horyuu(db: Database, user: str, genpinhyo_no: str, *, h
                                               "horyuu_riyuu_kbn": horyuu_riyuu_kbn, "horyuu_nichiji": now,
                                               "bikou": bikou or f"影響調査（起点 {tr['kiten']}）"}, user, S_IKKATSU_HORYUU)
             await update(db, "T_LOT", lot["lot_id"], {"horyuu_flg": 1}, user, S_IKKATSU_HORYUU)
+            if jid := await kj.horyuu_chuudan(db, user, S_IKKATSU_HORYUU, lot["lot_id"], now):
+                chuudan.append(jid)
             held.append(lot["genpinhyo_no"])
             ids.append(lot["lot_id"])
         kaijo = await H.seiri(db, user, S_IKKATSU_HORYUU, ids, f"影響ロットの一括保留（起点 {tr['kiten']}）", now)
-    return {"horyuu": held, "sumi": sumi, "taishougai": gai, "shukka": tr.get("shukka", []), "jidou_kaijo": kaijo}
+    return {"horyuu": held, "sumi": sumi, "taishougai": gai, "shukka": tr.get("shukka", []), "jidou_kaijo": kaijo,
+            "chuudan_koutei_jisseki_ids": sorted(set(chuudan))}
 
 
 # ---------------------------------------------------------------------------

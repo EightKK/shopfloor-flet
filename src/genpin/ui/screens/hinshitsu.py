@@ -490,9 +490,10 @@ class Hinshitsu:
             self.k_vals = {}
             self.k_rireki = await hs.kensa_rireki(self.db, no)
             self.ctx.log("kensa-touroku", {"no": no, "hantei": r["hantei_kbn"], "futekigou": r["futekigou_no"]})
+            sueoki = "。不合格のままです。処置（特別採用・リワーク）で戻してください" if r.get("hinshitsu_sueoki") else ""
             self.ctx.notify(f"検査結果 {r['kensa_kekka_no']} を登録しました（{label('T_KENSA_KEKKA.HANTEI_KBN', r['hantei_kbn'])}）"
-                            + C.jidou_kaijo_bun(r.get("jidou_kaijo")),
-                            "warn" if r["hantei_kbn"] == "FAIL" or r.get("jidou_kaijo") else "info")
+                            + sueoki + C.jidou_kaijo_bun(r.get("jidou_kaijo")),
+                            "warn" if r["hantei_kbn"] == "FAIL" or sueoki or r.get("jidou_kaijo") else "info")
             self.draw()
 
     def tab_kensa(self) -> ft.Control:
@@ -561,7 +562,9 @@ class Hinshitsu:
                     "現物を保留置場に置き、「保留・不合格」で処置を決めてください。", "ERROR")))
             else:
                 left.append(parts.setdefault("result", C.status_line(
-                    f"{r['kensa_kekka_no']}　{label('T_KENSA_KEKKA.HANTEI_KBN', r['hantei_kbn'])} で登録しました", "ok")))
+                    f"{r['kensa_kekka_no']}　{label('T_KENSA_KEKKA.HANTEI_KBN', r['hantei_kbn'])} で登録しました"
+                    + ("（不合格のまま。処置で戻してください）" if r.get("hinshitsu_sueoki") else ""),
+                    "warn" if r.get("hinshitsu_sueoki") else "ok")))
         right: list[ft.Control] = [C.txt("検査の履歴", T.FS_SUB, color=T.SUB, bold=True)]
         if not self.k_rireki:
             right.append(C.txt("—", T.FS_BODY, color=T.FAINT))

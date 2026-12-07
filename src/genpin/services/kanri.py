@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import calendar as _cal
 import json
+import re
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -103,11 +104,14 @@ async def calendar_tsuki_sakusei(db: Database, user: str, kyoten_cd: str, nen: i
 # ---------------------------------------------------------------------------
 async def renkei_sakusei(db: Database, user: str) -> dict:
     """送るデータを取引から作り、送信キュー（T_RENKEI_SOUSHIN、送信待ち）に入れる。作ったことのあるものは作らない
-    （メッセージIDで判定）。
+    （メッセージIDで判定。会計だけは下の訂正版の決まりに従う）。
       販売管理 SAL-<出荷番号>：顧客への出荷（出荷済）とロット・数量。受注から出荷準備した出荷は、明細に受注番号・行番号・
                販売単価・金額（数量×単価を法人の機能通貨の桁で丸めたもの。単価が無ければ空）と通貨を足す（受注なしの出荷は今どおり）
       購買     PUR-<受入番号>：仕入先からの受入
-      会計     ACC-<拠点>-<日付>：拠点・日ごとの受払の集計と工数。日は拠点のタイムゾーンの暦日で、拠点の前日までの日
+      会計     ACC-<拠点>-<日付>：拠点・日ごとの受払の集計と工数。日は拠点のタイムゾーンの暦日で、拠点の前日までの日。
+               過去日付の受払の登録などでその日の集計が変わったときは、その日の最後のメッセージと内容（teisei・moto_message_id
+               を除く）を比べ、違えば訂正版 ACC-<拠点>-<日付>-R2、-R3…（差分でなくその日の全量。teisei＝版の番号、
+               moto_message_id＝初回のID を足す）を作る。内容が同じなら作らない（DESIGN_NOTES 155）
     戻り値: {'sakusei': {宛先: 件数}}
     """
     out = {k: 0 for k in ATESAKI}
@@ -191,14 +195,32 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
                                     GROUP BY j.koutei_jisseki_id, j.jisshi_kyoten_id, j.kanryou_nichiji"""):
             key = (kyoten[j["jisshi_kyoten_id"]]["kyoten_cd"], hi_of(j["jisshi_kyoten_id"], j["kanryou_nichiji"]))
             fun[key] = fun.get(key, Decimal(0)) + D(j["fun"])
-        for (kyoten_cd, hi), a in sorted(acc.items()):
-            mid = f"ACC-{kyoten_cd}-{hi.strftime('%Y%m%d')}"
-            if mid in have:
+        # 日ごとの最後のメッセージ（版の番号がいちばん大きいもの）。論理削除は have と同じく見ない
+        saigo: dict[str, tuple[int, dict]] = {}
+        for r in await db.query("""SELECT message_id, naiyou FROM T_RENKEI_SOUSHIN
+                                    WHERE atesaki_shubetsu = 'ACCOUNTING' AND sakujo_flg = 0 ORDER BY renkei_soushin_id"""):
+            m = re.fullmatch(r"(ACC-.+-\d{8})(?:-R(\d+))?", r["message_id"])
+            if not m:
                 continue
-            await put(min(a["houjin"])[2], mid, "ACCOUNTING",
-                      {"kyoten": kyoten_cd, "hi": hi.isoformat(), "kousuu_fun": str(norm(fun.get((kyoten_cd, hi), 0))),
-                       "ukeharai": [{"kbn": kbn, "hinmoku": itm, "suuryou": str(norm(q))}
-                                    for (kbn, itm), q in sorted(a["ukeharai"].items())]})
+            han = int(m.group(2) or 1)
+            if m.group(1) not in saigo or han >= saigo[m.group(1)][0]:
+                nai = r["naiyou"]
+                saigo[m.group(1)] = (han, json.loads(nai) if isinstance(nai, str) else nai)
+        for (kyoten_cd, hi), a in sorted(acc.items()):
+            moto = f"ACC-{kyoten_cd}-{hi.strftime('%Y%m%d')}"
+            naiyou = {"kyoten": kyoten_cd, "hi": hi.isoformat(), "kousuu_fun": str(norm(fun.get((kyoten_cd, hi), 0))),
+                      "ukeharai": [{"kbn": kbn, "hinmoku": itm, "suuryou": str(norm(q))}
+                                   for (kbn, itm), q in sorted(a["ukeharai"].items())]}
+            mid = moto
+            if moto in saigo:
+                han, mae = saigo[moto]
+                mae = {k: v for k, v in mae.items() if k not in ("teisei", "moto_message_id")}
+                if mae == json.loads(json.dumps(naiyou, ensure_ascii=False, default=str)):
+                    continue
+                han += 1
+                mid = f"{moto}-R{han}"
+                naiyou = {**naiyou, "teisei": han, "moto_message_id": moto}
+            await put(min(a["houjin"])[2], mid, "ACCOUNTING", naiyou)
     return {"sakusei": out}
 
 
@@ -314,7 +336,7 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
             code = {"NOUKI_OKURE": "JUCHU_NOUKI_OKURE", "HIKIATE_FUSOKU": "JUCHU_HIKIATE_FUSOKU",
                     "HIKIATE_KAIJO": "JUCHU_JIDOU_KAIJO"}[kbn]
             for j in await juchu.juchu_ichiran(db, houjin_cd=r["houjin_cd"], joutai_kbn="OPEN", keikoku_nomi=True,
-                                               fusoku_nissuu=int(jouken.get("nissuu", juchu.FUSOKU_NISSUU)), limit=1000):
+                                               fusoku_nissuu=int(jouken.get("nissuu", juchu.FUSOKU_NISSUU)), limit=None):
                 for e in j["keikoku"]:
                     if e["code"] == code:
                         items.append(f"{j['juchu_no']}-{e['detail']['gyou_no']}　{j['saki_mei']}　{e['message']}")
