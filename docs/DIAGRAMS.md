@@ -395,13 +395,13 @@ T_KOUTEI_JISSEKI_FURYOU  T_KOUTEI_JISSEKI*  T_KOUTEI_JISSEKI_KUKAN
 
 ### dm_er_e2 工程進行・品質・現品票（exec）
 
-実行（工程進行・品質・現品票）。仕掛は現品票の発行（発行区分＝仕掛開始）で始まる。戻り先・復帰先ステップはロットの列で持つ。
+実行（工程進行・品質・現品票）。仕掛は現品票の発行（発行区分＝仕掛開始）で始まる。戻り先・復帰先ステップはロットの列で持つ。製造日・使用期限もロットの列で持ち、使用期限を後から変えたときは理由とともに使用期限変更履歴に残す。
 
 ```grid
 M_SAIBAN_HANI*        T_GENPINHYO_HAKKOU_RIREKI  M_KENSA_KIKAKU*
 T_LOT_KOUTEI_RIREKI   T_LOT*                     T_KENSA_KEKKA
 T_LOT_HORYUU          T_FUTEKIGOU                T_KENSA_KEKKA_MEISAI
-.                     .                          M_KENSA_KIKAKU_KOUMOKU*
+T_LOT_KIGEN_RIREKI    .                          M_KENSA_KIKAKU_KOUMOKU*
 ```
 
 ### dm_er_e4 製造指示（exec）

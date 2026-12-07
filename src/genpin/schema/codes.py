@@ -111,7 +111,9 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
                                  ("STOCK_DIFF", "在庫差異", "Stock difference"), ("INTEG_ERROR", "連携エラー", "Integration error"),
                                  ("NOUKI_OKURE", "納期遅れ", "Overdue order"), ("HIKIATE_FUSOKU", "引当不足", "Short allocation"),
                                  ("HIKIATE_KAIJO", "引当の自動解除", "Allocation auto-released"),
-                                 ("SEIZOU_OKURE", "製造指示の遅れ", "Late manufacturing order")],
+                                 ("SEIZOU_OKURE", "製造指示の遅れ", "Late manufacturing order"),
+                                 ("KIGEN_GIRE", "使用期限切れ", "Expired lot"),
+                                 ("KIGEN_MAJIKA", "使用期限間近", "Lot expiring soon")],
     # ---- 区分列ではないがコードマスタで持つもの（CHECK 制約は掛けない） ----
     # 受注・受注明細の進み具合（services/juchu.py が数量から決める表示用の状態。DESIGN_NOTES 122）
     "JUCHU_SHINCHOKU": [("MI_HIKIATE", "未引当", "Not allocated"), ("ICHIBU", "一部引当", "Partly allocated"),

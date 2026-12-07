@@ -309,6 +309,9 @@ class Hakkou:
             C.label_value("製品BOP", f"{r['bop']['itm_cd']} {r['bop']['sub1'] or ''}　版{r['bop']['han']}"),
             C.label_value("最初のステップ", f"{k['step_no']} {k['koutei_mei']}　{k['jisshi_kyoten_cd']} {k['jisshi_kyoten_mei']}"),
         ]
+        lot = r.get("lot") or {}
+        if lot.get("seizou_bi"):   # 現品票に載る製造日・使用期限（DESIGN_NOTES 169）
+            rows.append(C.label_value("製造日・使用期限", f"{lot['seizou_bi']}　期限 {lot.get('shiyou_kigen_bi') or 'なし'}"))
         if r.get("gaibu"):
             rows.append(C.label_value("外部指示番号", r["gaibu"]))
         if r.get("seizou_shiji_no"):

@@ -9,8 +9,8 @@ from datetime import datetime
 from decimal import Decimal
 
 from genpin.db.base import D, Database, insert, one, update, utcnow
-from ._common import (add_rireki, add_ukeharai, buzai_shiyou_chuu, create_lot, get_kyoten, get_lot, lot_summary,
-                      next_doc_no, step_info)
+from ._common import (add_rireki, add_ukeharai, buzai_shiyou_chuu, create_lot, get_kyoten, get_lot, hikitsugi,
+                      lot_summary, next_doc_no, seizou_kigen_matome, step_info)
 from .errors import GyoumuError
 from . import _hikiate as H
 from . import seizou_shiji
@@ -92,7 +92,7 @@ async def bunkatsu_core(db: Database, user: str, shori: str, lot: dict, kiridash
                               gaibu_shiji_no=lot["gaibu_shiji_no"], youto=lot["youto_kbn"],
                               modorisaki_step_id=lot["modorisaki_koutei_group_step_id"],
                               fukkisaki_step_id=lot["fukkisaki_koutei_group_step_id"],
-                              seizou_shiji_id=lot["seizou_shiji_id"], now=now)
+                              seizou_shiji_id=lot["seizou_shiji_id"], **hikitsugi(lot), now=now)
         await add_output(db, user, shori, h["lot_henkan_id"], nl, q, shutsuryoku_kbn or "GOOD")
         await add_ukeharai(db, user, shori, lot_id=nl["lot_id"], houjin_id=nl["shoyuu_houjin_id"],
                            hinmoku_id=nl["hinmoku_id"], kyoten_id=nl["shozai_kyoten_id"], kbn="OUTPUT", suuryou=q,
@@ -129,7 +129,8 @@ async def bunkatsu(db: Database, user: str, genpinhyo_no: str, kiridashi_suuryou
     条件: 元ロットが仕掛中か在庫、着手中でない、保留中でない。切り出し合計 < 元の数量（元に残す数量が要る）。
           受注の引当は元のロットに残るので、元に残す数量は（引当中＋受注の出荷準備中）以上（HIKIATE_ZUMI）
     記録: T_LOT_HENKAN（分割・確定）、入力1行（元ロット×合計）、出力（新ロットごと）、新しい T_LOT と発行履歴（産出時発行）、
-          T_LOT_UKEHARAI（元ロット 投入−合計、新ロット 産出＋）、T_LOT_KOUTEI_RIREKI（新ロットの到着）
+          T_LOT_UKEHARAI（元ロット 投入−合計、新ロット 産出＋）、T_LOT_KOUTEI_RIREKI（新ロットの到着）。
+          新しいロットは元ロットの製造日・使用期限を引き継ぐ（DESIGN_NOTES 170）
     戻り値: {'lot_henkan_no', 'lot_henkan_id', 'moto_lot': lot_summary, 'shin_lots': [lot_summary]}
     例外: HENKAN_RIYUU_FUSEI, SUURYOU_FUSEI, BUNKATSU_SUURYOU_FUSEI, HORYUU_LOT_SOUSA_FUKA, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI,
           HIKIATE_ZUMI
@@ -168,7 +169,8 @@ async def tougou(db: Database, user: str, genpinhyo_nos: list[str], kyoten_cd: s
     混載規則: 所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態が一致すること。
              どれも保留中・着手中でないこと。受注の引当（引当中・出荷準備中）が無いこと（入力ロットは全量消費するので、
              引当があれば HIKIATE_ZUMI。先に受注の引当を外す）。
-    記録: T_LOT_HENKAN（統合）、入力（各ロット全量）、出力（新ロット1）、受払（投入−／産出＋）、新ロットの到着
+    記録: T_LOT_HENKAN（統合）、入力（各ロット全量）、出力（新ロット1）、受払（投入−／産出＋）、新ロットの到着。
+          新しいロットの製造日は入力のうち最も古いもの、使用期限は最も早いもの（期限なしは数えない。DESIGN_NOTES 170）
     戻り値: {'lot_henkan_no','lot_henkan_id','shin_lot': lot_summary,'moto_lots':[lot_summary]}
     例外: HENKAN_RIYUU_FUSEI、KONSAI_FUKA（どの条件が違うかを riyuu に入れる）、HORYUU_LOT_SOUSA_FUKA、LOT_SHIYOU_FUKA、
           HIKIATE_ZUMI
@@ -199,6 +201,7 @@ async def tougou(db: Database, user: str, genpinhyo_nos: list[str], kyoten_cd: s
                                src_kbn="LOT_HENKAN", src_id=h["lot_henkan_id"], now=now)
             await update(db, "T_LOT", lt["lot_id"], {"genzai_suuryou": 0, "butsuri_joutai_kbn": "CONSUMED"},
                          user, SHORI_TOUGOU)
+        seizou, kigen = seizou_kigen_matome(lots)   # 製造日は最も古いもの、期限は最も早いもの（DESIGN_NOTES 170）
         nl = await create_lot(db, user, SHORI_TOUGOU, houjin_id=base["shoyuu_houjin_id"], hinmoku_id=base["hinmoku_id"],
                               suuryou=total, tani=base["tani"], kyoten=kyoten, hakkou_kbn="OUTPUT",
                               butsuri=base["butsuri_joutai_kbn"], hinshitsu=base["hinshitsu_joutai_kbn"],
@@ -208,7 +211,8 @@ async def tougou(db: Database, user: str, genpinhyo_nos: list[str], kyoten_cd: s
                               gaibu_shiji_no=base["gaibu_shiji_no"] if all(
                                   lt["gaibu_shiji_no"] == base["gaibu_shiji_no"] for lt in lots) else None,
                               seizou_shiji_id=base["seizou_shiji_id"] if all(   # 混載の規則には入れない（DESIGN_NOTES 162）
-                                  lt["seizou_shiji_id"] == base["seizou_shiji_id"] for lt in lots) else None, now=now)
+                                  lt["seizou_shiji_id"] == base["seizou_shiji_id"] for lt in lots) else None,
+                              seizou_bi=seizou, shiyou_kigen_bi=kigen, now=now)
         await add_output(db, user, SHORI_TOUGOU, h["lot_henkan_id"], nl, total, "GOOD")
         await add_ukeharai(db, user, SHORI_TOUGOU, lot_id=nl["lot_id"], houjin_id=nl["shoyuu_houjin_id"],
                            hinmoku_id=nl["hinmoku_id"], kyoten_id=nl["shozai_kyoten_id"], kbn="OUTPUT", suuryou=total,

@@ -464,7 +464,9 @@ async def test_upgrade_adds_juchu(db):
     before = (await db.query(sql, [arr]), await db.query(ck, [arr]), await db.query(ix, [arr]))
     codes = await db.query("SELECT code_shubetsu, code FROM M_CODE WHERE code_shubetsu LIKE '%JUCHU%' "
                            "OR code_shubetsu = 'M_ALERT_RULE.TAISHOU_KBN' ORDER BY 1, 2")
-    # 受注の表が無い版には製造指示（受注明細を参照する）も無い
+    # 受注の表が無い版には製造指示（受注明細を参照する）も、使用期限の変更履歴・アラートの対象「使用期限」も無い
+    await db.exec_script("""DROP TABLE T_LOT_KIGEN_RIREKI;
+                            DELETE FROM M_ALERT_RULE WHERE taishou_kbn IN ('KIGEN_GIRE', 'KIGEN_MAJIKA');""")
     await db.exec_script("""ALTER TABLE T_LOT DROP COLUMN SEIZOU_SHIJI_ID; DROP TABLE T_SEIZOU_SHIJI;
                             DELETE FROM M_ALERT_RULE WHERE taishou_kbn = 'SEIZOU_OKURE';
                             DELETE FROM M_CODE WHERE code_shubetsu = 'M_ALERT_RULE.TAISHOU_KBN' AND code = 'SEIZOU_OKURE';""")

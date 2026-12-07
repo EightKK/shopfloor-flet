@@ -21,7 +21,7 @@ from decimal import Decimal
 
 from genpin.db.base import D, Database, insert, norm, one, to_local, update, utcnow
 from genpin.schema.codes import label
-from ._common import BUZAI_SHIYOU_CHUU_SQL, get_houjin, get_kyoten, get_lot, int_array, next_doc_no
+from ._common import BUZAI_SHIYOU_CHUU_SQL, FIFO_ORDER, get_houjin, get_kyoten, get_lot, int_array, kigen_gire, next_doc_no
 from . import _hikiate as H
 from . import genka
 from .errors import GyoumuError
@@ -461,7 +461,7 @@ async def uchikiri(db: Database, user: str, juchu_no: str, gyou_no: int | None =
 # 引当
 # ---------------------------------------------------------------------------
 _KOUHO_SQL = """
-SELECT l.lot_id, l.genpinhyo_no, l.genzai_suuryou, l.tani, l.touroku_nichiji, b.hokan_basho_mei,
+SELECT l.lot_id, l.genpinhyo_no, l.genzai_suuryou, l.tani, l.touroku_nichiji, l.seizou_bi, l.shiyou_kigen_bi, b.hokan_basho_mei,
        l.genzai_suuryou
          - COALESCE((SELECT sum(h.hikiate_suuryou) FROM T_JUCHU_HIKIATE h
                       WHERE h.lot_id = l.lot_id AND h.joutai_kbn = 'HIKIATE' AND h.sakujo_flg = 0), 0)
@@ -471,23 +471,26 @@ SELECT l.lot_id, l.genpinhyo_no, l.genzai_suuryou, l.tani, l.touroku_nichiji, b.
   FROM T_LOT l LEFT JOIN M_HOKAN_BASHO b ON b.hokan_basho_id = l.shozai_hokan_basho_id
  WHERE l.sakujo_flg = 0 AND l.shozai_kyoten_id = $1 AND l.hinmoku_id = $2 AND l.shoyuu_houjin_id = $3
    AND l.butsuri_joutai_kbn = 'STOCK' AND l.genzai_suuryou > 0 AND l.horyuu_flg = 0 AND l.hinshitsu_joutai_kbn <> 'FAIL'
+   AND (l.shiyou_kigen_bi IS NULL OR l.shiyou_kigen_bi >= $4::date)
    AND NOT EXISTS (""" + BUZAI_SHIYOU_CHUU_SQL.replace("SELECT min(bj.koutei_jisseki_no)", "SELECT 1") + """)
 """
 
 
 async def _kouho(db: Database, j: dict, m: dict) -> list[dict]:
-    """引当の候補のロット（空きのあるもの。登録の古い順）。"""
-    rows = await db.query(_KOUHO_SQL + " ORDER BY l.touroku_nichiji, l.genpinhyo_no",
-                          [j["kyoten_id"], m["hinmoku_id"], j["houjin_id"]])
+    """引当の候補のロット（空きのあるもの・使用期限が切れていないもの。先入れ先出しの順＝使用期限の早い順〈期限なしは最後〉
+    → 製造日の古い順 → 現品票番号。DESIGN_NOTES 171・172）。"""
+    rows = await db.query(_KOUHO_SQL + " ORDER BY " + FIFO_ORDER,
+                          [j["kyoten_id"], m["hinmoku_id"], j["houjin_id"], _kyou(j).isoformat()])
     return [r for r in rows if D(r["aki"]) > 0]
 
 
 async def hikiate_kouho(db: Database, juchu_no: str, gyou_no: int) -> dict:
-    """行の引当の候補（今の配分と同じく、ロットの登録〈発行・受入〉の古い順）と提案の数量（引当待ちを古い順に埋める）。
+    """行の引当の候補（倉庫の配分と同じ先入れ先出しの順＝使用期限の早い順〈期限なしは最後〉→ 製造日の古い順。
+    使用期限切れのロットは出さない）と提案の数量（引当待ちを候補の順に埋める）。
 
     戻り値: {'juchu_no','gyou_no','itm_cd','sub1','hinmoku_mei','tani','hitsuyou'（引当待ち）,'aki_goukei'（候補の空きの合計）,
              'kouho': [{'genpinhyo_no','suuryou'（ロットの数量）,'aki'（引当できる数量）,'teian'（提案の数量。0もある）,
-                        'touroku_nichiji','hokan_basho_mei'}]}
+                        'touroku_nichiji','seizou_bi','shiyou_kigen_bi','hokan_basho_mei'}]}
     """
     j = await _juchu(db, juchu_no)
     m = (await _meisai_rows(db, j["juchu_id"], int(gyou_no)))[0]
@@ -500,7 +503,8 @@ async def hikiate_kouho(db: Database, juchu_no: str, gyou_no: int) -> dict:
         t = min(aki, rest) if rest > 0 else Decimal(0)
         rest -= t
         kouho.append({"genpinhyo_no": r["genpinhyo_no"], "suuryou": D(r["genzai_suuryou"]), "aki": aki, "teian": t,
-                      "touroku_nichiji": r["touroku_nichiji"], "hokan_basho_mei": r["hokan_basho_mei"]})
+                      "touroku_nichiji": r["touroku_nichiji"], "seizou_bi": r["seizou_bi"],
+                      "shiyou_kigen_bi": r["shiyou_kigen_bi"], "hokan_basho_mei": r["hokan_basho_mei"]})
     return {"juchu_no": juchu_no, "gyou_no": m["gyou_no"], "itm_cd": m["itm_cd"], "sub1": m["sub1"],
             "hinmoku_mei": m["hinmoku_mei"], "tani": m["tani"], "hitsuyou": need,
             "aki_goukei": sum((x["aki"] for x in kouho), Decimal(0)), "kouho": kouho}
@@ -562,7 +566,7 @@ async def hikiate(db: Database, user: str, juchu_no: str, gyou_no: int | None = 
             s = (await _suu_map(db, [m["juchu_meisai_id"]]))[m["juchu_meisai_id"]]
             _z, need = _zan(m, s)
             kouho = {r["genpinhyo_no"]: r for r in await db.query(
-                _KOUHO_SQL + " ORDER BY l.touroku_nichiji", [j["kyoten_id"], m["hinmoku_id"], j["houjin_id"]])}
+                _KOUHO_SQL + " ORDER BY " + FIFO_ORDER, [j["kyoten_id"], m["hinmoku_id"], j["houjin_id"], _kyou(j).isoformat()])}
             goukei = Decimal(0)
             plan = []
             for x in lots:
@@ -607,6 +611,8 @@ def _taishou_gai(lot: dict, j: dict, m: dict) -> str:
         return f"{label('BUTSURI_JOUTAI_KBN', lot['butsuri_joutai_kbn'])}です（在庫だけ）"
     if lot.get("buzai_shiyou_jisseki_no"):
         return f"作業中の工程実績 {lot['buzai_shiyou_jisseki_no']} の部材です"
+    if kigen_gire(lot, _kyou(j).isoformat()):
+        return f"使用期限（{lot['shiyou_kigen_bi']}）が切れています"
     return "引き当てられる数量がありません"
 
 
@@ -708,7 +714,8 @@ async def shukka_junbi(db: Database, user: str, juchu_no: str, gyou_nos: list[in
             by_lot.setdefault(r["lot_id"], []).append(r)
         for lot_id in by_lot:
             lot = await get_lot(db, lot_id=lot_id)
-            if not H.lot_tsukaeru(lot) or lot["shozai_kyoten_id"] != j["kyoten_id"] or lot["buzai_shiyou_jisseki_no"]:
+            if (not H.lot_tsukaeru(lot) or lot["shozai_kyoten_id"] != j["kyoten_id"] or lot["buzai_shiyou_jisseki_no"]
+                    or kigen_gire(lot, _kyou(j).isoformat())):
                 raise GyoumuError("HIKIATE_TAISHOU_GAI", genpinhyo_no=lot["genpinhyo_no"],
                                   riyuu=_taishou_gai(lot, j, {"hinmoku_id": lot["hinmoku_id"]}) + "。引当を外して再引当してください")
         now = utcnow()

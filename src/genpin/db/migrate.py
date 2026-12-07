@@ -140,6 +140,33 @@ async def _seed_seizou_shiji(db: Database) -> None:
     await seed_seizou_shiji_master(db)
 
 
+async def _seed_kigen(db: Database) -> None:
+    """使用期限の変更履歴の表を足した DB に、使用期限のアラート条件（法人A があれば）を入れる。品目の有効日数・出荷前検査は
+    入れない（前の版の品目は期限なし・出荷前検査なしのまま。DESIGN_NOTES 169・175）。"""
+    from genpin.schema.seed import seed_kigen_master
+    await seed_kigen_master(db)
+
+
+def _tz_hours_sql(col: str) -> str:
+    """拠点のタイムゾーン（M_KYOTEN.TIMEZONE）を時間の差にする SQL の式（db.base._TZ_OFFSETS と同じ固定の差。無いものは 0＝UTC）。"""
+    from .base import _TZ_OFFSETS
+    return "CASE " + col + " " + " ".join(f"WHEN '{k}' THEN {v}" for k, v in _TZ_OFFSETS.items()) + " ELSE 0 END"
+
+
+# ロットの製造日・使用期限（DESIGN_NOTES 169〜）。前の版のロットの製造日は、最初の現品票発行の拠点（無ければ所在拠点）の
+# 暦日での登録日時。使用期限は入れない（期限なし。DESIGN_NOTES 177）
+LOT_SEIZOU_BI_SQL = f"""
+ALTER TABLE T_LOT ADD COLUMN SEIZOU_BI DATE;
+ALTER TABLE T_LOT ADD COLUMN SHIYOU_KIGEN_BI DATE;
+UPDATE T_LOT l SET SEIZOU_BI = (l.TOUROKU_NICHIJI + make_interval(hours => {_tz_hours_sql("k.TIMEZONE")}))::date
+  FROM M_KYOTEN k
+ WHERE k.KYOTEN_ID = COALESCE((SELECT r.KYOTEN_ID FROM T_GENPINHYO_HAKKOU_RIREKI r WHERE r.LOT_ID = l.LOT_ID
+                                ORDER BY r.HAKKOU_NICHIJI, r.GENPINHYO_HAKKOU_RIREKI_ID LIMIT 1), l.SHOZAI_KYOTEN_ID);
+UPDATE T_LOT SET SEIZOU_BI = TOUROKU_NICHIJI::date WHERE SEIZOU_BI IS NULL;
+ALTER TABLE T_LOT ALTER COLUMN SEIZOU_BI SET NOT NULL;
+"""
+
+
 async def _shime_lot(db: Database) -> None:
     """月次締めロットの表を足した DB に、締めてある月ごとの起点（ロットの状態）を作る（DESIGN_NOTES 147）。"""
     from genpin.services.genka_keisan import shime_lot_saisakusei
@@ -182,6 +209,17 @@ def column_ddl(table: str, column: str) -> str:
             if re.match(rf"^ALTER TABLE {table} ADD CONSTRAINT FK_{table}_{column} ", ln)
             or re.match(rf"^CREATE INDEX IX_{table}_{column} ON ", ln)]
     return "\n".join(out) + "\n"
+
+
+def table_checks_sql(table: str) -> str:
+    """schema.sql にある表の CHECK 制約をすべて作り直す SQL（同じ名前のものは消してから足す。定義は schema.sql のもの）。
+    フラグの列を足すと CHECK の番号がずれる（SAKUJO_FLG の CHECK の番号が1つ後ろになる）ので、表の CHECK をそろえ直すのに使う。"""
+    m = re.search(rf"^CREATE TABLE {table} \(.*?\n\);", schema_sql(), re.S | re.M)
+    if not m:
+        raise ValueError(f"schema.sql に {table} がありません")
+    cks = [c for c in (re.match(r"^  CONSTRAINT (\w+) (CHECK .*?),?$", ln) for ln in m.group(0).splitlines()) if c]
+    return "".join(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {c.group(1)};\n" for c in cks) + \
+        "".join(f"ALTER TABLE {table} ADD CONSTRAINT {c.group(1)} {c.group(2)};\n" for c in cks)
 
 
 def schema_ddl(*tables: str) -> str:
@@ -275,6 +313,12 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
     ("t_seizou_shiji", "seizou_shiji_id", schema_ddl("T_SEIZOU_SHIJI")
      + code_sql("T_SEIZOU_SHIJI.JOUTAI_KBN", "YUUSENDO_KBN", "SEIZOU_SHINCHOKU"), _seed_seizou_shiji),
     ("t_lot", "seizou_shiji_id", column_ddl("T_LOT", "SEIZOU_SHIJI_ID")),
+    # 品目の有効日数・出荷前検査（DESIGN_NOTES 169・175）。フラグの CHECK が増えて番号がずれるので表の CHECK を作り直す
+    ("m_hinmoku", "shukka_kensa_flg", column_ddl("M_HINMOKU", "YUUKOU_NISSUU") + column_ddl("M_HINMOKU", "SHUKKA_KENSA_FLG")
+     + table_checks_sql("M_HINMOKU")),
+    # ロットの製造日・使用期限（DESIGN_NOTES 169〜）と使用期限の変更履歴（DESIGN_NOTES 173）
+    ("t_lot", "seizou_bi", LOT_SEIZOU_BI_SQL),
+    ("t_lot_kigen_rireki", "lot_kigen_rireki_id", schema_ddl("T_LOT_KIGEN_RIREKI"), _seed_kigen),
 ]
 
 
@@ -293,6 +337,8 @@ WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = 'JISHOU_KBN' AN
     ("ck_m_alert_rule_1", "HIKIATE_KAIJO", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
     # アラートの対象「製造指示の遅れ」（DESIGN_NOTES 166）
     ("ck_m_alert_rule_1", "SEIZOU_OKURE", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
+    # アラートの対象「使用期限切れ・使用期限間近」（DESIGN_NOTES 174）
+    ("ck_m_alert_rule_1", "KIGEN_MAJIKA", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
 ]
 
 

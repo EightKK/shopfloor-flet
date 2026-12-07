@@ -228,6 +228,56 @@ class Hinshitsu:
 
         self.ask("保留の解除", f"{no} の保留を解除します。", fn, "解除する")
 
+    @staticmethod
+    def kigen_view(i: dict, attr: bool = False) -> ft.Control:
+        """製造日・使用期限（期限切れは赤・間近は橙の札。変更の履歴があれば最後の理由。DESIGN_NOTES 169・173）。"""
+        lot = i["lot"]
+        v = f"{lot['seizou_bi']}　期限 {lot['shiyou_kigen_bi'] or 'なし'}"
+        b = {"GIRE": [C.badge("期限切れ", "error")], "MAJIKA": [C.badge("期限間近", "warn")]}.get(i.get("kigen_joutai"), [])
+        rire = i.get("kigen_rireki") or []
+        sub = f"変更 {C.fmt_dt(rire[0]['henkou_nichiji'], fmt='%m/%d')}：{rire[0]['henkou_riyuu']}" if rire else None
+        if attr:
+            return ft.Column([ft.Row([C.txt(v, T.FS_BODY, bold=True)] + b, spacing=6, wrap=True)]
+                             + ([C.txt(sub, T.FS_SMALL, color=T.SUB, max_lines=1)] if sub else []), spacing=0, tight=True)
+        return ft.Row([C.label_value("製造日・使用期限", v, sub=sub)] + b, spacing=8, wrap=True,
+                      vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    def do_kigen(self):
+        """使用期限の変更（新しい期限と理由。空の期限で「期限なし」。DESIGN_NOTES 173）。"""
+        lot = self.info["lot"]
+        no = lot["genpinhyo_no"]
+        v = {"kigen": lot["shiyou_kigen_bi"] or "", "riyuu": ""}
+        err = ft.Container(key="kigen_err")
+
+        async def ok():
+            async def on_err(ge):
+                err.content = C.error_to_panel(ge)
+                try:
+                    err.update()
+                except Exception:  # noqa: BLE001
+                    pass
+
+            r = await self.guarded(lambda: hs.kigen_henkou(self.db, self.u["user_cd"], no, v["kigen"].strip() or None,
+                                                           v["riyuu"]), on_error=on_err)
+            if r:
+                C.close_dialog(self.ctx)
+                self.ctx.log("kigen-henkou", {"no": no, "kigen": r["ato_kigen_bi"]})
+                await self.after_action(f"{no} の使用期限を {r['ato_kigen_bi'] or 'なし'} にしました")
+
+        content = ft.Column([
+            C.txt(f"{no}　製造 {lot['seizou_bi']}　今の期限 {lot['shiyou_kigen_bi'] or 'なし'}", T.FS_BODY),
+            C.text_input(v["kigen"], hint="新しい使用期限（空で期限なし）", key="kigen_bi",
+                         on_change=lambda x: v.__setitem__("kigen", x)),
+            C.text_input("", hint="理由（再検査で延長など）", key="kigen_riyuu", on_change=lambda x: v.__setitem__("riyuu", x)),
+            err], spacing=12, tight=True)
+        dlg = ft.AlertDialog(
+            modal=True, title=C.txt("使用期限の変更", T.FS_H2, bold=True), content=ft.Container(content, width=560),
+            actions=[C.outline_button("やめる", lambda: C.close_dialog(self.ctx), width=140, key="dlg_cancel"),
+                     C.primary_button("期限を変える", ok, width=200, height=T.BTN_H, key="dlg_ok")],
+            actions_alignment=ft.MainAxisAlignment.END, shape=ft.RoundedRectangleBorder(radius=T.RADIUS_CARD),
+            bgcolor=T.SURFACE)
+        self.ctx.page.show_dialog(dlg)
+
     def tab_list(self) -> ft.Control:
         scan = C.ScanField(self.ctx, "現品票をスキャン", self.on_scan, candidates=self.list_kouho, key="hs_scan")
         scan.control.expand = True
@@ -293,6 +343,7 @@ class Hinshitsu:
                                   + (f"　{lot['shozai_hokan_basho_mei']}" if lot.get("shozai_hokan_basho_mei") else "")),
             C.label_value("工程", f"{i['step']['step_no']} {i['step']['koutei_mei']}（{i['step']['koutei_group_mei']}）　"
                                   f"{label('KOUTEI_JOUTAI_KBN', lot.get('koutei_joutai_kbn'))}" if i["step"] else "—"),
+            self.kigen_view(i),
         ]
         for h in i["horyuu"]:
             ctrls.append(C.status_line(f"保留：{h['bikou'] or label('HORYUU_RIYUU_KBN', h['horyuu_riyuu_kbn'])}", "error",
@@ -338,6 +389,8 @@ class Hinshitsu:
                              disabled=dead or bool(f), key="btn_kihyou"),
             C.button("トレース照会", lambda: self.ctx.navigate("/trace", no=lot["genpinhyo_no"]), kind="text",
                      icon=ft.Icons.ACCOUNT_TREE_OUTLINED, key="btn_trace"),
+            C.button("使用期限を変える", self.do_kigen, kind="text", icon=ft.Icons.EVENT_OUTLINED, disabled=dead,
+                     key="btn_kigen"),
         ]
         if fiori:
             # Object page：見出し（番号・状態の札・要点。右に関連の操作）、セクション「状況」「処置」
@@ -350,9 +403,10 @@ class Hinshitsu:
                        ("所在", f"{lot['shozai_kyoten_cd']} {lot['shozai_kyoten_mei'] or ''}"
                                + (f"　{lot['shozai_hokan_basho_mei']}" if lot.get("shozai_hokan_basho_mei") else "")),
                        ("工程", f"{i['step']['step_no']} {i['step']['koutei_mei']}（{i['step']['koutei_group_mei']}）"
-                               if i["step"] else "—")],
-                actions=[btns[3]])
-            joukyou = [c for c in ctrls[5:] if c is not tsugi_ctrl]
+                               if i["step"] else "—"),
+                       ("製造日・使用期限", self.kigen_view(i, attr=True))],
+                actions=[btns[3], btns[4]])
+            joukyou = [c for c in ctrls[6:] if c is not tsugi_ctrl]
             sections: list[ft.Control] = [tsugi_ctrl] if tsugi_ctrl else []
             if joukyou:
                 sections.append(C.obj_section("状況", joukyou))

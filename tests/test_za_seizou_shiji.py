@@ -389,6 +389,9 @@ async def test_upgrade_adds_seizou_shiji(db):
     before = [await db.query(q) for q in (sql, ck, ix, cd, kg)]
     assert all(before)
     rules = await db.query("SELECT alert_rule_cd, taishou_kbn, tsuuchisaki FROM M_ALERT_RULE WHERE taishou_kbn = 'SEIZOU_OKURE'")
+    # 製造指示が無い版には使用期限の変更履歴・アラートの対象「使用期限」も無い（DESIGN_NOTES 177）
+    await db.exec_script("""DROP TABLE T_LOT_KIGEN_RIREKI;
+                            DELETE FROM M_ALERT_RULE WHERE taishou_kbn IN ('KIGEN_GIRE', 'KIGEN_MAJIKA');""")
     await db.exec_script("""ALTER TABLE T_LOT DROP COLUMN SEIZOU_SHIJI_ID; DROP TABLE T_SEIZOU_SHIJI;
                             DELETE FROM M_ROLE_KENGEN WHERE kinou_cd = 'SEIZOU_SHIJI';
                             DELETE FROM M_ALERT_RULE WHERE taishou_kbn = 'SEIZOU_OKURE';

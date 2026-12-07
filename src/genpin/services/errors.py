@@ -203,6 +203,16 @@ MESSAGES: dict[str, dict] = {
                             "level": "WARN"},
     "SEIZOU_HAKKOU_OKURE": {"text": "着手期限 {kigen_bi}（納期 {nouki_bi} − 標準LT {lt} 日）を過ぎて、未発行が {mi_hakkou} 残っています。",
                             "level": "WARN"},
+    # ---- 製造日・使用期限・出荷前検査（DESIGN_NOTES 169〜） ----
+    "KIGEN_GIRE": {"text": "ロット {genpinhyo_no} は使用期限（{kigen}）を過ぎています。"
+                           "品質管理に使用期限の見直しか処置（廃棄など）を頼んでください。"},
+    "KIGEN_FUSEI": {"text": "使用期限（{kigen}）が製造日（{seizou_bi}）より前です。日付を見直してください。"},
+    "KIGEN_RIYUU_NASHI": {"text": "使用期限を変える理由を入れてください。"},
+    "KIGEN_ONAJI": {"text": "使用期限が今と同じです（{kigen}）。"},
+    "KIGEN_HENKOU_FUKA": {"text": "ロット {genpinhyo_no} は{joutai}のため、使用期限を変えられません。"},
+    "SHUKKA_KENSA_MI": {"text": "ロット {genpinhyo_no} は出荷前検査が済んでいません（品質：{hinshitsu}）。"
+                                "品質・訂正で検査結果（合格・条件付き）を記録してから顧客へ出荷してください。"},
+    "KOKYAKU_SHUKKA_ZAIKO_NOMI": {"text": "ロット {genpinhyo_no} は{joutai}です。顧客へは工程を終えた在庫だけを出荷できます。"},
     # ---- 原価：単価・賃率・月次締め（services/genka.py） ----
     "TANKA_FUSEI": {"text": "単価が正しくありません（{tanka}）。0以上の数を入れてください。"},
     "TANKA_SHIME_ZUMI": {"text": "受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。"},
@@ -244,7 +254,7 @@ MESSAGES: dict[str, dict] = {
 
 # 着手時の検証で NG が複数あるときの重要度（前ほど重要）。画面は先頭の1つだけを見せる（DESIGN_NOTES の判断 34）。
 # ロットそのものの状態（不合格・保留＝現物を保留置場へ）→ 所在（輸送中・使えない状態）→ 場所（拠点違い）→ 工程の順番。
-JUUYOUDO = ["FUGOUKAKU", "HORYUU_CHUU", "YUSOU_CHUU", "LOT_SHIYOU_FUKA", "BUZAI_SHIYOU_CHUU", "HIKIATE_ZUMI", "JISSHI_KYOTEN_CHIGAI", "SHOZAI_CHIGAI",
+JUUYOUDO = ["FUGOUKAKU", "HORYUU_CHUU", "KIGEN_GIRE", "YUSOU_CHUU", "LOT_SHIYOU_FUKA", "BUZAI_SHIYOU_CHUU", "HIKIATE_ZUMI", "JISSHI_KYOTEN_CHIGAI", "SHOZAI_CHIGAI",
             "HOUJINKAN_STEP", "KOUTEI_MIKANRYOU", "KOUTEI_SUBETE_KANRYOU"]
 
 

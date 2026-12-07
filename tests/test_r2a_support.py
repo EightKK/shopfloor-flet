@@ -47,7 +47,7 @@ async def test_zaiko_lot_meisai(db):
     wip = await zaiko.zaiko_lot_meisai(db, kyoten_cd="JP1", butsuri_joutai_kbn="WIP")
     r = next(x for x in wip if x["genpinhyo_no"] == "JP1-0004821802")
     assert (r["step_no"], r["koutei_mei"]) == (20, "前処理") and r["tairyuu"] is not None
-    assert isinstance(r["keika_nissuu_touroku"], int) and r["kikan"].endswith(("日", "日超"))
+    assert isinstance(r["keika_nissuu_seizou"], int) and r["kikan"].endswith(("日", "日超"))
     # 滞留一覧に出るロットは明細でも chouka
     tai = {t["genpinhyo_no"] for t in await zaiko.tairyuu_ichiran(db)}
     allw = await zaiko.zaiko_lot_meisai(db, butsuri_joutai_kbn="WIP")
