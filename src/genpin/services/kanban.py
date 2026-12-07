@@ -1,20 +1,20 @@
 """かんばん（後補充）：設定の登録・変更・廃止、一覧・詳細（仕掛・在庫・補充待ちの枚数）、現品票発行の確かめ、在庫切れ。
 
 - 生産指示かんばん（仕掛けかんばん）だけを扱う。現品票1枚＝かんばん1枚とみなす。工程間・拠点間の引取りかんばん、仕入先かんばんは
-  範囲外。納期は持たない（DESIGN_NOTES 205）。
+  範囲外。納期は持たない（DESIGN_NOTES 190）。
 - 設定（M_KANBAN）＝拠点（作って置く拠点）×対象品目（作って置く品目＝製品BOP の対象品目）ごとの枚数・収容数（在庫1枚あたりの
   数量。対象品目の基準単位）・発行数量（1枚で現品票を発行する数量。発行する品目の基準単位）・発行する品目（最初のステップの
   品目が複数のとき）。製品BOP の版は持たず、発行の時点で対象品目の承認済の版のうち、適用開始日が拠点の今日以前で最も新しい版
-  （同じ日なら版の大きい方）を使う。廃止は論理削除（DESIGN_NOTES 206）。
-- 数え方（表に持たず毎回ロットから。DESIGN_NOTES 207）：
+  （同じ日なら版の大きい方）を使う。廃止は論理削除（DESIGN_NOTES 191）。
+- 数え方（表に持たず毎回ロットから。DESIGN_NOTES 192）：
   仕掛の枚数＝その拠点にある、対象品目の製品BOP（どの版でも）で工程の残るロット（仕掛中・輸送中、工程状態が待ち・着手中、
   数量 > 0、不合格でない）のロット数。かんばんで発行したかは問わない。
   在庫の枚数＝その拠点にある対象品目の在庫ロット（物理状態＝在庫、不合格でない、使用期限が切れていない、基準単位）の数量の
-  合計 ÷ 収容数の切り上げ。期限切れは拠点の今日で判定する（使えない在庫なので補充の対象。DESIGN_NOTES 207）。
+  合計 ÷ 収容数の切り上げ。期限切れは拠点の今日で判定する（使えない在庫なので補充の対象。DESIGN_NOTES 192）。
   補充待ち＝max(0, 枚数 −（仕掛＋在庫）)。在庫切れ＝在庫の枚数が 0。
 - 発行（genpinhyo.hakkou の kanban_id）は、製品BOP・品目・拠点・数量が設定どおりで、同じトランザクションで数え直した
-  補充待ちが 1 以上のときだけ通す（DESIGN_NOTES 208）。
-判断は docs/DESIGN_NOTES.md 205〜。
+  補充待ちが 1 以上のときだけ通す（DESIGN_NOTES 193）。
+判断は docs/DESIGN_NOTES.md 190〜。
 """
 from __future__ import annotations
 
@@ -165,7 +165,7 @@ def _view(r: dict) -> dict:
 
 
 def _jun(r: dict):
-    """並び：在庫切れ → 補充待ちの割合の大きい順 → 品目（DESIGN_NOTES 209）。"""
+    """並び：在庫切れ → 補充待ちの割合の大きい順 → 品目（DESIGN_NOTES 194）。"""
     return (0 if r["zaiko_kire"] else 1, -(Decimal(r["hojuu_machi"]) / Decimal(int(r["maisuu"]))), r["itm_cd"], r["sub1"] or "",
             r["kyoten_cd"])
 
@@ -246,7 +246,7 @@ async def hojuu_machi_maisuu(db: Database, *, houjin_cd: str | None = None, kyot
 
 async def kire_bop_ids(db: Database, kyoten_id: int, kyou: str) -> set[int]:
     """この拠点の在庫切れのかんばんの対象品目を作る製品BOP（どの版でも）。工程実績入力の作業リストの並び・印に使う。
-    kyou は拠点の今日（使用期限の判定）。照会1回（ロット数・設定数によらない。DESIGN_NOTES 209）。
+    kyou は拠点の今日（使用期限の判定）。照会1回（ロット数・設定数によらない。DESIGN_NOTES 194）。
     在庫の枚数が 0 ⇔ 在庫の数量の合計が 0（切り上げのため）。"""
     return {x["seihin_bop_id"] for x in await db.query(
         f"""SELECT b.seihin_bop_id FROM M_KANBAN kb
@@ -264,7 +264,7 @@ async def kire_bop_ids(db: Database, kyoten_id: int, kyou: str) -> set[int]:
 async def hakkou_kenshou(db: Database, kanban_id: int, *, seihin_bop_id: int, hinmoku_id: int, kyoten_id: int,
                          suuryou: Decimal) -> dict:
     """かんばんで現品票を発行できるか。製品BOP（今日使う版）・発行する品目・拠点・数量が設定どおりで、補充待ちが 1 以上。
-    呼び出し側のトランザクションの中で数え直す（DESIGN_NOTES 208）。
+    呼び出し側のトランザクションの中で数え直す（DESIGN_NOTES 193）。
     戻り値: ichiran の行と同じ形。例外: MASTER_NASHI, KANBAN_BOP_NASHI, KANBAN_HAKKOU_HINMOKU, KANBAN_FUICCHI, KANBAN_HOJUU_NASHI"""
     r = await _kanban(db, kanban_id)
     if r["hakkou_dekinai"]:

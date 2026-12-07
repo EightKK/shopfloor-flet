@@ -18,7 +18,8 @@ from decimal import Decimal, InvalidOperation
 
 from genpin.db.base import D, Database, DatabaseError, insert, one, pk_column, update
 from genpin.docs_data.tables import TABLES as _TABLES
-from . import genka
+from genpin.schema.codes import label
+from . import genka, souchi
 from .errors import GyoumuError
 from .torikomi import write_csv
 
@@ -372,6 +373,11 @@ async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int 
             vals[k] = _conv(cols[k], v)
     if table in ("M_SEIHIN_BOP", "M_KOUTEI_GROUP"):   # 状態は承認（han_shounin）でだけ変える
         vals["joutai_kbn"] = row["joutai_kbn"] if row else "DRAFT"
+    if table == "M_SOUCHI" and row is not None:       # 稼働状態は設備の画面でだけ変える（履歴と食い違わせない。DESIGN_NOTES 180）
+        if vals.get("kadou_joutai_kbn") not in (None, row["kadou_joutai_kbn"]):
+            raise GyoumuError("SOUCHI_JOUTAI_HOSHU_FUKA", souchi_cd=row["souchi_cd"],
+                              joutai=label("KADOU_JOUTAI_KBN", row["kadou_joutai_kbn"]))
+        vals["kadou_joutai_kbn"] = row["kadou_joutai_kbn"]
     merged = {**{c: (row or {}).get(c) for c in cols}, **vals}
     for c in meta["columns"]:
         if c["required"] and merged.get(c["col"]) is None:
@@ -387,7 +393,10 @@ async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int 
     try:
         async with db.transaction():
             if row is None:
-                return await insert(db, table, {k: v for k, v in vals.items() if v is not None}, user, shori)
+                rid = await insert(db, table, {k: v for k, v in vals.items() if v is not None}, user, shori)
+                if table == "M_SOUCHI":                # 装置状態履歴の最初の行（DESIGN_NOTES 180）
+                    await souchi.hajime(db, user, shori, rid)
+                return rid
             await update(db, table, row[meta["pk"]], vals, user, shori)
             return row[meta["pk"]]
     except DatabaseError as ex:
@@ -420,6 +429,8 @@ async def hoshu_sakujo(db: Database, user: str, table: str, row_id: int) -> dict
         ref = f"{table}.{meta['pk'].upper()}"
         found = []
         for t in _T.values():
+            if t["phys"] == "T_SOUCHI_JOUTAI_RIREKI":   # 装置の状態履歴は装置と一緒に消す（DESIGN_NOTES 180）
+                continue
             for c in t["columns"]:
                 if c["ref"] == ref:
                     n = await one(db, f"SELECT count(*)::int AS n FROM {t['phys']} WHERE {c['phys']} = $1 AND sakujo_flg = 0",
@@ -429,6 +440,10 @@ async def hoshu_sakujo(db: Database, user: str, table: str, row_id: int) -> dict
         if found:
             raise GyoumuError("HOSHU_SANSHOU_ARI", taishou=meta["jp"],
                               sanshou="、".join(f"{jp} {n}件" for jp, n in found[:5]))
+        if table == "M_SOUCHI":
+            for r in await db.query("SELECT souchi_joutai_rireki_id FROM T_SOUCHI_JOUTAI_RIREKI WHERE souchi_id = $1 "
+                                    "AND sakujo_flg = 0", [int(row_id)]):
+                await update(db, "T_SOUCHI_JOUTAI_RIREKI", r["souchi_joutai_rireki_id"], {"sakujo_flg": 1}, user, S_SAKUJO)
         await update(db, table, int(row_id), {"sakujo_flg": 1}, user, S_SAKUJO)
     return {"id": int(row_id)}
 

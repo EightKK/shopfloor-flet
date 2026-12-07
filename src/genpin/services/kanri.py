@@ -291,10 +291,11 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
       NOUKI_OKURE 納期遅れ（納期を過ぎて残数のある受注の行）／HIKIATE_FUSOKU 引当不足（条件 {"nissuu": N}：納期まで N 日以内
       〈過ぎたものも〉で引当待ちのある行。既定 3）／HIKIATE_KAIJO 引当の自動解除（自動で外れた引当があり、まだ引当待ちのある行）。
       受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定／SEIZOU_OKURE 製造指示の遅れ（未完了の製造指示のうち、
-      納期遅れ・遅れ見込み・着手遅れのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166・204）／
+      納期遅れ・遅れ見込み・着手遅れのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166・189）／
       KIGEN_GIRE 使用期限切れ（期限を過ぎて数量の残るロット）／KIGEN_MAJIKA 使用期限間近（条件 {"nissuu": N}：N 日以内に
       期限が来るロット。既定 30。どちらも zaiko.kigen_ichiran と同じ判定。DESIGN_NOTES 174）／
-      KANBAN_KIRE かんばんの在庫切れ（在庫の枚数が 0 のかんばん。kanban.ichiran と同じ数え方。DESIGN_NOTES 209）
+      SOUCHI_TEISHI 装置の長い停止（条件 {"jikan": N}：停止〈保全中は除く〉が N 時間を超えて続いている装置。既定 2。DESIGN_NOTES 183）／
+      KANBAN_KIRE かんばんの在庫切れ（在庫の枚数が 0 のかんばん。kanban.ichiran と同じ数え方。DESIGN_NOTES 194）
     戻り値: [{'alert_rule_cd','taishou_kbn','taishou_mei','tsuuchisaki','houjin_cd','kensuu','items': [文字列]}]
     """
     from . import zaiko
@@ -357,6 +358,12 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
                 hin = f"{x['itm_cd']} {x['sub1']}" if x["sub1"] else x["itm_cd"]
                 nokori = f"{-x['nokori_nissuu']}日超過" if x["nokori_nissuu"] < 0 else f"あと{x['nokori_nissuu']}日"
                 items.append(f"{x['genpinhyo_no']}　{hin}　{x['kyoten_cd']}　期限 {x['shiyou_kigen_bi']}（{nokori}）")
+        elif kbn == "SOUCHI_TEISHI":
+            from . import souchi
+            for x in await souchi.teishi_nagai(db, r["houjin_cd"], jouken.get("jikan", 2)):
+                riyuu = label("TEISHI_RIYUU_KBN", x["teishi_riyuu_kbn"]) if x["teishi_riyuu_kbn"] else "理由なし"
+                items.append(f"{x['kyoten_cd']} {x['souchi_cd']}　{x['souchi_mei'] or ''}　{riyuu}"
+                             f"　{x['keika_fun'] // 60}時間{x['keika_fun'] % 60}分停止")
         elif kbn == "KANBAN_KIRE":
             from . import kanban
             for x in await kanban.ichiran(db, houjin_cd=r["houjin_cd"]):

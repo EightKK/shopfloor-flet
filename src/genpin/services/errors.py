@@ -193,7 +193,7 @@ MESSAGES: dict[str, dict] = {
     "SEIZOU_SHIJI_FUICCHI": {"text": "製造指示 {seizou_shiji_no} と{koumoku}が違います（指示：{shiji}、指定：{shitei}）。"},
     "SEIZOU_SUURYOU_KAGEN": {"text": "指示数量を {suuryou} にできません。着手分（発行・引継ぎ）の {chakushu} より少なくできません。"},
     "SEIZOU_TORIKESHI_FUKA": {"text": "製造指示 {seizou_shiji_no} はロットを充てた（発行・引継ぎ）ため取り消せません。残りを止めるときは打切りにしてください。"},
-    # 引継ぎで製造指示を選ぶ（DESIGN_NOTES 203）
+    # 引継ぎで製造指示を選ぶ（DESIGN_NOTES 188）
     "SEIZOU_HIKITSUGI_CHOUKA": {"text": "製造指示 {seizou_shiji_no} の残り（指示数量 − 着手分）は {nokori} {tani} で、{genpinhyo_no} の "
                                         "{suuryou} {tani} を充てると作りすぎになります。ロットを分割するか、指示数量を変えてください。"},
     "SEIZOU_RIYUU_NASHI": {"text": "打切りの理由を入れてください。"},
@@ -206,6 +206,12 @@ MESSAGES: dict[str, dict] = {
                             "level": "WARN"},
     "SEIZOU_HAKKOU_OKURE": {"text": "着手期限 {kigen_bi}（納期 {nouki_bi} − 標準LT {lt} 日）を過ぎて、未着手が {mi_chakushu} 残っています。",
                             "level": "WARN"},
+    # ---- 設備：装置の状態（services/souchi.py。DESIGN_NOTES 178〜） ----
+    "SOUCHI_JOUTAI_FUSEI": {"text": "装置の状態 {joutai} は選べません。"},
+    "SOUCHI_RIYUU_HITSUYOU": {"text": "{joutai}にする理由を選んでください。"},
+    "SOUCHI_JOUTAI_ONAJI": {"text": "{souchi_cd} はすでに{joutai}です。"},
+    "SOUCHI_JOUTAI_HOSHU_FUKA": {"text": "{souchi_cd} の稼働状態はマスタ保守では変えられません（今は{joutai}）。設備の画面で変えてください。"},
+    "SOUCHI_KIKAN_FUSEI": {"text": "集計の期間が正しくありません。開始を終了より前にしてください。"},
     # ---- 製造日・使用期限・出荷前検査（DESIGN_NOTES 169〜） ----
     "KIGEN_GIRE": {"text": "ロット {genpinhyo_no} は使用期限（{kigen}）を過ぎています。"
                            "品質管理に使用期限の見直しか処置（廃棄など）を頼んでください。"},
@@ -216,7 +222,7 @@ MESSAGES: dict[str, dict] = {
     "SHUKKA_KENSA_MI": {"text": "ロット {genpinhyo_no} は出荷前検査が済んでいません（品質：{hinshitsu}）。"
                                 "品質・訂正で検査結果（合格・条件付き）を記録してから顧客へ出荷してください。"},
     "KOKYAKU_SHUKKA_ZAIKO_NOMI": {"text": "ロット {genpinhyo_no} は{joutai}です。顧客へは工程を終えた在庫だけを出荷できます。"},
-    # ---- かんばん（services/kanban.py。DESIGN_NOTES 205〜） ----
+    # ---- かんばん（services/kanban.py。DESIGN_NOTES 190〜） ----
     "KANBAN_HOJUU_NASHI": {"text": "{hin}（{kyoten_cd}）のかんばんに補充待ちがありません（枚数 {maisuu}、仕掛 {shikakari}、在庫 {zaiko}）。"},
     "KANBAN_FUICCHI": {"text": "{hin}（{kyoten_cd}）のかんばんと{koumoku}が違います（設定：{settei}、指定：{shitei}）。"},
     "KANBAN_SHIJI_DOUJI": {"text": "かんばんと製造指示は同時に指定できません。どちらか一方で発行してください。"},

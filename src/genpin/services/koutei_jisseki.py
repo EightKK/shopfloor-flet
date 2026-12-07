@@ -18,7 +18,7 @@ from ._common import (LOT_SELECT, add_rireki, add_ukeharai, buzai_shiyou_chuu, c
 from .errors import GyoumuError, juuyou_jun
 from . import _hikiate as H
 from .lot_henkan import add_input, add_output, bunkatsu_core, create_henkan
-from . import seizou_shiji
+from . import seizou_shiji, souchi
 
 S_KAISHI = "KOUTEI_JISSEKI.KAISHI"
 S_SAGYOUSHA = "KOUTEI_JISSEKI.SAGYOUSHA_TSUIKA"
@@ -334,7 +334,8 @@ async def _jisseki_view(db: Database, j: dict) -> dict:
             "sagyousha": [{"sagyousha_cd": w["sagyousha_cd"], "sagyousha_mei": w["sagyousha_mei"],
                            "tsuika_nichiji": w["tsuika_nichiji"], "kousuu_fun": w["kousuu_fun"]}
                           for w in await _jisseki_workers(db, j["koutei_jisseki_id"])],
-            "souchi": [{"souchi_cd": s["souchi_cd"], "souchi_mei": s["souchi_mei"], "kadou_jikan_fun": s["kadou_jikan_fun"]}
+            "souchi": [{"souchi_cd": s["souchi_cd"], "souchi_mei": s["souchi_mei"], "kadou_jikan_fun": s["kadou_jikan_fun"],
+                        "kadou_joutai_kbn": s["kadou_joutai_kbn"]}
                        for s in await _jisseki_devices(db, j["koutei_jisseki_id"])],
             "kukan": kukan, "keika_fun": int(keika)}
 
@@ -349,7 +350,7 @@ async def sagyou_list(db: Database, kyoten_cd: str, koutei_cds: list[str] | None
     着手できる: 所在＝この拠点、仕掛中、工程状態＝待ち、保留なし、不合格でない、現在ステップの実施拠点＝この拠点、
               法人間移動のステップ（INTERCO）でない（法人間の出荷で終える）
     並び: 製造指示の優先度（急ぎ → 通常と指示なし → 低）、納期の早い順（納期なしは後）、現品票番号（DESIGN_NOTES 166）。
-          在庫切れのかんばんの対象品目を作るロットは急ぎと同じ順位にする（DESIGN_NOTES 209）
+          在庫切れのかんばんの対象品目を作るロットは急ぎと同じ順位にする（DESIGN_NOTES 194）
     戻り値: {'chakushu_dekiru': [行], 'sagyouchuu': [行]}
       行 = {'lot_id','genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani','step_no','koutei_cd','koutei_mei',
             'joutai'（'開始待ち'/'リワーク'/'作業中'/'中断'）,'machi_fun'（現在ステップに着いてからの分）,
@@ -836,8 +837,10 @@ async def _buzai_kanryou_kenshou(db: Database, j: dict) -> None:
 
 async def chuudan(db: Database, user: str, koutei_jisseki_id: int, chuudan_riyuu_cd: str) -> dict:
     """中断：作業中の区間を中断理由つきで閉じ、工程実績を中断にする（ロットは着手中のまま）。
+    理由が装置異常なら、使っている装置（稼働のもの）を停止（理由＝故障）にし、装置状態履歴にこの工程実績を結ぶ。同じ装置で作業中の
+    ほかの工程実績も中断になる（souchi.chuudan_teishi。DESIGN_NOTES 179）。
 
-    戻り値: _jisseki_view の dict
+    戻り値: _jisseki_view の dict ＋ 'souchi_teishi': [停止にした装置コード]
     例外: CHUUDAN_RIYUU_HITSUYOU、JISSEKI_JOUTAI
     """
     if not chuudan_riyuu_cd or chuudan_riyuu_cd not in [c for c, _j, _e in CODES["CHUUDAN_RIYUU_CD"]]:
@@ -845,30 +848,31 @@ async def chuudan(db: Database, user: str, koutei_jisseki_id: int, chuudan_riyuu
     async with db.transaction():
         j = await _jisseki(db, koutei_jisseki_id)
         _require(j, ("STARTED",))
-        await _close_kukan(db, user, S_CHUUDAN, koutei_jisseki_id, utcnow(), chuudan_riyuu_cd)
+        now = utcnow()
+        await _close_kukan(db, user, S_CHUUDAN, koutei_jisseki_id, now, chuudan_riyuu_cd)
         await update(db, "T_KOUTEI_JISSEKI", koutei_jisseki_id, {"joutai_kbn": "PAUSED"}, user, S_CHUUDAN)
-        return await _jisseki_view(db, await _jisseki(db, koutei_jisseki_id))
+        teishi = await souchi.chuudan_teishi(db, user, S_CHUUDAN, koutei_jisseki_id, chuudan_riyuu_cd, now)
+        return {**await _jisseki_view(db, await _jisseki(db, koutei_jisseki_id)), "souchi_teishi": teishi}
 
 
 async def saikai(db: Database, user: str, koutei_jisseki_id: int) -> dict:
     """再開：保留（対象ロットのすべて。一緒に加工する対象を含む）と装置（稼働状態）を再検証し、新しい区間を始めて
-    工程実績を着手に戻す。
+    工程実績を着手に戻す。装置がこの工程実績の中断（装置異常）で止めた停止のままなら、稼働に戻してから再開する。別の停止・
+    保全中・廃止なら SOUCHI_KADOU_FUKA（souchi.saikai_fukki。DESIGN_NOTES 179）。
 
-    戻り値: _jisseki_view の dict
+    戻り値: _jisseki_view の dict ＋ 'souchi_fukki': [稼働に戻した装置コード]
     例外: HORYUU_CHUU・KIGEN_GIRE（文言の頭に対象ロットの現品票番号）、SOUCHI_KADOU_FUKA、JISSEKI_JOUTAI
     """
     async with db.transaction():
         j = await _jisseki(db, koutei_jisseki_id)
         _require(j, ("PAUSED",))
         await _taishou_horyuu_kenshou(db, koutei_jisseki_id)
-        for d in await _jisseki_devices(db, koutei_jisseki_id):
-            if d["kadou_joutai_kbn"] != "RUN":
-                raise GyoumuError("SOUCHI_KADOU_FUKA", souchi_cd=d["souchi_cd"],
-                                  kadou_joutai=label("KADOU_JOUTAI_KBN", d["kadou_joutai_kbn"]))
-        await insert(db, "T_KOUTEI_JISSEKI_KUKAN", {"koutei_jisseki_id": koutei_jisseki_id, "kaishi_nichiji": utcnow()},
+        now = utcnow()
+        fukki = await souchi.saikai_fukki(db, user, S_SAIKAI, koutei_jisseki_id, now)
+        await insert(db, "T_KOUTEI_JISSEKI_KUKAN", {"koutei_jisseki_id": koutei_jisseki_id, "kaishi_nichiji": now},
                      user, S_SAIKAI)
         await update(db, "T_KOUTEI_JISSEKI", koutei_jisseki_id, {"joutai_kbn": "STARTED"}, user, S_SAIKAI)
-        return await _jisseki_view(db, await _jisseki(db, koutei_jisseki_id))
+        return {**await _jisseki_view(db, await _jisseki(db, koutei_jisseki_id)), "souchi_fukki": fukki}
 
 
 async def furyou_touroku(db: Database, user: str, koutei_jisseki_id: int, furyou: dict) -> dict:
@@ -1344,7 +1348,7 @@ async def _hikitsugi_info_many(db: Database, lots: list[dict], *, shiji: bool = 
     """ロットごとの引継ぎの情報 {lot_id: {'joutai','moto','moto_seihin_bop_id','kouho'}}（joutai が None のロットは入れない）。
     照会はロット数によらずまとめて行う。候補＝ロットの所有法人の承認済の製品BOP のうち、最初のステップの投入品目に
     ロットの品目があるもの。引き継ぐ元の製品BOP と同じ対象品目の製品BOP（同じ製品の別の版）は除く。
-    shiji＝候補ごとに選べる製造指示（_shiji_kouho）を添える（DESIGN_NOTES 203）。"""
+    shiji＝候補ごとに選べる製造指示（_shiji_kouho）を添える（DESIGN_NOTES 188）。"""
     rireki = await _hikitsugi_rireki(db, [lt["lot_id"] for lt in lots])
     st = {}
     for lt in lots:
@@ -1387,7 +1391,7 @@ async def _hikitsugi_info_many(db: Database, lots: list[dict], *, shiji: bool = 
 async def _shiji_kouho(db: Database, st: dict, out: dict) -> None:
     """引継ぎの候補（out の 'kouho'）ごとに、選べる製造指示を添える：製品BOP が候補と同じ、指示の品目・単位がロットと同じ、
     製造拠点がロットの所在拠点と同じ未完了の指示（優先度→納期→番号）。'shiji_kitei'＝最初に選んでおく指示（残りが足りる先頭。
-    引き継いだ直後のロットは今の指示）。引き継いだ直後のロットの今の指示は、そのロットの分を残りに戻して数える（DESIGN_NOTES 203）。
+    引き継いだ直後のロットは今の指示）。引き継いだ直後のロットの今の指示は、そのロットの分を残りに戻して数える（DESIGN_NOTES 188）。
       'shiji': [{'seizou_shiji_no','nouki_bi','yuusendo_kbn','shiji_suuryou','chakushu_suu','nokori','tani','tariru','genzai'}]"""
     bops = {c["seihin_bop_id"] for v in out.values() for c in v["kouho"]}
     kyotens = {st[lid][0]["shozai_kyoten_id"] for lid in out}
@@ -1459,7 +1463,7 @@ async def hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: i
     """ロットを次の製品BOP に引き継ぐ（選び直しも同じ）。同じロット・同じ現品票番号のまま、製品BOP を付け替えて
     その最初のステップの待ちにする。
 
-    製造指示（DESIGN_NOTES 201・203）：ロットは前の指示から外れる（前の指示は T_LOT.MAE_SEIZOU_SHIJI_ID に残し、取消で戻す）。
+    製造指示（DESIGN_NOTES 186・188）：ロットは前の指示から外れる（前の指示は T_LOT.MAE_SEIZOU_SHIJI_ID に残し、取消で戻す）。
     seizou_shiji_no を指定すると、ロットをその指示に付け替え、ロットの数量を指示の着手分に数える（製造指示充当＝引継ぎ）。
     指示は候補の 'shiji' にあるもの（未完了・製品BOP・品目・製造拠点＝所在拠点・単位が同じ）で、着手分＋ロットの数量が
     指示数量以下であること。None は指示なしで引き継ぐ。引き継いだ直後のロットを同じ製品で呼ぶと指示だけを選び直す。
@@ -1513,7 +1517,7 @@ async def hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: i
         if shiji:
             await seizou_shiji.juutou(db, user, S_HIKITSUGI, shiji=shiji, lot=lot, kbn="HIKITSUGI",
                                       suuryou=lot["genzai_suuryou"], now=now)
-        # 外した指示・付けた指示の完了を見直す（中間品の指示は在庫になった時点で完了のまま。DESIGN_NOTES 201）
+        # 外した指示・付けた指示の完了を見直す（中間品の指示は在庫になった時点で完了のまま。DESIGN_NOTES 186）
         await seizou_shiji.joutai_minaoshi(db, user, seizou_shiji_ids=[ima, mae, shiji["seizou_shiji_id"] if shiji else None])
         lot = await get_lot(db, lot_id=lot["lot_id"])
     return {"lot": lot_summary(lot), "hikitsugi": {**c, "genzai": True}, "seizou_shiji_no": lot["seizou_shiji_no"]}
@@ -1521,7 +1525,7 @@ async def hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: i
 
 async def hikitsugi_torikeshi(db: Database, user: str, genpinhyo_no: str) -> dict:
     """引き継いだ直後のロットを、次の製品が未定の状態（引き継ぐ元の製品BOP の最後のステップを終えた在庫）に戻す。
-    製造指示は引継ぎ前の指示に戻し、引継ぎで充てた分（製造指示充当）を取り消す（DESIGN_NOTES 203）。
+    製造指示は引継ぎ前の指示に戻し、引継ぎで充てた分（製造指示充当）を取り消す（DESIGN_NOTES 188）。
 
     記録: T_LOT（元の製品BOP・使用箇所・ステップ、工程状態＝完了、物理状態＝在庫、製造指示）、T_LOT_KOUTEI_RIREKI（取消による戻り）、
           T_SEIZOU_SHIJI_JUUTOU（論理削除）

@@ -20,6 +20,11 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
                          ("GROUP", "グループ会社", "Group company"), ("CUSTOMER", "顧客", "Customer")],
     "KADOU_JOUTAI_KBN": [("RUN", "稼働", "Running"), ("STOP", "停止", "Stopped"),
                          ("MAINT", "保全中", "Under maintenance"), ("RETIRED", "廃止", "Retired")],
+    # 装置を止めた・保全にした理由（T_SOUCHI_JOUTAI_RIREKI.TEISHI_RIYUU_KBN。DESIGN_NOTES 178〜）。工程実績の中断理由との
+    # 対応は TEISHI_TO_CHUUDAN
+    "TEISHI_RIYUU_KBN": [("KOSHOU", "故障", "Breakdown"), ("DANDORI", "段取り・調整", "Setup / adjustment"),
+                         ("ZAIRYOU_MACHI", "材料待ち", "Waiting for material"), ("HINSHITSU", "品質の確認", "Quality check"),
+                         ("TEIKI_HOZEN", "定期保全", "Planned maintenance"), ("SONOTA", "その他", "Other")],
     "HINMOKU_KBN": [("RAW", "原材料", "Raw material"), ("MID", "中間品", "Intermediate"), ("FG", "製品", "Finished good")],
     "LOT_KANRI_KBN": [("REQ", "要", "Required"), ("NONE", "不要", "Not required")],
     "KOUTEI_KBN": [("PROC", "加工", "Processing"), ("ASSY", "組立", "Assembly"), ("SORT", "選別", "Sorting"),
@@ -98,7 +103,7 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
     "T_SEIZOU_SHIJI.JOUTAI_KBN": [("OPEN", "未完了", "Open"), ("DONE", "完了", "Done"), ("CLOSED", "打切り", "Closed"),
                                   ("CANCELLED", "取消", "Cancelled")],
     "YUUSENDO_KBN": [("HIGH", "急ぎ", "Urgent"), ("NORMAL", "通常", "Normal"), ("LOW", "低", "Low")],
-    # 製造指示充当の区分（発行・引継ぎ。DESIGN_NOTES 202）
+    # 製造指示充当の区分（発行・引継ぎ。DESIGN_NOTES 187）
     "T_SEIZOU_SHIJI_JUUTOU.JUUTOU_KBN": [("HAKKOU", "発行", "Issue"), ("HIKITSUGI", "引継ぎ", "Hand over")],
     "HEN_KBN": [("HENKAN", "変換", "Transaction"), ("INTERCO", "法人間", "Intercompany"), ("PAID_SUPPLY", "有償支給", "Paid supply")],
     # ---- 共通 ----
@@ -116,6 +121,7 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
                                  ("SEIZOU_OKURE", "製造指示の遅れ", "Late manufacturing order"),
                                  ("KIGEN_GIRE", "使用期限切れ", "Expired lot"),
                                  ("KIGEN_MAJIKA", "使用期限間近", "Lot expiring soon"),
+                                 ("SOUCHI_TEISHI", "装置の長い停止", "Long equipment stop"),
                                  ("KANBAN_KIRE", "かんばんの在庫切れ", "Kanban stock-out")],
     # ---- 区分列ではないがコードマスタで持つもの（CHECK 制約は掛けない） ----
     # 受注・受注明細の進み具合（services/juchu.py が数量から決める表示用の状態。DESIGN_NOTES 122）
@@ -124,7 +130,7 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
                         ("BUNNOU", "分納中", "Partly shipped"), ("KANRYOU", "完了", "Done"),
                         ("UCHIKIRI", "打ち切り", "Closed"), ("TORIKESHI", "取消", "Cancelled")],
     # 製造指示の進み具合（services/seizou_shiji.py がロットから決める表示用の状態。DESIGN_NOTES 163）
-    # 発行・引継ぎを合わせた「着手」で数える（コードは変えず表示名を改めた。DESIGN_NOTES 204）
+    # 発行・引継ぎを合わせた「着手」で数える（コードは変えず表示名を改めた。DESIGN_NOTES 189）
     "SEIZOU_SHINCHOKU": [("MI_HAKKOU", "未着手", "Not started"), ("ICHIBU", "一部着手", "Partly started"),
                          ("SHIKAKARI", "仕掛中", "In process"), ("KANRYOU", "完了", "Done"),
                          ("UCHIKIRI", "打切り", "Closed"), ("TORIKESHI", "取消", "Cancelled")],
@@ -204,7 +210,15 @@ COLUMN_CODES: dict[tuple[str, str], str] = {
     ("T_SEIZOU_SHIJI", "JOUTAI_KBN"): "T_SEIZOU_SHIJI.JOUTAI_KBN",
     ("T_SEIZOU_SHIJI", "YUUSENDO_KBN"): "YUUSENDO_KBN",
     ("T_SEIZOU_SHIJI_JUUTOU", "JUUTOU_KBN"): "T_SEIZOU_SHIJI_JUUTOU.JUUTOU_KBN",
+    ("T_SOUCHI_JOUTAI_RIREKI", "KADOU_JOUTAI_KBN"): "KADOU_JOUTAI_KBN",
+    ("T_SOUCHI_JOUTAI_RIREKI", "TEISHI_RIYUU_KBN"): "TEISHI_RIYUU_KBN",
 }
+
+# 装置の停止理由 ↔ 工程実績の中断理由（DESIGN_NOTES 179）。中断理由「装置異常」で中断すると装置を「故障」で止める。
+# 装置を止めて作業中の工程実績を中断にするときは、停止理由をこの表で中断理由にする（休憩は装置の停止理由に無い）。
+TEISHI_TO_CHUUDAN: dict[str, str] = {"KOSHOU": "SOUCHI_IJOU", "DANDORI": "DANDORI", "ZAIRYOU_MACHI": "BUZAI_MACHI",
+                                     "HINSHITSU": "HINSHITSU_KAKUNIN", "TEIKI_HOZEN": "SONOTA", "SONOTA": "SONOTA"}
+CHUUDAN_SOUCHI_IJOU = "SOUCHI_IJOU"
 
 # 変換種別ごとに選べる理由（HENKAN_RIYUU_KBN）。ここに無い種別（加工・組立・選別）は理由を持たない（NULL）。
 HENKAN_RIYUU_BY_SHUBETSU: dict[str, list[str]] = {

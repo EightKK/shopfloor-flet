@@ -409,6 +409,11 @@ class Hoshu:
             if c["col"] == "joutai_kbn" and self.table in ("M_SEIHIN_BOP", "M_KOUTEI_GROUP"):
                 lab = c["jp"] + "（承認で変わる）"
                 ctl = C.badge(f["labels"].get(c["col"]) or "作成中", "primary", size=T.FS_BODY)
+            elif c["col"] == "kadou_joutai_kbn" and self.table == "M_SOUCHI" and f["id"] is not None:
+                # 登録した装置の状態は設備の画面で変える（停止の理由・履歴を残す。DESIGN_NOTES 180）
+                lab = c["jp"] + "（設備の画面で変える）"
+                ctl = C.badge(f["labels"].get(c["col"]) or "", "warn" if f["vals"].get(c["col"]) == "STOP" else "neutral",
+                              size=T.FS_BODY)
             elif c["kind"] in ("ref", "code"):
                 shown = f["labels"].get(c["col"]) or "選ぶ"
                 ctl = C.button(shown, (lambda cc=c: self.choose(cc)), selected=bool(f["vals"].get(c["col"])),

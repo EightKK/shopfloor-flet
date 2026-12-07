@@ -9,9 +9,9 @@
 - "result"  登録結果と行き先：新しい現品票ごとの行き先、移動が必要の表示、候補が複数なら選択
             製品BOP の工程がすべて終わったロットは、次に作る製品（次の製品BOP）を選ぶ（選ぶまで在庫。DESIGN_NOTES 93）。
             候補ごとに充てる製造指示を選べる（既定は優先度→納期で残りが足りる先頭。「指示なし」にもできる。パラメータ
-            shiji で開くとその指示を選んでおく。DESIGN_NOTES 203）
+            shiji で開くとその指示を選んでおく。DESIGN_NOTES 188）
 
-作業リストでは、在庫切れのかんばんの対象品目を作るロットを急ぎと同じ順位にし、「在庫切れ」の小札を付ける（DESIGN_NOTES 209）。
+作業リストでは、在庫切れのかんばんの対象品目を作るロットを急ぎと同じ順位にし、「在庫切れ」の小札を付ける（DESIGN_NOTES 194）。
 
 スキャン欄に読んだ値の振り分け：現品票番号の形（英数字-10桁）ならロットか部材、作業者コードなら作業者の追加、それ以外は装置。
 """
@@ -60,15 +60,21 @@ def _hin(row: dict) -> str:
     return f"{row.get('itm_cd') or ''} {row.get('sub1') or ''}".strip()
 
 
+def _souchi_hyouji(souchi: list[dict]) -> str:
+    """使う装置の表示。稼働以外は状態を添える（中断（装置異常）で止めた装置など。DESIGN_NOTES 179）。"""
+    return "、".join(s["souchi_cd"] + (f"（{label('KADOU_JOUTAI_KBN', s['kadou_joutai_kbn'])}）"
+                                      if s.get("kadou_joutai_kbn") not in (None, "RUN") else "") for s in souchi)
+
+
 def _isogi_badges(r: dict) -> list[ft.Control]:
-    """急ぎ（製造指示の優先度）と在庫切れ（かんばん。橙）の小札（DESIGN_NOTES 166・209）。"""
+    """急ぎ（製造指示の優先度）と在庫切れ（かんばん。橙）の小札（DESIGN_NOTES 166・194）。"""
     return (([C.badge("急ぎ", "primary")] if r.get("yuusendo_kbn") == "HIGH" else [])
             + ([C.badge("在庫切れ", "warn")] if r.get("zaiko_kire") else []))
 
 
 def _joutai_cell(r: dict) -> ft.Control:
     """作業リストの「状態・納期」：状態の下に製造指示の納期（過ぎていれば橙の太字）と「急ぎ」・「在庫切れ」の小札
-    （DESIGN_NOTES 166・209）。指示もかんばんもなければ状態だけ（960px 幅でも工程名を詰めないよう、納期は別の列にしない）。"""
+    （DESIGN_NOTES 166・194）。指示もかんばんもなければ状態だけ（960px 幅でも工程名を詰めないよう、納期は別の列にしない）。"""
     st = C.txt(r["joutai"], T.FS_BODY)
     if not r.get("nouki_bi") and not r.get("zaiko_kire"):
         return st
@@ -409,7 +415,7 @@ class Jisseki:
                                            + ("　急ぎ" if lot.get("seizou_yuusendo_kbn") == "HIGH" else "")))
         if y.get("souchi_hitsuyou") or (j and j.get("souchi")):
             if j and j.get("souchi"):
-                sv = "、".join(s["souchi_cd"] for s in j["souchi"])
+                sv = _souchi_hyouji(j["souchi"])
             elif self.souchi:
                 sv = self.souchi["souchi_cd"]
             else:
@@ -644,7 +650,7 @@ class Jisseki:
         ]
         if y.get("souchi_hitsuyou") or (j and j.get("souchi")):
             if j and j.get("souchi"):
-                sv = "、".join(s["souchi_cd"] for s in j["souchi"])
+                sv = _souchi_hyouji(j["souchi"])
             else:
                 sv = self.souchi["souchi_cd"] if self.souchi else "未スキャン"
             items.append(("装置", sv))
@@ -893,7 +899,9 @@ class Jisseki:
         async def go(code):
             r = await self.guarded(lambda: kj.chuudan(self.db, self.u["user_cd"], self.jid(), code))
             if r:
-                self.last = {"kind": "warn", "text": f"中断しました（{label('CHUUDAN_RIYUU_CD', code)}）"}
+                teishi = r.get("souchi_teishi")   # 装置異常なら装置も停止にした（DESIGN_NOTES 179）
+                self.last = {"kind": "warn", "text": f"中断しました（{label('CHUUDAN_RIYUU_CD', code)}）"
+                             + (f"　装置 {'、'.join(teishi)} を停止にしました" if teishi else "")}
                 await self.reload()
                 self.draw()
                 self.ctx.log("chuudan", code)
@@ -903,7 +911,8 @@ class Jisseki:
     async def saikai(self):
         r = await self.guarded(lambda: kj.saikai(self.db, self.u["user_cd"], self.jid()))
         if r:
-            self.last = {"kind": "ok", "text": "再開しました"}
+            fukki = r.get("souchi_fukki")
+            self.last = {"kind": "ok", "text": "再開しました" + (f"　装置 {'、'.join(fukki)} を稼働に戻しました" if fukki else "")}
             await self.reload()
             self.draw()
             self.ctx.log("saikai")

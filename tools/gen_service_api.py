@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-MODULES = ["genpinhyo", "koutei_jisseki", "hinshitsu", "lot_henkan", "zaiko", "ukeharai", "idou", "souko", "juchu", "seizou_shiji", "kanban", "genka", "genka_keisan", "hoshu", "kousei", "kanri", "kengen", "trace", "master", "torikomi"]
+MODULES = ["genpinhyo", "koutei_jisseki", "hinshitsu", "lot_henkan", "zaiko", "ukeharai", "idou", "souko", "juchu", "seizou_shiji", "souchi", "kanban", "genka", "genka_keisan", "hoshu", "kousei", "kanri", "kengen", "trace", "master", "torikomi"]
 
 HEADER = """# サービス API 一覧（画面から呼ぶ関数）
 

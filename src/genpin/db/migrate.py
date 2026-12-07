@@ -147,6 +147,18 @@ async def _seed_kigen(db: Database) -> None:
     await seed_kigen_master(db)
 
 
+async def _souchi_ikou(db: Database) -> None:
+    """装置状態履歴の表を足した DB に、装置ごとに今の稼働状態の最初の行（開始＝移行した時刻、理由なし）を作り、設備の権限と
+    装置の長い停止のアラート条件（ロール・法人A があれば）を入れる（DESIGN_NOTES 185）。"""
+    from genpin.db.base import utcnow
+    from genpin.schema.seed import seed_souchi_master
+    from genpin.services import souchi
+    now = utcnow()
+    for r in await db.query("SELECT souchi_id FROM M_SOUCHI WHERE sakujo_flg = 0 ORDER BY souchi_id"):
+        await souchi.hajime(db, "SYSTEM", "MIGRATE.SOUCHI", r["souchi_id"], now)
+    await seed_souchi_master(db)
+
+
 def _tz_hours_sql(col: str) -> str:
     """拠点のタイムゾーン（M_KYOTEN.TIMEZONE）を時間の差にする SQL の式（db.base._TZ_OFFSETS と同じ固定の差。無いものは 0＝UTC）。"""
     from .base import _TZ_OFFSETS
@@ -166,7 +178,7 @@ UPDATE T_LOT SET SEIZOU_BI = TOUROKU_NICHIJI::date WHERE SEIZOU_BI IS NULL;
 ALTER TABLE T_LOT ALTER COLUMN SEIZOU_BI SET NOT NULL;
 """
 async def _juutou_ikou(db: Database) -> None:
-    """製造指示充当の表を足した DB に、今の紐づけから発行の充当を作り、引継ぎで受け継いだ指示を外す（DESIGN_NOTES 202）。"""
+    """製造指示充当の表を足した DB に、今の紐づけから発行の充当を作り、引継ぎで受け継いだ指示を外す（DESIGN_NOTES 187）。"""
     from genpin.services.seizou_shiji import juutou_ikou
     await juutou_ikou(db)
 
@@ -178,7 +190,7 @@ async def _seed_kanban(db: Database) -> None:
 
 
 def _shinchoku_mei() -> str:
-    """製造指示の進み具合（SEIZOU_SHINCHOKU）の表示名を codes.py に合わせる SQL（DESIGN_NOTES 204）。"""
+    """製造指示の進み具合（SEIZOU_SHINCHOKU）の表示名を codes.py に合わせる SQL（DESIGN_NOTES 189）。"""
     from genpin.schema.codes import CODES
 
     def q(x: str) -> str:
@@ -342,12 +354,15 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
     # ロットの製造日・使用期限（DESIGN_NOTES 169〜）と使用期限の変更履歴（DESIGN_NOTES 173）
     ("t_lot", "seizou_bi", LOT_SEIZOU_BI_SQL),
     ("t_lot_kigen_rireki", "lot_kigen_rireki_id", schema_ddl("T_LOT_KIGEN_RIREKI"), _seed_kigen),
-    # 引継ぎで指示から外れる・製造指示充当（DESIGN_NOTES 201・202）。充当は今の紐づけから作り、前の版で引継ぎにより
-    # 指示を受け継いだロットは指示から外す。進み具合の表示名「未発行・一部発行」を「未着手・一部着手」に変える（204）
+    # 装置状態履歴（DESIGN_NOTES 178〜）。今の状態の最初の行（開始＝移行の時刻）、設備の権限、アラート条件を入れる
+    ("t_souchi_joutai_rireki", "souchi_joutai_rireki_id", schema_ddl("T_SOUCHI_JOUTAI_RIREKI") + code_sql("TEISHI_RIYUU_KBN"),
+     _souchi_ikou),
+    # 引継ぎで指示から外れる・製造指示充当（DESIGN_NOTES 186・187）。充当は今の紐づけから作り、前の版で引継ぎにより
+    # 指示を受け継いだロットは指示から外す。進み具合の表示名「未発行・一部発行」を「未着手・一部着手」に変える（189）
     ("t_lot", "mae_seizou_shiji_id", column_ddl("T_LOT", "MAE_SEIZOU_SHIJI_ID")),
     ("t_seizou_shiji_juutou", "seizou_shiji_juutou_id", schema_ddl("T_SEIZOU_SHIJI_JUUTOU")
      + code_sql("T_SEIZOU_SHIJI_JUUTOU.JUUTOU_KBN") + _SHINCHOKU_MEI, _juutou_ikou),
-    # かんばん（DESIGN_NOTES 205〜）。権限・アラート条件のサンプルを入れる（設定そのものは入れない）
+    # かんばん（DESIGN_NOTES 190〜）。権限・アラート条件のサンプルを入れる（設定そのものは入れない）
     ("m_kanban", "kanban_id", schema_ddl("M_KANBAN"), _seed_kanban),
 ]
 
@@ -369,7 +384,9 @@ WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = 'JISHOU_KBN' AN
     ("ck_m_alert_rule_1", "SEIZOU_OKURE", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
     # アラートの対象「使用期限切れ・使用期限間近」（DESIGN_NOTES 174）
     ("ck_m_alert_rule_1", "KIGEN_MAJIKA", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
-    # アラートの対象「かんばんの在庫切れ」（DESIGN_NOTES 209）
+    # アラートの対象「装置の長い停止」（DESIGN_NOTES 183）
+    ("ck_m_alert_rule_1", "SOUCHI_TEISHI", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
+    # アラートの対象「かんばんの在庫切れ」（DESIGN_NOTES 194）
     ("ck_m_alert_rule_1", "KANBAN_KIRE", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
 ]
 
