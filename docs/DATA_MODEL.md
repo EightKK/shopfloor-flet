@@ -591,6 +591,7 @@
 - YAKUWARI_KBN 区分
 - UK (KOUTEI_JISSEKI_ID, LOT_ID, YAKUWARI_KBN)
 - SUURYOU 数量
+- MAE_BUTSURI_JOUTAI_KBN 完了前の物理状態（任意。対象の行だけ。完了で入れ、完了の取消で戻す）
 
 ### T_KOUTEI_JISSEKI_FURYOU 工程実績不良
 

@@ -3,6 +3,8 @@
 201 完了の取消で無効にするロットを指す記録（普通の保留・検査結果・使用期限の変更履歴・棚卸の明細）を一緒に片付ける。
 202 後の作業で一緒に加工する対象に加えたロットの完了は取り消さない。
 203 リワークの復帰先の完了を取り消すと、戻り先・復帰先とリワークの不適合（処置決定）を完了の前に戻す。
+204 品目の変わる工程が復帰先でも、完了でリワークを終える（産出は受け継がない）。取消で戻る。
+205 完了の取消は対象ロットを完了の前の物理状態（在庫など）に戻す。
 """
 from datetime import timedelta
 from decimal import Decimal as D
@@ -202,6 +204,10 @@ async def test_rework_fukkisaki_torikeshi(db):
     ato = await _joutai(db, NG_NO)
     assert (ato["fukkisaki_koutei_group_step_id"], ato["modorisaki_koutei_group_step_id"]) == (None, None)
     assert [x[1:] for x in ato["futekigou"]] == [("REWORK", "CLOSED")]
+    ng = await db.query("SELECT l.modorisaki_koutei_group_step_id AS m, l.fukkisaki_koutei_group_step_id AS f FROM T_LOT_HENKAN h "
+                        "JOIN T_LOT_HENKAN_SHUTSURYOKU o ON o.lot_henkan_id = h.lot_henkan_id JOIN T_LOT l ON l.lot_id = o.lot_id "
+                        "WHERE h.koutei_jisseki_id = $1 AND o.shutsuryoku_kbn = 'NG'", [jid])
+    assert [(x["m"], x["f"]) for x in ng] == [(None, None)]     # 切り出した不良はリワークを受け継がない（204）
     r = await kj.kanryou_torikeshi(db, "suzuki", jid)
     assert len(r["mukou_lots"]) == 1
     assert await _joutai(db, NG_NO) == mae
@@ -235,4 +241,105 @@ async def test_rework_bunkatsu_fukkisaki_torikeshi(db):
     await kj.kanryou_torikeshi(db, "suzuki", jid)
     assert await _joutai(db, bn) == mae
     assert [x[1:] for x in (await _joutai(db, NG_NO))["futekigou"]] == [("REWORK", "DECIDED")]   # 元のロットの不適合は触らない
+    await assert_balances(db)
+
+
+# ---------------------------------------------------------------------------
+# 204 品目の変わる工程が復帰先のリワーク
+# ---------------------------------------------------------------------------
+async def _mekki_kaishi(db, no) -> int:
+    j = await kj.kaishi(db, "takahashi", genpinhyo_no=no, kyoten_cd="JP1", sagyousha_cd="S1001", souchi_cd="PL-300-07")
+    jid = j["koutei_jisseki_id"]
+    for b in ("JP1-0004790301", "JP1-0004790355", "JP1-0004790461", "JP1-0004790268", "JP1-0004790356"):
+        if (await kj.buzai_scan(db, "takahashi", jid, b))["nokori_tensuu"] == 0:
+            break
+    return jid
+
+
+async def test_rework_fukkisaki_henka(db):
+    """復帰先が選別（品目が変わる）でも、完了でリワークの不適合は完了になり、産出はリワークを受け継がない。
+    取り消すと対象ロットは戻り先・復帰先と処置決定の不適合ごと復帰先の待ちに戻り、もう一度完了すると閉じる。"""
+    mae = await _joutai(db, RW_NO)
+    assert mae["fukkisaki_koutei_group_step_id"] == mae["genzai_koutei_group_step_id"] == await step_id(db, "G-SM", 30)
+    assert [x[1:] for x in mae["futekigou"]] == [("REWORK", "DECIDED")]
+    jid = await _mekki_kaishi(db, RW_NO)
+    r = await kj.kanryou(db, "takahashi", jid, rank_suu={"A": 70, "B": 45}, furyou={"MURA": 5})
+    for x in r["lots"]:
+        n = await lot(db, x["genpinhyo_no"])
+        assert (n["modorisaki_koutei_group_step_id"], n["fukkisaki_koutei_group_step_id"]) == (None, None)
+    ato = await _joutai(db, RW_NO)
+    assert (ato["butsuri_joutai_kbn"], ato["modorisaki_koutei_group_step_id"], ato["fukkisaki_koutei_group_step_id"]) \
+        == ("CONSUMED", None, None)
+    assert [x[1:] for x in ato["futekigou"]] == [("REWORK", "CLOSED")]
+    # 取消：リワークの位置づけと不適合が戻る
+    await kj.kanryou_torikeshi(db, "suzuki", jid)
+    assert await _joutai(db, RW_NO) == mae
+    y = next(x for x in await hs.youshochi_ichiran(db) if x["genpinhyo_no"] == RW_NO)
+    assert (y["futekigou"]["shochi_kbn"], y["futekigou"]["joutai_kbn"]) == ("REWORK", "DECIDED")
+    # もう一度完了すると閉じ、要処置の一覧に残らない
+    jid = await _mekki_kaishi(db, RW_NO)
+    await kj.kanryou(db, "takahashi", jid, rank_suu={"A": 70, "B": 50})
+    assert [x[1:] for x in (await _joutai(db, RW_NO))["futekigou"]] == [("REWORK", "CLOSED")]
+    assert not any(x["futekigou"] and x["futekigou"]["futekigou_no"] == mae["futekigou"][0][0]
+                   for x in await hs.youshochi_ichiran(db))
+    await assert_balances(db)
+
+
+# ---------------------------------------------------------------------------
+# 205 完了の取消は対象ロットを完了の前の物理状態に戻す
+# ---------------------------------------------------------------------------
+async def _uchiwake(db, no) -> dict:
+    from genpin.services import seizou_shiji
+    s = await db.query("SELECT s.seizou_shiji_no FROM T_SEIZOU_SHIJI s JOIN T_LOT l ON l.seizou_shiji_id = s.seizou_shiji_id "
+                       "WHERE l.genpinhyo_no = $1", [no])
+    d = await seizou_shiji.shousai(db, s[0]["seizou_shiji_no"])
+    return {k: v["lot_suu"] for k, v in d["uchiwake"].items()} | {"mikanryou": d["mikanryou_lot_suu"]}
+
+
+async def _zaiko(db) -> list:
+    from genpin.services import zaiko
+    return [(x["itm_cd"], x["sub1"], x["butsuri_joutai_kbn"], x["suuryou"])
+            for x in await zaiko.zaiko_shoukai(db, kyoten_cd="JP1")]
+
+
+@pytest.mark.parametrize("henka", [False, True])
+async def test_torikeshi_zaiko_no_mama(db, henka):
+    """在庫（STOCK）のまま着手したロットの完了を取り消すと、在庫に戻る（品目が変わらない工程・選別のどちらも）。
+    在庫照会・製造指示の内訳も完了の前と同じになる。"""
+    if henka:
+        await _maeshori(db)
+    await db.execute("UPDATE T_LOT SET butsuri_joutai_kbn = 'STOCK' WHERE genpinhyo_no = $1", [NO])
+    mae = await _joutai(db, NO)
+    uchi = await _uchiwake(db, NO)
+    zaiko = await _zaiko(db)
+    if henka:
+        jid = await _mekki_kaishi(db, NO)
+        await kj.kanryou(db, "takahashi", jid, rank_suu={"A": 300, "B": 170}, furyou={"MURA": 26})
+    else:
+        jid = (await kj.kaishi(db, "takahashi", genpinhyo_no=NO, kyoten_cd="JP1", sagyousha_cd="S1001"))["koutei_jisseki_id"]
+        await kj.kanryou(db, "takahashi", jid, ryouhin_suu=496, furyou={"DAKON": 4})
+    await kj.kanryou_torikeshi(db, "suzuki", jid)
+    assert mae["butsuri_joutai_kbn"] == "STOCK"
+    assert await _joutai(db, NO) == mae
+    assert await _uchiwake(db, NO) == uchi
+    assert await _zaiko(db) == zaiko
+    await assert_balances(db)
+
+
+async def test_ikou_mae_no_kanryou(db):
+    """既存の DB に列を足す（migrate.UPGRADES）。足す前の完了（値なし）の取消は、今までどおり仕掛中で戻す。"""
+    from genpin.db.migrate import upgrade
+    jid = (await kj.kaishi(db, "takahashi", genpinhyo_no=NO, kyoten_cd="JP1", sagyousha_cd="S1001"))["koutei_jisseki_id"]
+    await db.exec_script("ALTER TABLE T_KOUTEI_JISSEKI_LOT DROP COLUMN MAE_BUTSURI_JOUTAI_KBN;\n"
+                         "ALTER TABLE T_KOUTEI_JISSEKI DROP COLUMN MAE_MODORISAKI_KOUTEI_GROUP_STEP_ID;")
+    await db.execute("UPDATE T_LOT SET butsuri_joutai_kbn = 'STOCK' WHERE genpinhyo_no = $1", [NO])
+    done = await upgrade(db)
+    assert {"t_koutei_jisseki_lot.mae_butsuri_joutai_kbn", "t_koutei_jisseki.mae_modorisaki_koutei_group_step_id"} <= set(done)
+    with pytest.raises(Exception):   # 区分の CHECK も足している
+        await db.execute("UPDATE T_KOUTEI_JISSEKI_LOT SET mae_butsuri_joutai_kbn = 'XXX' WHERE koutei_jisseki_id = $1", [jid])
+    await db.execute("UPDATE T_KOUTEI_JISSEKI_LOT SET mae_butsuri_joutai_kbn = NULL WHERE koutei_jisseki_id = $1", [jid])
+    await kj.kanryou(db, "takahashi", jid, ryouhin_suu=500)
+    await db.execute("UPDATE T_KOUTEI_JISSEKI_LOT SET mae_butsuri_joutai_kbn = NULL WHERE koutei_jisseki_id = $1", [jid])
+    await kj.kanryou_torikeshi(db, "suzuki", jid)
+    assert (await lot(db, NO))["butsuri_joutai_kbn"] == "WIP"
     await assert_balances(db)

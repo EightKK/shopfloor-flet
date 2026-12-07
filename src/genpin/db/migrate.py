@@ -367,6 +367,11 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
     # 復帰先の完了の取消でリワークを戻す（DESIGN_NOTES 203）。移行前の完了は値が無く、取り消してもリワークは戻らない
     ("t_koutei_jisseki", "mae_modorisaki_koutei_group_step_id",
      column_ddl("T_KOUTEI_JISSEKI", "MAE_MODORISAKI_KOUTEI_GROUP_STEP_ID")),
+    # 完了の取消で対象ロットを完了の前の物理状態に戻す（DESIGN_NOTES 205）。移行前の完了は値が無く、仕掛中で戻す。
+    # 既存の DB では CHECK の番号が SAKUJO_FLG と重なるので、別の名前で足す
+    ("t_koutei_jisseki_lot", "mae_butsuri_joutai_kbn", column_ddl("T_KOUTEI_JISSEKI_LOT", "MAE_BUTSURI_JOUTAI_KBN")
+     + "ALTER TABLE T_KOUTEI_JISSEKI_LOT ADD CONSTRAINT CK_T_KOUTEI_JISSEKI_LOT_UPG1 "
+     + re.search(r"CHECK \(MAE_BUTSURI_JOUTAI_KBN IN \(.*?\)\)", schema_sql()).group(0) + ";\n"),
 ]
 
 
