@@ -188,8 +188,9 @@
 <path d="M444.2 618.8 L446.7 616.3" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
 <circle cx="441" cy="622" r="5.5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3"/>
 <circle cx="441" cy="622" r="2.2" fill="#ffffff" stroke="#5b6470" stroke-width="1.1"/>
-<text x="495" y="653.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">保留を記録</text>
-<text x="495" y="671" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（着手を止める）</text>
+<text x="495" y="644.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">保留を記録</text>
+<text x="495" y="662" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（着手を止め、作業</text>
+<text x="495" y="680" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">中なら中断に）</text>
 <rect x="585" y="417" width="136" height="84" rx="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
 <circle cx="599" cy="429" r="3.6" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
 <path d="M593.0 441.0 L593.0 438.0 Q593.0 434.0 599.0 434.0 Q605.0 434.0 605.0 438.0 L605.0 441.0 Z" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
@@ -263,14 +264,15 @@
 <circle cx="599" cy="1036" r="2.2" fill="#ffffff" stroke="#5b6470" stroke-width="1.1"/>
 <text x="653" y="1058.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">取り消せるか検証</text>
 <text x="653" y="1076" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（後続での使用・</text>
-<text x="653" y="1094" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">数量の変化）</text>
+<text x="653" y="1094" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">処置・数量）</text>
 <polygon points="811,1038 836,1063 811,1088 786,1063" fill="#ffffff" stroke="#1f2328" stroke-width="1.5" stroke-linejoin="round"/>
 <path d="M803 1055 L819 1071" fill="none" stroke="#1f2328" stroke-width="2.6" stroke-linejoin="round"/>
 <path d="M803 1071 L819 1055" fill="none" stroke="#1f2328" stroke-width="2.6" stroke-linejoin="round"/>
 <text x="811" y="1032.7" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">取り消せるか</text>
 <circle cx="969" cy="1213" r="18" fill="#ffffff" stroke="#1f2328" stroke-width="3.6"/>
 <text x="969" y="1250.2" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">取り消せない</text>
-<text x="969" y="1267.1" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">（後続で使用済み）</text>
+<text x="969" y="1267.1" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">（後続で使用・</text>
+<text x="969" y="1284" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="middle">処置済み）</text>
 <rect x="901" y="1021" width="136" height="84" rx="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
 <path d="M919.5 1036 L923 1036" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
 <path d="M918.2 1039.2 L920.7 1041.7" fill="none" stroke="#5b6470" stroke-width="2.2" stroke-linejoin="round"/>
