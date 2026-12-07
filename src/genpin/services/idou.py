@@ -132,7 +132,7 @@ async def shukka(db: Database, user: str, *, kyoten_cd: str, shukkasaki_kbn: str
           ロットの数量を減らし、0 になれば物理状態＝出荷済。現在ステップが法人間移動のステップなら工程遷移履歴に完了を追記。
     戻り値: {'shukka_no','shukka_id','meisai': [{'shukka_meisai_id','genpinhyo_no','suuryou'}]}
     例外: SHUKKA_SAKI_FUMEI, SHUKKA_SUURYOU_CHOUKA, HORYUU_LOT_SOUSA_FUKA, FUGOUKAKU, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI,
-          HIKIATE_ZUMI, KIGEN_GIRE, SHUKKA_KENSA_MI, KOKYAKU_SHUKKA_ZAIKO_NOMI
+          HIKIATE_ZUMI, KIGEN_GIRE, SHUKKA_KENSA_MI, KOKYAKU_SHUKKA_ZAIKO_NOMI, REWORK_CHUU（リワーク中。DESIGN_NOTES 206）
     """
     async with db.transaction():
         k = await get_kyoten(db, kyoten_cd)
@@ -193,11 +193,14 @@ async def haibun_zumi_check(db: Database, lot: dict, shukka_id: int | None = Non
 
 def shukka_kenshou(lot: dict, shukkasaki_kbn: str | None, kyou: str | None = None) -> list[GyoumuError]:
     """出荷の品質・期限の門（DESIGN_NOTES 172・175・176）。止める理由の list（空なら出せる）。
+    - リワーク中（戻り先・復帰先がある）のロットは出荷先によらず出さない（REWORK_CHUU。DESIGN_NOTES 206）
     - 使用期限切れ（拠点の今日 > 期限）は出荷先によらず出さない（KIGEN_GIRE）
     - 顧客向け（CUSTOMER）は、出荷前検査が要る品目で品質が合格・条件付きでないロット（SHUKKA_KENSA_MI）と、
       在庫でない（仕掛中など工程の途中の）ロット（KOKYAKU_SHUKKA_ZAIKO_NOMI）を出さない
     保留・不合格・状態の検証は呼び出し側（今までどおり）。lot は LOT_SELECT の行。"""
     errs: list[GyoumuError] = []
+    if lot["modorisaki_koutei_group_step_id"] or lot["fukkisaki_koutei_group_step_id"]:   # DESIGN_NOTES 206
+        errs.append(GyoumuError("REWORK_CHUU", genpinhyo_no=lot["genpinhyo_no"], sousa="出荷"))
     if e := kigen_gire(lot, kyou):
         errs.append(e)
     if shukkasaki_kbn == "CUSTOMER":

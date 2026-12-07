@@ -122,7 +122,7 @@ PGlite は BIGINT・NUMERIC・日付・日時を JS の値にしないよう par
 | `apply_schema(db, with_seed=True, use_seed_sql=True, kyou=None)` | 空の DB に流す。`use_seed_sql=False` なら seed.py でサービス関数を流して履歴を作る |
 | `zurashi_shuusuu(db)` | サンプルを何週ずらして入れたか（マスタの登録日時から読む。分からなければ None） |
 
-### サンプルデータの日付（DESIGN_NOTES 206〜211）
+### サンプルデータの日付（DESIGN_NOTES 208〜213）
 
 - seed.sql は seed.py を 2026年11月の時刻に固定して流した結果（履歴 11/16〜11/27、基準日 `seed.KIJUN_BI`＝2026-11-27、マスタの
   登録日時 `seed.MASTER_NICHIJI`）。生成は決定的で、同じ元からは同じ seed.sql になる。

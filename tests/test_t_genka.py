@@ -36,7 +36,7 @@ async def test_seed_genka(db):
     assert rows and all(r["ukeire_tanka"] is not None for r in rows)
     by = {r["itm_cd"]: r["ukeire_tanka"] for r in rows}
     lot = {r["genpinhyo_no"]: r["ukeire_tanka"] for r in rows}
-    # 旧仕様の光沢剤：期限切れの 4790455 は手入力 2650、期限間近の 4790456（DESIGN_NOTES 209）はマスタの 2600
+    # 旧仕様の光沢剤：期限切れの 4790455 は手入力 2650、期限間近の 4790456（DESIGN_NOTES 211）はマスタの 2600
     assert lot["JP1-0004790455"] == D("2650") and lot["JP1-0004790456"] == D("2600") and by["PL-MAT-11"] == D("1200") and by["TH-PIN-01"] == D("0.85")
     assert by["TH-2040"] == D("28.5") and by["FG-7310-A"] == D("820") and by["SEMI-2040"] == D("95")
     nashi = await db.query("""SELECT s.sagyouku_cd FROM M_SAGYOUKU s WHERE NOT EXISTS

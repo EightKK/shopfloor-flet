@@ -4,7 +4,7 @@
 - `await reset_all(db)`     … public スキーマを消して作り直し、schema.sql とサンプルデータを流し直す（「初期化」）
 - `await apply_schema(db, with_seed=True)` … 空の DB にスキーマ（と任意でサンプルデータ）を流す
   3つとも kyou（今日の日付）を渡すと、seed.sql の日付を今日に合わせて整数の週だけずらしてから流す（schema/seed_zurashi.py。
-  DESIGN_NOTES 206〜）。既定（None）はずらさない＝2026年11月のまま（テスト・seed.sql の生成）。アプリの起動と設定の初期化は今日を渡す
+  DESIGN_NOTES 208〜）。既定（None）はずらさない＝2026年11月のまま（テスト・seed.sql の生成）。アプリの起動と設定の初期化は今日を渡す
 - `await zurashi_shuusuu(db)` … サンプルを何週ずらして入れたか（マスタの登録日時から読む。分からなければ None）
 - `await upgrade(db)`       … 前の版のスキーマで作られた DB（ブラウザに残っているもの・前の版でエクスポートしたファイル）に、
                               後から足した列・表を足す（起動時とインポートの後に呼ぶ）。足したものの名前の list を返す
@@ -396,6 +396,9 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
     ("t_koutei_jisseki_lot", "mae_butsuri_joutai_kbn", column_ddl("T_KOUTEI_JISSEKI_LOT", "MAE_BUTSURI_JOUTAI_KBN")
      + "ALTER TABLE T_KOUTEI_JISSEKI_LOT ADD CONSTRAINT CK_T_KOUTEI_JISSEKI_LOT_UPG1 "
      + re.search(r"CHECK \(MAE_BUTSURI_JOUTAI_KBN IN \(.*?\)\)", schema_sql()).group(0) + ";\n"),
+    # 復帰先でないステップでリワークを終えた完了の取消（DESIGN_NOTES 207）。移行前の行は空で、復帰先＝その実績のステップ
+    ("t_koutei_jisseki", "mae_fukkisaki_koutei_group_step_id",
+     column_ddl("T_KOUTEI_JISSEKI", "MAE_FUKKISAKI_KOUTEI_GROUP_STEP_ID")),
 ]
 
 

@@ -64,6 +64,8 @@ async def bunkatsu_core(db: Database, user: str, shori: str, lot: dict, kiridash
                         shutsuryoku_kbn: str | None = None, koutei_joutai: str | None = None,
                         riyuu_kbn: str | None = None, now: datetime | None = None) -> tuple[dict, list[dict]]:
     """分割の本体（検証は呼び出し側）。呼び出し側のトランザクション内で使う。
+    新しいロットは戻り先・復帰先を受け継がない（リワーク中のロットは分割しない。工程の完了で切り出す不良は新しい不合格の
+    ロット。DESIGN_NOTES 206）。
 
     戻り値: (henkan {'lot_henkan_id','lot_henkan_no'}, 新ロットの list)
     """
@@ -90,8 +92,6 @@ async def bunkatsu_core(db: Database, user: str, shori: str, lot: dict, kiridash
                               step_id=lot["genzai_koutei_group_step_id"], koutei_joutai=kj,
                               basho_id=basho_id if basho_id is not None else lot["shozai_hokan_basho_id"],
                               gaibu_shiji_no=lot["gaibu_shiji_no"], youto=lot["youto_kbn"],
-                              modorisaki_step_id=lot["modorisaki_koutei_group_step_id"],
-                              fukkisaki_step_id=lot["fukkisaki_koutei_group_step_id"],
                               seizou_shiji_id=lot["seizou_shiji_id"], **hikitsugi(lot), now=now)
         await add_output(db, user, shori, h["lot_henkan_id"], nl, q, shutsuryoku_kbn or "GOOD")
         await add_ukeharai(db, user, shori, lot_id=nl["lot_id"], houjin_id=nl["shoyuu_houjin_id"],
@@ -126,14 +126,14 @@ async def bunkatsu(db: Database, user: str, genpinhyo_no: str, kiridashi_suuryou
           henkan_riyuu_kbn＝分割の理由（REWORK 一部リワーク／SAMPLE サンプル抜き取り／SHIP_UNIT 出荷単位調整／OTHER その他）。
           T_LOT_HENKAN.HENKAN_RIYUU_KBN に記録する。shukka_meisai_id＝倉庫のピッキングで切り出すときの出荷明細（souko.picking が
           渡す。その明細の受注の出荷準備中の引当は切り出す側として数える）
-    条件: 元ロットが仕掛中か在庫、着手中でない、保留中でない。切り出し合計 < 元の数量（元に残す数量が要る）。
+    条件: 元ロットが仕掛中か在庫、着手中でない、保留中でない、リワーク中でない（REWORK_CHUU。DESIGN_NOTES 206）。切り出し合計 < 元の数量（元に残す数量が要る）。
           受注の引当は元のロットに残るので、元に残す数量は（引当中＋受注の出荷準備中）以上（HIKIATE_ZUMI）
     記録: T_LOT_HENKAN（分割・確定）、入力1行（元ロット×合計）、出力（新ロットごと）、新しい T_LOT と発行履歴（産出時発行）、
           T_LOT_UKEHARAI（元ロット 投入−合計、新ロット 産出＋）、T_LOT_KOUTEI_RIREKI（新ロットの到着）。
           新しいロットは元ロットの製造日・使用期限を引き継ぐ（DESIGN_NOTES 170）
     戻り値: {'lot_henkan_no', 'lot_henkan_id', 'moto_lot': lot_summary, 'shin_lots': [lot_summary]}
     例外: HENKAN_RIYUU_FUSEI, SUURYOU_FUSEI, BUNKATSU_SUURYOU_FUSEI, HORYUU_LOT_SOUSA_FUKA, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI,
-          HIKIATE_ZUMI
+          HIKIATE_ZUMI, REWORK_CHUU
     """
     check_henkan_riyuu("SPLIT", henkan_riyuu_kbn)
     qs = [D(q) for q in kiridashi_suuryou]
@@ -142,6 +142,8 @@ async def bunkatsu(db: Database, user: str, genpinhyo_no: str, kiridashi_suuryou
     async with db.transaction():
         lot = await get_lot(db, genpinhyo_no)
         _check_lot_usable(lot, kyoten_cd)
+        if lot["modorisaki_koutei_group_step_id"] or lot["fukkisaki_koutei_group_step_id"]:   # DESIGN_NOTES 206
+            raise GyoumuError("REWORK_CHUU", genpinhyo_no=genpinhyo_no, sousa="分割")
         total = sum(qs, Decimal(0))
         if total >= D(lot["genzai_suuryou"]):
             raise GyoumuError("BUNKATSU_SUURYOU_FUSEI", goukei=total, genzai=lot["genzai_suuryou"])
