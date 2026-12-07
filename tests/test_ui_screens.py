@@ -270,6 +270,76 @@ async def test_smartcraft_sagyou_gamen(db):
         T.apply("standard")
 
 
+async def test_smartcraft_sagyou_shiji(db):
+    """SmartCraft風の作業カードに、ロットの製造指示・納期（過ぎていれば橙）・急ぎ・在庫切れを出す（標準の左の情報欄・
+    作業リストと同じ内容）。指示もかんばんの在庫切れも無いロットでは何も足さない。"""
+    from genpin.db.base import set_clock
+    from genpin.services import koutei_jisseki as kj
+    from genpin.ui import theme as T
+    from genpin.ui.app import load_screens
+    from genpin.ui.context import AppContext
+    from genpin.ui.screens import koutei_jisseki as SJ
+    from conftest import jst
+
+    set_clock(jst(27, 12))
+    ctx = AppContext(FakePage())
+    ctx.db = db
+    ctx.screens = load_screens()
+    await ctx.set_user("takahashi", "PL1")
+    rows = (await kj.sagyou_list(db, "JP1"))["chakushu_dekiru"]
+    okure = next(r for r in rows if r["nouki_okure"])
+    kire = next(r for r in rows if r["zaiko_kire"] and not r["seizou_shiji_no"])
+    isogi = next(r for r in rows if r["yuusendo_kbn"] == "HIGH")
+    nashi = next(r for r in rows if not r["seizou_shiji_no"] and not r["zaiko_kire"])
+    try:
+        T.apply("smartcraft")
+        s = SJ.Jisseki(ctx, {})
+        await s.open_lot(okure["genpinhyo_no"])
+        card = _find_key(s.root, "sc_work_card")
+        sj = _find_key(card, "sc_shiji")
+        assert okure["seizou_shiji_no"] in _texts(sj) and okure["nouki_bi"] in _texts(sj)
+        nouki = next(c for c in _all(sj) if isinstance(c, ft.Text) and c.value == okure["nouki_bi"])
+        assert nouki.color == T.ORANGE
+        await s.open_lot(isogi["genpinhyo_no"])
+        assert "急ぎ" in _texts(_find_key(s.root, "sc_shiji"))
+        await s.open_lot(kire["genpinhyo_no"])
+        assert _texts(_find_key(s.root, "sc_shiji")) == ["かんばん", "在庫切れ"]
+        await s.open_lot(nashi["genpinhyo_no"])
+        assert _find_key(s.root, "sc_shiji") is None and _find_key(s.root, "sc_work_card") is not None
+    finally:
+        T.apply("standard")
+
+
+def _all(c):
+    """部品の木のすべての部品。"""
+    yield c
+    for attr in ("content", "controls", "actions", "title"):
+        v = getattr(c, attr, None)
+        for x in (v if isinstance(v, list) else [v]):
+            if isinstance(x, ft.Control):
+                yield from _all(x)
+
+
+def test_close_all_dialogs():
+    """画面を移るときに開いているダイアログを閉じる（スナックバーと閉じたものには触らない。何も無くても例外にしない）。"""
+    from types import SimpleNamespace
+
+    from genpin.ui import components as C
+
+    class Dlg(ft.AlertDialog):
+        def update(self):
+            self.n_update = getattr(self, "n_update", 0) + 1
+
+    a, b, closed = Dlg(open=True), Dlg(open=True), Dlg(open=False)
+    sb = ft.SnackBar(content=ft.Text("通知"), open=True)
+    page = SimpleNamespace(_dialogs=SimpleNamespace(controls=[a, closed, b, sb]))
+    assert C.close_all_dialogs(page) == 2
+    assert (a.open, b.open, sb.open) == (False, False, True) and not hasattr(closed, "n_update")
+    assert C.close_all_dialogs(page) == 0                     # 二重に閉じない
+    assert C.close_all_dialogs(SimpleNamespace()) == 0        # ダイアログの束が無いページ
+    assert C.close_all_dialogs(SimpleNamespace(_dialogs=SimpleNamespace(controls=[]))) == 0
+
+
 def _find_key(c, key):
     """部品の木から key の部品を探す。"""
     if getattr(c, "key", None) == key:

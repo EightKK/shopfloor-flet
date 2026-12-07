@@ -906,8 +906,16 @@ def select_list(items: Sequence[dict], selected: Any, on_select: Callable[[Any],
 def object_page(header: ft.Control, sections: Sequence[ft.Control], *, footer: ft.Control | None = None,
                 top: Sequence[ft.Control] | None = None) -> ft.Control:
     """詳細の列（Object page）：見出し（object_header）、セクション（obj_section）の並び、フッター（footer_bar）。
-    top はセクションの前に置くもの（次にすること・エラーの面など）。"""
-    return column_page(ft.Column(list(top or []) + list(sections), spacing=24, tight=True), header=header, footer=footer)
+    top はセクションの前に置くもの（次にすること・エラーの面など）。
+    見出しが object_header なら Fiori の Dynamic page の形にする：表題（と表題の右の操作）は列の上に残し、札・要点の項目は
+    セクションと一緒に送る（送ると見出しが畳まれる）。見出しとフッターで列の高さを使い切り、セクションが見えなくならないように。"""
+    secs = ft.Column(list(top or []) + list(sections), spacing=24, tight=True)
+    parts = header.data.get("obj_header") if isinstance(getattr(header, "data", None), dict) else None
+    if not parts or parts["content"] is None:
+        return column_page(secs, header=header, footer=footer)
+    return column_page(ft.Column([parts["content"], ft.Container(secs, padding=16)], spacing=0, tight=True,
+                                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+                       header=parts["title"], footer=footer, padding=0)
 
 
 def empty_page(text: str, *, hint: str | None = None) -> ft.Control:
@@ -948,16 +956,21 @@ def object_header(title: Any, *, sub: str | None = None, tags: Sequence[ft.Contr
     if actions:
         top.append(ft.Row(list(actions), spacing=8, tight=True))
     # 狭い列では操作を表題の下へ折り返す（表題を切らない）
-    rows: list[ft.Control] = [ft.Row(top, spacing=12, run_spacing=6, wrap=True,
-                                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                     vertical_alignment=ft.CrossAxisAlignment.START)]
+    title_row = ft.Row(top, spacing=12, run_spacing=6, wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                       vertical_alignment=ft.CrossAxisAlignment.START)
+    rows: list[ft.Control] = []
     if tags:
         rows.append(ft.Row(list(tags), spacing=6, wrap=True))
     if attrs:
         rows.append(ft.Row([_attr(l, v) for l, v in attrs], spacing=32, run_spacing=10, wrap=True,
                            vertical_alignment=ft.CrossAxisAlignment.START))
-    return ft.Container(ft.Column(rows, spacing=10, tight=True), bgcolor=T.SURFACE, border=T.border_bottom(),
-                        padding=ft.Padding.only(left=20, right=16, top=16, bottom=14))
+    # object_page は表題と残り（札・要点）を分けて使う（data の obj_header）。それ以外ではこの1枚の見出しのまま
+    split = {"title": ft.Container(title_row, bgcolor=T.SURFACE, border=None if rows else T.border_bottom(),
+                                   padding=ft.Padding.only(left=20, right=16, top=16, bottom=10 if rows else 14)),
+             "content": ft.Container(ft.Column(rows, spacing=10, tight=True), bgcolor=T.SURFACE, border=T.border_bottom(),
+                                     padding=ft.Padding.only(left=20, right=16, bottom=14)) if rows else None}
+    return ft.Container(ft.Column([title_row] + rows, spacing=10, tight=True), bgcolor=T.SURFACE, border=T.border_bottom(),
+                        padding=ft.Padding.only(left=20, right=16, top=16, bottom=14), data={"obj_header": split})
 
 
 def obj_section(title: str, content: ft.Control | Sequence[ft.Control], *, count: Any = None,
@@ -990,10 +1003,16 @@ def footer_bar(actions: Sequence[ft.Control], *, lead: Sequence[ft.Control] | No
                layout: str = "row") -> ft.Control:
     """フッターツールバー：終える操作（登録・確定・保存など）を右寄せで並べる。強調ボタン（primary）は右端に1つ。
     lead は左に置くもの（選んでいる対象の表示など）。layout：
-      "row"＝1行（既定）／"wrap"＝狭い列でボタンが多いとき右寄せのまま折り返す／"stack"＝縦に積む（行の操作が多い Object page）。"""
+      "row"＝1行（既定）／"wrap"＝狭い列でボタンが多いとき（ボタンを文字の幅に詰め、それでも入らなければ右寄せのまま折り返す）／"stack"＝縦に積む（行の操作が多い Object page）。"""
     if layout == "stack":
         inner: ft.Control = ft.Column(list(lead or []) + list(actions), spacing=8, tight=True)
     elif layout == "wrap":
+        # Fiori のフッターのボタンは文字の幅（決め打ちの幅のままだと、狭い列で2段に折り返してセクションの高さを奪う）
+        for a in actions:
+            if isinstance(a, ft.Container) and a.width and not a.expand:
+                # alignment があると Flutter の Container は横に広がるので外す（高さは決めてあり、中の Row が縦の中央にそろえる）
+                a.width, a.alignment = None, None
+                a.padding = ft.Padding.symmetric(horizontal=18)
         inner = ft.Row(list(lead or []) + list(actions), spacing=8, run_spacing=8, wrap=True,
                        alignment=ft.MainAxisAlignment.END, vertical_alignment=ft.CrossAxisAlignment.CENTER)
     else:
@@ -1323,6 +1342,26 @@ def close_dialog(ctx) -> None:
         ctx.page.pop_dialog()
     except Exception:  # noqa: BLE001
         pass
+
+
+def close_all_dialogs(page) -> int:
+    """開いているダイアログ（page.show_dialog で出した AlertDialog・下部シート・日付選択など）をすべて閉じる。
+    画面を移るとき（シェルのルート処理）に呼ぶ。スナックバー（ctx.notify）は閉じない（遷移の直前・直後の通知を残す）。
+    閉じ方は Flet 1.1.4 の Page.pop_dialog と同じ（open=False にして update。Flutter が閉じ終えたら Flet が
+    ダイアログの束から外す）。すでに閉じたもの（open=False）には触らないので、ダイアログの中から遷移したあとで
+    close_dialog を呼んでも二重には閉じない。ダイアログの束は Flet の内部（Page._dialogs）。閉じた数を返す。"""
+    stack = getattr(page, "_dialogs", None)
+    n = 0
+    for dlg in reversed(list(getattr(stack, "controls", None) or [])):
+        if not getattr(dlg, "open", False) or isinstance(dlg, ft.SnackBar):
+            continue
+        try:
+            dlg.open = False
+            dlg.update()
+            n += 1
+        except Exception:  # noqa: BLE001  (閉じ終えて外れたものなど)
+            pass
+    return n
 
 
 def confirm_dialog(ctx, title: str, message: str, on_ok: Handler, *, ok_text: str = "実行する",
