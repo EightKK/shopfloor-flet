@@ -36,7 +36,7 @@
     <bpmn:startEvent id="S1" name="仕掛を始める">
       <bpmn:outgoing>Flow_flow1_1</bpmn:outgoing>
     </bpmn:startEvent>
-    <bpmn:userTask id="T_hakkou" name="現品票を発行する（品目・製品BOPを指定）">
+    <bpmn:userTask id="T_hakkou" name="現品票を発行する（製品BOP・指示・かんばん）">
       <bpmn:incoming>Flow_flow1_1</bpmn:incoming>
       <bpmn:outgoing>Flow_flow1_2</bpmn:outgoing>
     </bpmn:userTask>
@@ -45,7 +45,7 @@
       <bpmn:incoming>Flow_flow1_7</bpmn:incoming>
       <bpmn:outgoing>Flow_flow1_3</bpmn:outgoing>
     </bpmn:userTask>
-    <bpmn:serviceTask id="T_kenshou" name="着手時の検証（ステップ・拠点・装置・保留）">
+    <bpmn:serviceTask id="T_kenshou" name="着手時の検証（工程・装置・保留・使用期限）">
       <bpmn:incoming>Flow_flow1_3</bpmn:incoming>
       <bpmn:outgoing>Flow_flow1_4</bpmn:outgoing>
     </bpmn:serviceTask>

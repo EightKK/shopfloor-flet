@@ -71,7 +71,7 @@
       <bpmn:incoming>Flow_flow3_6</bpmn:incoming>
       <bpmn:outgoing>Flow_flow3_7</bpmn:outgoing>
     </bpmn:userTask>
-    <bpmn:serviceTask id="X2_kiroku" name="保留を記録（着手を止める）">
+    <bpmn:serviceTask id="X2_kiroku" name="保留を記録（着手を止め、作業中なら中断に）">
       <bpmn:incoming>Flow_flow3_7</bpmn:incoming>
       <bpmn:outgoing>Flow_flow3_8</bpmn:outgoing>
     </bpmn:serviceTask>
@@ -147,7 +147,7 @@
       <bpmn:incoming>Flow_flow3_17</bpmn:incoming>
       <bpmn:outgoing>Flow_flow3_18</bpmn:outgoing>
     </bpmn:userTask>
-    <bpmn:serviceTask id="X3_kenshou" name="取り消せるか検証（後続での使用・数量の変化）">
+    <bpmn:serviceTask id="X3_kenshou" name="取り消せるか検証（後続での使用・処置・数量）">
       <bpmn:incoming>Flow_flow3_18</bpmn:incoming>
       <bpmn:outgoing>Flow_flow3_19</bpmn:outgoing>
     </bpmn:serviceTask>
@@ -156,7 +156,7 @@
       <bpmn:outgoing>Flow_flow3_20</bpmn:outgoing>
       <bpmn:outgoing>Flow_flow3_21</bpmn:outgoing>
     </bpmn:exclusiveGateway>
-    <bpmn:endEvent id="X3_fuka_end" name="取り消せない（後続で使用済み）">
+    <bpmn:endEvent id="X3_fuka_end" name="取り消せない（後続で使用・処置済み）">
       <bpmn:incoming>Flow_flow3_21</bpmn:incoming>
     </bpmn:endEvent>
     <bpmn:serviceTask id="X3_torikeshi" name="取消の変換と打ち消しの受払を記録">
@@ -293,7 +293,7 @@
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="X3_fuka_end_di" bpmnElement="X3_fuka_end">
         <dc:Bounds x="951" y="1195" width="36" height="36" />
-        <bpmndi:BPMNLabel><dc:Bounds x="910" y="1237" width="117" height="34" /></bpmndi:BPMNLabel>
+        <bpmndi:BPMNLabel><dc:Bounds x="924" y="1237" width="91" height="51" /></bpmndi:BPMNLabel>
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="X3_torikeshi_di" bpmnElement="X3_torikeshi">
         <dc:Bounds x="901" y="1021" width="136" height="84" />

@@ -5,7 +5,7 @@ ctx は page・navigate・notify だけを使う。theme.py が無くても動�
 
 params（ctx.navigate("/sekkei", tab=..., ...) で渡せる）
   tab   = home / overview / functions / glossary / bpmn / concept / er
-  flow  = flow1 〜 flow5（bpmn）
+  flow  = flow1 〜 flow7（bpmn）
   table = テーブル物理名（er のテーブル定義を開く）
   term  = 用語（glossary）
 内容：genpin.docs_data（概要・機能一覧・用語集は手書き、テーブル定義・図は tools/gen_docs_*.py が生成）。

@@ -83,8 +83,8 @@
 <circle cx="283" cy="65" r="3.6" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
 <path d="M277.0 77.0 L277.0 74.0 Q277.0 70.0 283.0 70.0 Q289.0 70.0 289.0 74.0 L289.0 77.0 Z" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
 <text x="337" y="90.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">現品票を発行する</text>
-<text x="337" y="108" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（品目・製品BOP</text>
-<text x="337" y="126" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">を指定）</text>
+<text x="337" y="108" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（製品BOP・指示</text>
+<text x="337" y="126" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">・かんばん）</text>
 <rect x="427" y="53" width="136" height="84" rx="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
 <circle cx="441" cy="65" r="3.6" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
 <path d="M435.0 77.0 L435.0 74.0 Q435.0 70.0 441.0 70.0 Q447.0 70.0 447.0 74.0 L447.0 77.0 Z" fill="#ffffff" stroke="#5b6470" stroke-width="1.2"/>
@@ -102,8 +102,8 @@
 <circle cx="599" cy="223" r="5.5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3"/>
 <circle cx="599" cy="223" r="2.2" fill="#ffffff" stroke="#5b6470" stroke-width="1.1"/>
 <text x="653" y="245.1" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">着手時の検証</text>
-<text x="653" y="263" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（ステップ・拠点</text>
-<text x="653" y="281" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">・装置・保留）</text>
+<text x="653" y="263" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">（工程・装置・</text>
+<text x="653" y="281" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="middle">保留・使用期限）</text>
 <polygon points="811,225 836,250 811,275 786,250" fill="#ffffff" stroke="#1f2328" stroke-width="1.5" stroke-linejoin="round"/>
 <path d="M803 242 L819 258" fill="none" stroke="#1f2328" stroke-width="2.6" stroke-linejoin="round"/>
 <path d="M803 258 L819 242" fill="none" stroke="#1f2328" stroke-width="2.6" stroke-linejoin="round"/>
