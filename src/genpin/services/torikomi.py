@@ -225,6 +225,6 @@ async def juchu_torikomi(db, user: str, name: str, data: bytes, *, hikiate: bool
             errors.sort(key=lambda x: x["gyou"])
             raise GyoumuError("JUCHU_TORIKOMI_ERR", kensuu=len(errors),
                               ichiran="／".join(f"{x['gyou']}行目 {x['message']}" for x in errors[:5]), errors=errors)
-        if hikiate and out:   # 取込の中の引当は納期の早い順（DESIGN_NOTES 200）
-            await juchu.saihikiate(db, user, juchu_nos=[x["juchu_no"] for x in out])
+        if hikiate and out:   # 取込の中の引当は納期の早い順（DESIGN_NOTES 200）。処理名は最初の引当＝JUCHU.HIKIATE（214）
+            await juchu._nouki_jun_hikiate(db, user, juchu.S_HIKIATE, juchu_nos=[x["juchu_no"] for x in out])
     return {"juchu": out, "kensuu": len(out), "mushi": mushi}

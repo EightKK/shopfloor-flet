@@ -644,6 +644,13 @@ async def saihikiate(db: Database, user: str, *, kyoten_cd: str | None = None, h
     戻り値: {'hikiate': [{'juchu_no','gyou_no','genpinhyo_no','suuryou'}],
              'fusoku': [{'juchu_no','gyou_no','nouki_bi','fusoku'}]（まだ足りない行。納期の早い順）}
     """
+    return await _nouki_jun_hikiate(db, user, S_SAIHIKIATE, kyoten_cd=kyoten_cd, houjin_cd=houjin_cd, juchu_nos=juchu_nos)
+
+
+async def _nouki_jun_hikiate(db: Database, user: str, shori: str, *, kyoten_cd: str | None = None,
+                             houjin_cd: str | None = None, juchu_nos: list[str] | None = None) -> dict:
+    """納期の早い順の自動引当の本体。shori＝引当の行に残す処理名（画面の「再引当」は JUCHU.SAIHIKIATE、
+    受注の取込の中の引当は最初の引当なので JUCHU.HIKIATE。DESIGN_NOTES 214）。戻り値は saihikiate と同じ。"""
     async with db.transaction():
         rows = await db.query("""SELECT j.juchu_no, m.gyou_no FROM T_JUCHU_MEISAI m JOIN T_JUCHU j ON j.juchu_id = m.juchu_id
                                    JOIN M_KYOTEN k ON k.kyoten_id = j.kyoten_id JOIN M_HOUJIN h ON h.houjin_id = j.houjin_id
@@ -658,7 +665,7 @@ async def saihikiate(db: Database, user: str, *, kyoten_cd: str | None = None, h
             j = cache.get(r["juchu_no"]) or await _juchu(db, r["juchu_no"])
             cache[r["juchu_no"]] = j
             m = (await _meisai_rows(db, j["juchu_id"], r["gyou_no"]))[0]
-            done, need = await _jidou(db, user, S_SAIHIKIATE, j, m)
+            done, need = await _jidou(db, user, shori, j, m)
             out += [{"juchu_no": r["juchu_no"], **x} for x in done]
             if need > 0:
                 fusoku.append({"juchu_no": r["juchu_no"], "gyou_no": r["gyou_no"], "nouki_bi": m["nouki_bi"], "fusoku": need})

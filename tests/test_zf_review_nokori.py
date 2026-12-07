@@ -157,6 +157,11 @@ async def test_torikomi_hikiate_nouki_jun(db):
         late = await juchu.juchu_shousai(db, no["PO-ZF-LATE"])
         assert [m["hikiate_suu"] for m in early["meisai"]] == [D(30), D(10)]
         assert [m["hikiate_suu"] for m in late["meisai"]] == [D(0)]
+        # 取込の中の引当は最初の引当なので、処理名は「再引当」ではなく JUCHU.HIKIATE（DESIGN_NOTES 214）
+        shori = await db.query("""SELECT DISTINCT h.touroku_shori FROM T_JUCHU_HIKIATE h
+                                    JOIN T_JUCHU_MEISAI m ON m.juchu_meisai_id = h.juchu_meisai_id
+                                    JOIN T_JUCHU j ON j.juchu_id = m.juchu_id WHERE j.juchu_no = $1""", [no["PO-ZF-EARLY"]])
+        assert [x["touroku_shori"] for x in shori] == ["JUCHU.HIKIATE"]
         # 引当なしの取込は今までどおり引き当てない
         r = await torikomi.juchu_torikomi(db, "watanabe", "j.csv",
                                           (head + "PO-ZF-NONE,顧客,T-CUST01,,JP1,,FG-9100,,1,2026-12-10,,\n").encode())
