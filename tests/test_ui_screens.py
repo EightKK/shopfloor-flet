@@ -14,6 +14,7 @@ CASES = [
     ("/zaiko", {}), ("/zaiko", {"view": "1"}), ("/zaiko", {"view": "2"}), ("/zaiko", {"view": "3"}),
     ("/zaiko", {"view": "4"}), ("/zaiko", {"view": "5"}), ("/zaiko", {"view": "5", "uh": "kingaku"}),
     ("/hinshitsu", {}), ("/hinshitsu", {"no": "JP1-0004821771"}), ("/hinshitsu", {"tab": "1"}), ("/hinshitsu", {"tab": "2"}),
+    ("/souchi", {}), ("/souchi", {"kyoten": "JP1", "cd": "CL-120-02"}), ("/souchi", {"kyoten": "JP1", "cd": "PL-300-08"}),
     ("/souko", {}), ("/souko", {"tab": "1"}), ("/souko", {"tab": "2"}),
     ("/idou", {}), ("/idou", {"no": "MV-JP1-261127-0001"}), ("/idou", {"tsumu": "JP1-0004821808"}),
     ("/trace", {}), ("/trace", {"genpinhyo_no": "JP1-0004821780"}),

@@ -18,7 +18,7 @@ from ._common import (LOT_SELECT, add_rireki, add_ukeharai, buzai_shiyou_chuu, c
 from .errors import GyoumuError, juuyou_jun
 from . import _hikiate as H
 from .lot_henkan import add_input, add_output, bunkatsu_core, create_henkan
-from . import seizou_shiji
+from . import seizou_shiji, souchi
 
 S_KAISHI = "KOUTEI_JISSEKI.KAISHI"
 S_SAGYOUSHA = "KOUTEI_JISSEKI.SAGYOUSHA_TSUIKA"
@@ -334,7 +334,8 @@ async def _jisseki_view(db: Database, j: dict) -> dict:
             "sagyousha": [{"sagyousha_cd": w["sagyousha_cd"], "sagyousha_mei": w["sagyousha_mei"],
                            "tsuika_nichiji": w["tsuika_nichiji"], "kousuu_fun": w["kousuu_fun"]}
                           for w in await _jisseki_workers(db, j["koutei_jisseki_id"])],
-            "souchi": [{"souchi_cd": s["souchi_cd"], "souchi_mei": s["souchi_mei"], "kadou_jikan_fun": s["kadou_jikan_fun"]}
+            "souchi": [{"souchi_cd": s["souchi_cd"], "souchi_mei": s["souchi_mei"], "kadou_jikan_fun": s["kadou_jikan_fun"],
+                        "kadou_joutai_kbn": s["kadou_joutai_kbn"]}
                        for s in await _jisseki_devices(db, j["koutei_jisseki_id"])],
             "kukan": kukan, "keika_fun": int(keika)}
 
@@ -833,8 +834,10 @@ async def _buzai_kanryou_kenshou(db: Database, j: dict) -> None:
 
 async def chuudan(db: Database, user: str, koutei_jisseki_id: int, chuudan_riyuu_cd: str) -> dict:
     """中断：作業中の区間を中断理由つきで閉じ、工程実績を中断にする（ロットは着手中のまま）。
+    理由が装置異常なら、使っている装置（稼働のもの）を停止（理由＝故障）にし、装置状態履歴にこの工程実績を結ぶ。同じ装置で作業中の
+    ほかの工程実績も中断になる（souchi.chuudan_teishi。DESIGN_NOTES 179）。
 
-    戻り値: _jisseki_view の dict
+    戻り値: _jisseki_view の dict ＋ 'souchi_teishi': [停止にした装置コード]
     例外: CHUUDAN_RIYUU_HITSUYOU、JISSEKI_JOUTAI
     """
     if not chuudan_riyuu_cd or chuudan_riyuu_cd not in [c for c, _j, _e in CODES["CHUUDAN_RIYUU_CD"]]:
@@ -842,30 +845,31 @@ async def chuudan(db: Database, user: str, koutei_jisseki_id: int, chuudan_riyuu
     async with db.transaction():
         j = await _jisseki(db, koutei_jisseki_id)
         _require(j, ("STARTED",))
-        await _close_kukan(db, user, S_CHUUDAN, koutei_jisseki_id, utcnow(), chuudan_riyuu_cd)
+        now = utcnow()
+        await _close_kukan(db, user, S_CHUUDAN, koutei_jisseki_id, now, chuudan_riyuu_cd)
         await update(db, "T_KOUTEI_JISSEKI", koutei_jisseki_id, {"joutai_kbn": "PAUSED"}, user, S_CHUUDAN)
-        return await _jisseki_view(db, await _jisseki(db, koutei_jisseki_id))
+        teishi = await souchi.chuudan_teishi(db, user, S_CHUUDAN, koutei_jisseki_id, chuudan_riyuu_cd, now)
+        return {**await _jisseki_view(db, await _jisseki(db, koutei_jisseki_id)), "souchi_teishi": teishi}
 
 
 async def saikai(db: Database, user: str, koutei_jisseki_id: int) -> dict:
     """再開：保留（対象ロットのすべて。一緒に加工する対象を含む）と装置（稼働状態）を再検証し、新しい区間を始めて
-    工程実績を着手に戻す。
+    工程実績を着手に戻す。装置がこの工程実績の中断（装置異常）で止めた停止のままなら、稼働に戻してから再開する。別の停止・
+    保全中・廃止なら SOUCHI_KADOU_FUKA（souchi.saikai_fukki。DESIGN_NOTES 179）。
 
-    戻り値: _jisseki_view の dict
+    戻り値: _jisseki_view の dict ＋ 'souchi_fukki': [稼働に戻した装置コード]
     例外: HORYUU_CHUU・KIGEN_GIRE（文言の頭に対象ロットの現品票番号）、SOUCHI_KADOU_FUKA、JISSEKI_JOUTAI
     """
     async with db.transaction():
         j = await _jisseki(db, koutei_jisseki_id)
         _require(j, ("PAUSED",))
         await _taishou_horyuu_kenshou(db, koutei_jisseki_id)
-        for d in await _jisseki_devices(db, koutei_jisseki_id):
-            if d["kadou_joutai_kbn"] != "RUN":
-                raise GyoumuError("SOUCHI_KADOU_FUKA", souchi_cd=d["souchi_cd"],
-                                  kadou_joutai=label("KADOU_JOUTAI_KBN", d["kadou_joutai_kbn"]))
-        await insert(db, "T_KOUTEI_JISSEKI_KUKAN", {"koutei_jisseki_id": koutei_jisseki_id, "kaishi_nichiji": utcnow()},
+        now = utcnow()
+        fukki = await souchi.saikai_fukki(db, user, S_SAIKAI, koutei_jisseki_id, now)
+        await insert(db, "T_KOUTEI_JISSEKI_KUKAN", {"koutei_jisseki_id": koutei_jisseki_id, "kaishi_nichiji": now},
                      user, S_SAIKAI)
         await update(db, "T_KOUTEI_JISSEKI", koutei_jisseki_id, {"joutai_kbn": "STARTED"}, user, S_SAIKAI)
-        return await _jisseki_view(db, await _jisseki(db, koutei_jisseki_id))
+        return {**await _jisseki_view(db, await _jisseki(db, koutei_jisseki_id)), "souchi_fukki": fukki}
 
 
 async def furyou_touroku(db: Database, user: str, koutei_jisseki_id: int, furyou: dict) -> dict:

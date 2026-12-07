@@ -122,6 +122,7 @@ NOT_NULL_EXTRA: dict[str, set[str]] = {
     "T_JUCHU_HIKIATE": {"JUCHU_MEISAI_ID", "LOT_ID", "HIKIATE_SUURYOU"},
     "T_SEIZOU_SHIJI": {"KYOTEN_ID", "SEIHIN_BOP_ID", "HINMOKU_ID", "SHIJI_SUURYOU", "TANI", "NOUKI_BI"},
     "T_LOT_KIGEN_RIREKI": {"LOT_ID", "HENKOU_RIYUU", "HENKOU_NICHIJI"},
+    "T_SOUCHI_JOUTAI_RIREKI": {"SOUCHI_ID", "KAISHI_NICHIJI"},
 }
 
 DEFAULTS = {
@@ -152,7 +153,8 @@ KBN_DEFAULTS = {
 
 NULLABLE_KBN = {("M_KOUTEI_GROUP_STEP", "SHIKYUU_KEITAI_KBN"), ("T_LOT", "KOUTEI_JOUTAI_KBN"),
                 ("T_LOT_HENKAN_SHUTSURYOKU", "SHUTSURYOKU_KBN"), ("M_KENSA_KIKAKU_KOUMOKU", "HANTEI_HOUSHIKI_KBN"),
-                ("T_FUTEKIGOU", "SHOCHI_KBN"), ("T_LOT_HENKAN", "HENKAN_RIYUU_KBN")}
+                ("T_FUTEKIGOU", "SHOCHI_KBN"), ("T_LOT_HENKAN", "HENKAN_RIYUU_KBN"),
+                ("T_SOUCHI_JOUTAI_RIREKI", "TEISHI_RIYUU_KBN")}
 
 # 一意キーだが NULL を許す列（端末側取引ID はオフライン入力のときだけ入る）
 NULLABLE_UK = {("T_KOUTEI_JISSEKI", "TANMATSU_TORIHIKI_ID")}
@@ -177,6 +179,9 @@ EXTRA_CHECKS = {
     "T_JUCHU_HIKIATE": ["HIKIATE_SUURYOU > 0"],
     "T_SEIZOU_SHIJI": ["SHIJI_SUURYOU > 0"],
     "M_HINMOKU": ["YUUKOU_NISSUU IS NULL OR YUUKOU_NISSUU >= 0"],
+    # 装置状態履歴：終了は開始より前にしない。停止理由は停止・保全中の行だけ（DESIGN_NOTES 178）
+    "T_SOUCHI_JOUTAI_RIREKI": ["SHUURYOU_NICHIJI IS NULL OR SHUURYOU_NICHIJI >= KAISHI_NICHIJI",
+                               "TEISHI_RIYUU_KBN IS NULL OR KADOU_JOUTAI_KBN IN ('STOP', 'MAINT')"],
     # 理由は分割（4種）と統合（2種）だけ。codes.HENKAN_RIYUU_BY_SHUBETSU から作る
     "T_LOT_HENKAN": ["HENKAN_RIYUU_KBN IS NULL OR " + " OR ".join(
         f"(HENKAN_SHUBETSU_KBN = '{k}' AND HENKAN_RIYUU_KBN IN ({', '.join(repr(x) for x in v)}))"
@@ -197,6 +202,13 @@ EXTRA_INDEXES = [
     ("M_CODE", ["CODE_SHUBETSU", "HYOUJI_JUN"]),
     ("T_JUCHU_HIKIATE", ["LOT_ID", "JOUTAI_KBN"]),
     ("T_SEIZOU_SHIJI", ["KYOTEN_ID", "JOUTAI_KBN"]),
+    ("T_SOUCHI_JOUTAI_RIREKI", ["SOUCHI_ID", "KAISHI_NICHIJI"]),
+]
+
+# 条件つきの一意インデックス：(表, 列, 条件, 名前の後ろ)。SAKUJO_FLG = 0 に条件を足す。
+# 装置状態履歴の今の行（終了日時が空）は装置ごとに1つ（DESIGN_NOTES 178）
+PARTIAL_UNIQUES = [
+    ("T_SOUCHI_JOUTAI_RIREKI", ["SOUCHI_ID"], "SHUURYOU_NICHIJI IS NULL", "GENZAI"),
 ]
 
 ATTR_RE = re.compile(r"^(?:(PK/FK|FK/UK|PK|FK|UK)\s+)?([A-Z][A-Z0-9_]*)\s*(.*)$")
@@ -393,6 +405,10 @@ def generate(design_path: Path = design_doc.DEFAULT_PATH) -> tuple[str, dict]:
         for uk in uks:
             name = ident("UK_" + t + "_" + "_".join(uk))
             out.append(f"CREATE UNIQUE INDEX {name} ON {t} ({', '.join(uk)}) WHERE SAKUJO_FLG = 0;")
+        for pt, pcols, cond, suffix in PARTIAL_UNIQUES:
+            if pt == t:
+                name = ident("UK_" + t + "_" + "_".join(pcols) + "_" + suffix)
+                out.append(f"CREATE UNIQUE INDEX {name} ON {t} ({', '.join(pcols)}) WHERE SAKUJO_FLG = 0 AND {cond};")
         out.append("")
         meta["tables"].append(t)
 

@@ -280,6 +280,19 @@ EN: dict[str, str] = {
     "使用期限の変更": "Change expiry date", "新しい使用期限（空で期限なし）": "New expiry (blank = none)",
     "理由（再検査で延長など）": "Reason (e.g. extended after re-test)", "期限を変える": "Change", "有効日数": "Shelf life (days)",
     "出荷前検査": "Pre-ship inspection",
+    # 設備（DESIGN_NOTES 178〜）
+    "設備": "Equipment", "装置一覧": "Equipment", "稼働にする": "Set running", "停止にする": "Set stopped",
+    "保全にする": "Set maintenance", "廃止にする": "Retire", "期間の集計": "Period summary", "今日": "Today", "7日": "7 days",
+    "30日": "30 days", "停止": "Stopped", "保全": "Maintenance", "平均復旧": "Mean time to repair", "実作業": "Actual work",
+    "止まっていなかった割合（暦時間）": "Not-stopped ratio (calendar time)", "この状態から": "In this state since",
+    "中断で停止": "Stopped by pause", "使用中": "In use", "（理由なし）": "(no reason)", "今": "Now",
+    "この期間の停止・保全はありません": "No stops or maintenance in this period", "履歴はありません": "No history",
+    "装置はありません": "No equipment", "装置が選ばれていません": "No equipment selected",
+    "左から装置を選んでください": "Select equipment on the left", "任意": "Optional",
+    "装置を押すと状態の変更・集計・履歴が出ます": "Select equipment to change its state and see summary and history",
+    "装置が止まったら「停止にする」で理由を選びます": "When it stops, press “Set stopped” and choose a reason",
+    "直ったら「稼働にする」を押します": "When fixed, press “Set running”",
+    "期間を切り替えて停止の時間と理由を見ます": "Switch the period to see stop time and reasons",
 }
 
 

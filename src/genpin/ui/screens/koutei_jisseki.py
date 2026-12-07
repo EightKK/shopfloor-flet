@@ -56,6 +56,12 @@ def _hin(row: dict) -> str:
     return f"{row.get('itm_cd') or ''} {row.get('sub1') or ''}".strip()
 
 
+def _souchi_hyouji(souchi: list[dict]) -> str:
+    """使う装置の表示。稼働以外は状態を添える（中断（装置異常）で止めた装置など。DESIGN_NOTES 179）。"""
+    return "、".join(s["souchi_cd"] + (f"（{label('KADOU_JOUTAI_KBN', s['kadou_joutai_kbn'])}）"
+                                      if s.get("kadou_joutai_kbn") not in (None, "RUN") else "") for s in souchi)
+
+
 def _joutai_cell(r: dict) -> ft.Control:
     """作業リストの「状態・納期」：状態の下に製造指示の納期（過ぎていれば橙の太字）と「急ぎ」の小札（DESIGN_NOTES 166）。
     指示なしは状態だけ（960px 幅でも工程名を詰めないよう、納期は別の列にしない）。"""
@@ -397,7 +403,7 @@ class Jisseki:
                                            + ("　急ぎ" if lot.get("seizou_yuusendo_kbn") == "HIGH" else "")))
         if y.get("souchi_hitsuyou") or (j and j.get("souchi")):
             if j and j.get("souchi"):
-                sv = "、".join(s["souchi_cd"] for s in j["souchi"])
+                sv = _souchi_hyouji(j["souchi"])
             elif self.souchi:
                 sv = self.souchi["souchi_cd"]
             else:
@@ -632,7 +638,7 @@ class Jisseki:
         ]
         if y.get("souchi_hitsuyou") or (j and j.get("souchi")):
             if j and j.get("souchi"):
-                sv = "、".join(s["souchi_cd"] for s in j["souchi"])
+                sv = _souchi_hyouji(j["souchi"])
             else:
                 sv = self.souchi["souchi_cd"] if self.souchi else "未スキャン"
             items.append(("装置", sv))
@@ -881,7 +887,9 @@ class Jisseki:
         async def go(code):
             r = await self.guarded(lambda: kj.chuudan(self.db, self.u["user_cd"], self.jid(), code))
             if r:
-                self.last = {"kind": "warn", "text": f"中断しました（{label('CHUUDAN_RIYUU_CD', code)}）"}
+                teishi = r.get("souchi_teishi")   # 装置異常なら装置も停止にした（DESIGN_NOTES 179）
+                self.last = {"kind": "warn", "text": f"中断しました（{label('CHUUDAN_RIYUU_CD', code)}）"
+                             + (f"　装置 {'、'.join(teishi)} を停止にしました" if teishi else "")}
                 await self.reload()
                 self.draw()
                 self.ctx.log("chuudan", code)
@@ -891,7 +899,8 @@ class Jisseki:
     async def saikai(self):
         r = await self.guarded(lambda: kj.saikai(self.db, self.u["user_cd"], self.jid()))
         if r:
-            self.last = {"kind": "ok", "text": "再開しました"}
+            fukki = r.get("souchi_fukki")
+            self.last = {"kind": "ok", "text": "再開しました" + (f"　装置 {'、'.join(fukki)} を稼働に戻しました" if fukki else "")}
             await self.reload()
             self.draw()
             self.ctx.log("saikai")

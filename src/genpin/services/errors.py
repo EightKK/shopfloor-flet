@@ -203,6 +203,12 @@ MESSAGES: dict[str, dict] = {
                             "level": "WARN"},
     "SEIZOU_HAKKOU_OKURE": {"text": "着手期限 {kigen_bi}（納期 {nouki_bi} − 標準LT {lt} 日）を過ぎて、未発行が {mi_hakkou} 残っています。",
                             "level": "WARN"},
+    # ---- 設備：装置の状態（services/souchi.py。DESIGN_NOTES 178〜） ----
+    "SOUCHI_JOUTAI_FUSEI": {"text": "装置の状態 {joutai} は選べません。"},
+    "SOUCHI_RIYUU_HITSUYOU": {"text": "{joutai}にする理由を選んでください。"},
+    "SOUCHI_JOUTAI_ONAJI": {"text": "{souchi_cd} はすでに{joutai}です。"},
+    "SOUCHI_JOUTAI_HOSHU_FUKA": {"text": "{souchi_cd} の稼働状態はマスタ保守では変えられません（今は{joutai}）。設備の画面で変えてください。"},
+    "SOUCHI_KIKAN_FUSEI": {"text": "集計の期間が正しくありません。開始を終了より前にしてください。"},
     # ---- 製造日・使用期限・出荷前検査（DESIGN_NOTES 169〜） ----
     "KIGEN_GIRE": {"text": "ロット {genpinhyo_no} は使用期限（{kigen}）を過ぎています。"
                            "品質管理に使用期限の見直しか処置（廃棄など）を頼んでください。"},

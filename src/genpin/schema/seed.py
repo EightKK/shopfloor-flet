@@ -130,7 +130,7 @@ async def _masters(db: Database) -> _Ids:
     for hj, cd, mei, kt, k, ku, st in [("A", "CL-120-01", "成形機1号", "CL-120", "JP1", "SM1", "RUN"),
                                        ("A", "CL-120-02", "成形機2号", "CL-120", "JP1", "SM1", "RUN"),
                                        ("A", "PL-300-07", "めっき槽", "PL-300", "JP1", "PL1", "RUN"),
-                                       ("A", "PL-300-08", "めっき槽", "PL-300", "JP1", "PL1", "MAINT"),
+                                       ("A", "PL-300-08", "めっき槽", "PL-300", "JP1", "PL1", "RUN"),   # 11/24 から保全中（_demo_souchi）
                                        ("A", "MT-10-01", "膜厚計", "MT-10", "JP2", "KK1", "RUN"),
                                        ("B", "AS-50-01", "組立機1号", "AS-50", "TH1", "AS1", "RUN")]:
         I["s:" + cd] = await ins("M_SOUCHI", {"houjin_id": I[hj], "souchi_katashiki_id": I["kt:" + kt],
@@ -325,6 +325,7 @@ async def _masters(db: Database) -> _Ids:
     await seed_juchu_master(db)
     await seed_seizou_shiji_master(db)
     await seed_kigen_master(db)
+    await seed_souchi_master(db)
     return I
 
 
@@ -519,6 +520,62 @@ async def seed_kigen_master(db: Database, user: str = SEED) -> int:
     return n
 
 
+# 設備（DESIGN_NOTES 178〜）。機能 SOUCHI の権限：(ロール, 強さ)。班長が状態を変え、作業者・品質は参照（DESIGN_NOTES 182）
+SOUCHI_KENGEN = [("LEADER", "WRITE"), ("OPERATOR", "READ"), ("QC", "READ")]
+# 装置の長い停止のアラート条件：(法人, ルールコード, 対象, 条件, 通知先)（DESIGN_NOTES 183）
+SOUCHI_ALERT = [("A", "AL-SOUCHI", "SOUCHI_TEISHI", '{"jikan": 2}', "leader-jp1")]
+
+
+async def seed_souchi_master(db: Database, user: str = SEED) -> int:
+    """設備の権限（M_ROLE_KENGEN）と装置の長い停止のアラート条件を入れる。コードで引き、無いもの・登録済みのものは飛ばす。
+    サンプルの投入と、装置状態履歴の表が無かった版の DB を移行するとき（migrate.UPGRADES）に使う。入れた行数を返す。"""
+    n = 0
+    for role_cd, kg in SOUCHI_KENGEN:
+        r = await one(db, "SELECT role_id FROM M_ROLE WHERE role_cd = $1 AND sakujo_flg = 0", [role_cd])
+        if not r or await one(db, "SELECT 1 AS x FROM M_ROLE_KENGEN WHERE role_id = $1 AND kinou_cd = 'SOUCHI' "
+                                  "AND sakujo_flg = 0", [r["role_id"]]):
+            continue
+        await insert(db, "M_ROLE_KENGEN", {"role_id": r["role_id"], "kinou_cd": "SOUCHI", "kengen_kbn": kg}, user, SEED)
+        n += 1
+    for hj, cd, kbn, jouken, saki in SOUCHI_ALERT:
+        h = await one(db, "SELECT houjin_id FROM M_HOUJIN WHERE houjin_cd = $1 AND sakujo_flg = 0", [hj])
+        if not h or await one(db, "SELECT 1 AS x FROM M_ALERT_RULE WHERE alert_rule_cd = $1 AND sakujo_flg = 0", [cd]):
+            continue
+        await insert(db, "M_ALERT_RULE", {"houjin_id": h["houjin_id"], "alert_rule_cd": cd, "taishou_kbn": kbn,
+                                          "jouken": jouken, "tsuuchisaki": saki, "yuukou_flg": 1}, user, SEED)
+        n += 1
+    return n
+
+
+async def _demo_souchi(db: Database, at) -> None:
+    """装置の状態の履歴のサンプル（DESIGN_NOTES 184）。全装置は 11/1 から稼働の記録で始め、停止・復旧を理由の違う形で入れる。
+    今止まっているのは JP2 の膜厚計 MT-10-01（故障）と、保全中のめっき槽 PL-300-08（定期保全）。テスト・画面の確認が着手に使う
+    装置（CL-120-01・02、PL-300-07、AS-50-01）は今は稼働。サンプルの作業の時間とは重ねない（作業中の中断を起こさない）。"""
+    from genpin.services import souchi
+    await at(jst(1, 8))
+    for r in await db.query("SELECT souchi_id FROM M_SOUCHI WHERE sakujo_flg = 0 ORDER BY souchi_id"):
+        await souchi.hajime(db, SEED, SEED, r["souchi_id"])
+    for kyoten, cd, t, joutai, riyuu, bikou, user in [
+            ("JP1", "CL-120-01", jst(18, 15), "STOP", "KOSHOU", "金型の温度が上がらない（ヒーターの断線）", "nakamura"),
+            ("JP1", "CL-120-01", jst(18, 15, 45), "RUN", None, "ヒーターを交換", "nakamura"),
+            ("JP1", "CL-120-01", jst(20, 16), "MAINT", "TEIKI_HOZEN", "月次点検", "nakamura"),
+            ("JP1", "CL-120-01", jst(20, 17, 30), "RUN", None, None, "nakamura"),
+            ("JP1", "CL-120-02", jst(21, 10), "STOP", "DANDORI", "金型の交換", "nakamura"),
+            ("JP1", "CL-120-02", jst(21, 10, 30), "RUN", None, None, "nakamura"),
+            ("JP1", "CL-120-02", jst(25, 14), "STOP", "ZAIRYOU_MACHI", "樹脂の補充待ち", "nakamura"),
+            ("JP1", "CL-120-02", jst(25, 15, 10), "RUN", None, None, "nakamura"),
+            ("JP1", "PL-300-07", jst(22, 10), "STOP", "KOSHOU", "ヒーターの警報", "nakamura"),
+            ("JP1", "PL-300-07", jst(22, 11, 20), "RUN", None, "警報の原因（センサーの汚れ）を清掃", "nakamura"),
+            ("JP1", "PL-300-07", jst(26, 13), "STOP", "HINSHITSU", "めっき液の濃度の確認", "nakamura"),
+            ("JP1", "PL-300-07", jst(26, 13, 40), "RUN", None, None, "nakamura"),
+            ("JP1", "PL-300-08", jst(24, 17), "MAINT", "TEIKI_HOZEN", "めっき液の入れ替えと槽の点検", "nakamura"),
+            ("TH1", "AS-50-01", ict(21, 14), "STOP", "SONOTA", "構内の電気設備の点検で停電", "somchai"),
+            ("TH1", "AS-50-01", ict(21, 14, 25), "RUN", None, None, "somchai"),
+            ("JP2", "MT-10-01", jst(27, 8, 10), "STOP", "KOSHOU", "表示が出ない。メーカーに修理を依頼", "nakamura")]:
+        await at(t)
+        await souchi.joutai_henkou(db, user, kyoten, cd, joutai, riyuu, bikou)
+
+
 # 作業標準：(法人, 品目コード, SUB1, 工程コード, 版, 標準作業時間（分）, 注意事項, [(手順番号, 手順の内容, 管理のポイント)])
 SAGYOU_HYOUJUN = [
     ("A", "SEMI-2030", "", "SEIKEI", 1, 45, "金型を替えた直後は、初品の確認が済むまで量産に入らない", [
@@ -676,6 +733,8 @@ async def _history(db: Database, I: _Ids) -> None:
     FG, SEMI = "bop:FG-7310-A:v3", "bop:SEMI-2040:v2"
     # ---- 製造指示（DESIGN_NOTES 168）。発行より前に登録し、発行で紐づける ----
     MO = await _demo_seizou_shiji(db, I, at)
+    # ---- 装置の状態の履歴（DESIGN_NOTES 184）。作業を着手する前に入れる（止めても中断にする作業が無いように） ----
+    await _demo_souchi(db, at)
     # ---- H1：1770（FG v3, 600）→ ランクA 1777 はK社でリード加工 → タイへ出荷 → タイで組立 → 製品を日本へ ----
     await issue("JP1-0004821770", FG, 600, jst(17, 8), gaibu="PO-26-11-0101")
     await step("JP1-0004821770", "JP1", "S1003", jst(17, 8, 30), jst(17, 10, 30), souchi="CL-120-01", ryouhin=600,

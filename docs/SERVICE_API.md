@@ -136,6 +136,11 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | SEIZOU_NOUKI_OKURE |  | WARN | 納期 {nouki_bi} を過ぎています（未完了 {zan}）。 |
 | SEIZOU_OKURE_MIKOMI |  | WARN | {genpinhyo_no} は残りの工程の標準LTで {mikomi_bi} に終わる見込みで、納期 {nouki_bi} に遅れます。 |
 | SEIZOU_HAKKOU_OKURE |  | WARN | 着手期限 {kigen_bi}（納期 {nouki_bi} − 標準LT {lt} 日）を過ぎて、未発行が {mi_hakkou} 残っています。 |
+| SOUCHI_JOUTAI_FUSEI |  | ERROR | 装置の状態 {joutai} は選べません。 |
+| SOUCHI_RIYUU_HITSUYOU |  | ERROR | {joutai}にする理由を選んでください。 |
+| SOUCHI_JOUTAI_ONAJI |  | ERROR | {souchi_cd} はすでに{joutai}です。 |
+| SOUCHI_JOUTAI_HOSHU_FUKA |  | ERROR | {souchi_cd} の稼働状態はマスタ保守では変えられません（今は{joutai}）。設備の画面で変えてください。 |
+| SOUCHI_KIKAN_FUSEI |  | ERROR | 集計の期間が正しくありません。開始を終了より前にしてください。 |
 | KIGEN_GIRE |  | ERROR | ロット {genpinhyo_no} は使用期限（{kigen}）を過ぎています。品質管理に使用期限の見直しか処置（廃棄など）を頼んでください。 |
 | KIGEN_FUSEI |  | ERROR | 使用期限（{kigen}）が製造日（{seizou_bi}）より前です。日付を見直してください。 |
 | KIGEN_RIYUU_NASHI |  | ERROR | 使用期限を変える理由を入れてください。 |
@@ -264,8 +269,10 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 
 ```text
 中断：作業中の区間を中断理由つきで閉じ、工程実績を中断にする（ロットは着手中のまま）。
+理由が装置異常なら、使っている装置（稼働のもの）を停止（理由＝故障）にし、装置状態履歴にこの工程実績を結ぶ。同じ装置で作業中の
+ほかの工程実績も中断になる（souchi.chuudan_teishi。DESIGN_NOTES 179）。
 
-戻り値: _jisseki_view の dict
+戻り値: _jisseki_view の dict ＋ 'souchi_teishi': [停止にした装置コード]
 例外: CHUUDAN_RIYUU_HITSUYOU、JISSEKI_JOUTAI
 ```
 
@@ -523,9 +530,10 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 
 ```text
 再開：保留（対象ロットのすべて。一緒に加工する対象を含む）と装置（稼働状態）を再検証し、新しい区間を始めて
-工程実績を着手に戻す。
+工程実績を着手に戻す。装置がこの工程実績の中断（装置異常）で止めた停止のままなら、稼働に戻してから再開する。別の停止・
+保全中・廃止なら SOUCHI_KADOU_FUKA（souchi.saikai_fukki。DESIGN_NOTES 179）。
 
-戻り値: _jisseki_view の dict
+戻り値: _jisseki_view の dict ＋ 'souchi_fukki': [稼働に戻した装置コード]
 例外: HORYUU_CHUU・KIGEN_GIRE（文言の頭に対象ロットの現品票番号）、SOUCHI_KADOU_FUKA、JISSEKI_JOUTAI
 ```
 
@@ -1609,6 +1617,70 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
 戻り値: shousai と同じ形。例外: SEIZOU_SHIJI_JOUTAI, SEIZOU_RIYUU_NASHI
 ```
 
+## souchi.py
+
+設備：装置の稼働状態の変更と履歴（T_SOUCHI_JOUTAI_RIREKI）、装置の一覧・1台の履歴・期間の集計（DESIGN_NOTES 178〜）。
+
+- 状態（稼働・停止・保全中・廃止）は装置状態履歴に追記で残す。状態を変えると今の行（終了日時が空）を閉じて新しい行を足し、
+  M_SOUCHI.KADOU_JOUTAI_KBN（今の状態。着手・再開の検証に使う）を同じ値にする。書き換えるのはこのモジュールの `kirikae` だけ。
+- 変える経路：設備の画面（joutai_henkou）、工程実績の中断（理由＝装置異常で、使っている装置を「故障」で止める）と再開（その中断で
+  止めた停止のままなら稼働に戻す）。マスタ保守・取込は登録のときの最初の状態だけを決める（hajime）。
+- 停止・保全中にすると、その装置を使って作業中（着手）の工程実績を中断にする（保留と同じ作り。理由は codes.TEISHI_TO_CHUUDAN）。
+- 集計の時間は暦時間（直・シフト・稼働日のモデルは無い）。秒で足して、分は切り捨ての整数で返す。
+判断は docs/DESIGN_NOTES.md 178〜。
+
+### `souchi.joutai_henkou(db: Database, user: str, kyoten_cd: str, souchi_cd: str, joutai_kbn: str, riyuu_kbn: str | None = None, bikou: str | None = None) -> dict`
+
+```text
+装置の稼働状態を変える（設備の画面）。今の行を閉じて新しい行を足す。
+
+引数: joutai_kbn＝RUN/STOP/MAINT/RETIRED、riyuu_kbn＝停止理由（停止・保全中のとき必須。codes.TEISHI_RIYUU_KBN）、bikou＝任意
+停止・保全中・廃止にすると、その装置を使って作業中（着手）の工程実績を中断にする（中断理由は停止理由から
+codes.TEISHI_TO_CHUUDAN、廃止は「その他」。再開は装置を稼働に戻してから）。中断中の工程実績はそのまま。
+戻り値: {'souchi': souchi_ichiran の1行, 'chuudan': [中断にした工程実績番号]}
+例外: SOUCHI_NASHI、SOUCHI_JOUTAI_FUSEI、SOUCHI_RIYUU_HITSUYOU、SOUCHI_JOUTAI_ONAJI（今と同じ状態）
+```
+
+### `souchi.shuukei(db: Database, *, kaishi, shuuryou=None, houjin_cd: str | None = None, kyoten_cd: str | None = None, souchi_cd: str | None = None) -> dict`
+
+```text
+期間（kaishi 以上 shuuryou 未満。shuuryou 省略・未来は今まで）の装置ごとの集計。時間は暦時間で、分は切り捨ての整数。
+
+  teishi_fun・hozen_fun＝期間に重なる停止・保全中の時間／teishi_kaisuu・hozen_kaisuu＝期間に始まった停止・保全中の行の数／
+  heikin_fukkyuu_fun＝期間に始まって稼働などに戻った停止の、1回あたりの長さの平均（期間の外にはみ出た分も含む。無ければ None）／
+  riyuu＝停止・保全中の理由別 [{'joutai_kbn','teishi_riyuu_kbn'（最初の行・移行の行は None）,'fun','kaisuu'}]（時間の長い順）／
+  jissagyou_fun＝その装置を使った工程実績（取消を除く）の作業区間の合計（期間で切る。作業中の区間は今まで）／
+  kiroku_fun＝記録のある暦時間（期間のうち、装置の最初の履歴より後で、廃止の間を除く）／
+  koyomi_hiteishi_ritsu＝暦時間で止まっていなかった割合（%）＝ 1 −（停止＋保全中）÷ 記録のある暦時間。直・シフトを持たないので
+  稼働率（OEE など）ではない（DESIGN_NOTES 181）。記録のある時間が無ければ None。
+戻り値: {'kaishi','shuuryou'（ISO。今で切ったもの）,'kikan_fun',
+         'souchi': [souchi_ichiran の列のうち souchi_cd・souchi_mei・kyoten_cd・sagyouku_cd・kadou_joutai_kbn ＋ 上の項目]}
+例外: SOUCHI_KIKAN_FUSEI（開始が終了以後・開始が無い）
+```
+
+### `souchi.souchi_ichiran(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None, souchi_cd: str | None = None) -> list[dict]`
+
+```text
+装置の一覧（拠点・装置コードの順）。今の状態と、その状態になってからの経過、今の理由、使用中の工程実績。
+
+引数: houjin_cd・kyoten_cd で絞る（souchi_cd は kyoten_cd と一緒に1台）
+戻り値: [{'souchi_id','souchi_cd','souchi_mei','kyoten_cd','kyoten_mei','timezone','sagyouku_cd','sagyouku_mei','souchi_katashiki_cd',
+          'souchi_katashiki_mei','kadou_joutai_kbn','kaishi_nichiji'（今の状態になった日時。履歴が無ければ None）,
+          'keika_fun'（int）,'teishi_riyuu_kbn','bikou','teishi_koutei_jisseki_no'（中断で止めた工程実績）,
+          'shiyou_chuu': [{'koutei_jisseki_no','genpinhyo_no','joutai_kbn'（STARTED/PAUSED）}]}]
+```
+
+### `souchi.souchi_rireki(db: Database, kyoten_cd: str, souchi_cd: str, limit: int = 100) -> dict`
+
+```text
+装置1台の状態の履歴（新しい順）。
+
+戻り値: {'souchi': souchi_ichiran の1行,
+         'rireki': [{'kadou_joutai_kbn','kaishi_nichiji','shuuryou_nichiji'（今の行は None）,'jikan_fun'（今の行は今まで。int）,
+                     'teishi_riyuu_kbn','bikou','koutei_jisseki_no','genpinhyo_no'（工程実績の中断・再開のとき）,'tourokusha'}]}
+例外: SOUCHI_NASHI
+```
+
 ## genka.py
 
 原価：仕入単価・賃率（指定日に有効な値の引き当て）、受入単価の初期値と後からの訂正、締めの判定。
@@ -2025,7 +2097,8 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
   受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定／SEIZOU_OKURE 製造指示の遅れ（未完了の製造指示のうち、
   納期遅れ・遅れ見込み・発行遅れのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166）／
   KIGEN_GIRE 使用期限切れ（期限を過ぎて数量の残るロット）／KIGEN_MAJIKA 使用期限間近（条件 {"nissuu": N}：N 日以内に
-  期限が来るロット。既定 30。どちらも zaiko.kigen_ichiran と同じ判定。DESIGN_NOTES 174）
+  期限が来るロット。既定 30。どちらも zaiko.kigen_ichiran と同じ判定。DESIGN_NOTES 174）／
+  SOUCHI_TEISHI 装置の長い停止（条件 {"jikan": N}：停止〈保全中は除く〉が N 時間を超えて続いている装置。既定 2。DESIGN_NOTES 183）
 戻り値: [{'alert_rule_cd','taishou_kbn','taishou_mei','tsuuchisaki','houjin_cd','kensuu','items': [文字列]}]
 ```
 
@@ -2095,6 +2168,7 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
 機能 JUCHU（受注）は受注の登録・引当・出荷準備と販売単価のマスタ保守に使う（ロール「営業」。参照は IDOU でもよい：
 JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129）。
 機能 SEIZOU_SHIJI（製造指示）は製造指示の登録・変更・打切り・取消に使う（班長が登録、作業者・営業が参照。DESIGN_NOTES 167）。
+機能 SOUCHI（設備）は装置の稼働状態の変更に使う（班長が登録、作業者・品質が参照。DESIGN_NOTES 182）。
 
 ### `kengen.kengen_hyou(db: Database) -> dict`
 

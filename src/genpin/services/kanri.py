@@ -293,7 +293,8 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
       受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定／SEIZOU_OKURE 製造指示の遅れ（未完了の製造指示のうち、
       納期遅れ・遅れ見込み・発行遅れのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166）／
       KIGEN_GIRE 使用期限切れ（期限を過ぎて数量の残るロット）／KIGEN_MAJIKA 使用期限間近（条件 {"nissuu": N}：N 日以内に
-      期限が来るロット。既定 30。どちらも zaiko.kigen_ichiran と同じ判定。DESIGN_NOTES 174）
+      期限が来るロット。既定 30。どちらも zaiko.kigen_ichiran と同じ判定。DESIGN_NOTES 174）／
+      SOUCHI_TEISHI 装置の長い停止（条件 {"jikan": N}：停止〈保全中は除く〉が N 時間を超えて続いている装置。既定 2。DESIGN_NOTES 183）
     戻り値: [{'alert_rule_cd','taishou_kbn','taishou_mei','tsuuchisaki','houjin_cd','kensuu','items': [文字列]}]
     """
     from . import zaiko
@@ -356,6 +357,12 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
                 hin = f"{x['itm_cd']} {x['sub1']}" if x["sub1"] else x["itm_cd"]
                 nokori = f"{-x['nokori_nissuu']}日超過" if x["nokori_nissuu"] < 0 else f"あと{x['nokori_nissuu']}日"
                 items.append(f"{x['genpinhyo_no']}　{hin}　{x['kyoten_cd']}　期限 {x['shiyou_kigen_bi']}（{nokori}）")
+        elif kbn == "SOUCHI_TEISHI":
+            from . import souchi
+            for x in await souchi.teishi_nagai(db, r["houjin_cd"], jouken.get("jikan", 2)):
+                riyuu = label("TEISHI_RIYUU_KBN", x["teishi_riyuu_kbn"]) if x["teishi_riyuu_kbn"] else "理由なし"
+                items.append(f"{x['kyoten_cd']} {x['souchi_cd']}　{x['souchi_mei'] or ''}　{riyuu}"
+                             f"　{x['keika_fun'] // 60}時間{x['keika_fun'] % 60}分停止")
         elif kbn == "INTEG_ERROR":
             for m in await db.query("SELECT message_id, saisou_kaisuu FROM T_RENKEI_SOUSHIN WHERE joutai_kbn = 'FAILED' "
                                     "AND houjin_id = $1 AND sakujo_flg = 0 ORDER BY message_id", [r["houjin_id"]]):

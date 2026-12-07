@@ -147,6 +147,18 @@ async def _seed_kigen(db: Database) -> None:
     await seed_kigen_master(db)
 
 
+async def _souchi_ikou(db: Database) -> None:
+    """装置状態履歴の表を足した DB に、装置ごとに今の稼働状態の最初の行（開始＝移行した時刻、理由なし）を作り、設備の権限と
+    装置の長い停止のアラート条件（ロール・法人A があれば）を入れる（DESIGN_NOTES 185）。"""
+    from genpin.db.base import utcnow
+    from genpin.schema.seed import seed_souchi_master
+    from genpin.services import souchi
+    now = utcnow()
+    for r in await db.query("SELECT souchi_id FROM M_SOUCHI WHERE sakujo_flg = 0 ORDER BY souchi_id"):
+        await souchi.hajime(db, "SYSTEM", "MIGRATE.SOUCHI", r["souchi_id"], now)
+    await seed_souchi_master(db)
+
+
 def _tz_hours_sql(col: str) -> str:
     """拠点のタイムゾーン（M_KYOTEN.TIMEZONE）を時間の差にする SQL の式（db.base._TZ_OFFSETS と同じ固定の差。無いものは 0＝UTC）。"""
     from .base import _TZ_OFFSETS
@@ -319,6 +331,9 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
     # ロットの製造日・使用期限（DESIGN_NOTES 169〜）と使用期限の変更履歴（DESIGN_NOTES 173）
     ("t_lot", "seizou_bi", LOT_SEIZOU_BI_SQL),
     ("t_lot_kigen_rireki", "lot_kigen_rireki_id", schema_ddl("T_LOT_KIGEN_RIREKI"), _seed_kigen),
+    # 装置状態履歴（DESIGN_NOTES 178〜）。今の状態の最初の行（開始＝移行の時刻）、設備の権限、アラート条件を入れる
+    ("t_souchi_joutai_rireki", "souchi_joutai_rireki_id", schema_ddl("T_SOUCHI_JOUTAI_RIREKI") + code_sql("TEISHI_RIYUU_KBN"),
+     _souchi_ikou),
 ]
 
 
@@ -339,6 +354,8 @@ WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = 'JISHOU_KBN' AN
     ("ck_m_alert_rule_1", "SEIZOU_OKURE", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
     # アラートの対象「使用期限切れ・使用期限間近」（DESIGN_NOTES 174）
     ("ck_m_alert_rule_1", "KIGEN_MAJIKA", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
+    # アラートの対象「装置の長い停止」（DESIGN_NOTES 183）
+    ("ck_m_alert_rule_1", "SOUCHI_TEISHI", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
 ]
 
 
