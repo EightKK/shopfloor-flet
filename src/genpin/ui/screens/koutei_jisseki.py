@@ -1220,7 +1220,8 @@ class Jisseki:
             row: list[ft.Control] = btns[i:i + 2]
             if len(row) == 1 and len(btns) > 1:
                 row.append(ft.Container(expand=True))
-            out.append(ft.Row(row, spacing=T.GAP))
+            # 片方だけに製造指示の行が付くと高さが変わるので、上端をそろえる
+            out.append(ft.Row(row, spacing=T.GAP, vertical_alignment=ft.CrossAxisAlignment.START))
         if not ok:
             out.append(C.error_to_panel(hk["errors"][0]))
         return out

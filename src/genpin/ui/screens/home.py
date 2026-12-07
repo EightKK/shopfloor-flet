@@ -35,9 +35,9 @@ def _kpi(label: str, value, icon, *, tone: str = "primary", on_click=None, key: 
         ft.Column([C.txt(label, T.FS_SUB, color=T.SUB, no_wrap=True),
                    C.txt("—" if value is None else f"{value:,}", T.FS_KPI, bold=True,
                          color=T.ORANGE if tone == "warn" else T.TEXT)], spacing=0, tight=True, expand=True),
-        ft.Icon(ft.Icons.CHEVRON_RIGHT, size=22, color=T.FAINT) if on_click else ft.Container(),
-    ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-        padding=ft.Padding.symmetric(horizontal=14, vertical=14), expand=True, on_click=on_click, key=key)
+        ft.Icon(ft.Icons.CHEVRON_RIGHT, size=18, color=T.FAINT) if on_click else ft.Container(),
+    ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),   # 960px で5枚並べても見出し（5文字）が切れない幅
+        padding=ft.Padding.symmetric(horizontal=12, vertical=14), expand=True, on_click=on_click, key=key)
 
 
 def _panel(title: str, count, body: list[ft.Control], *, action=None, key: str | None = None) -> ft.Control:
