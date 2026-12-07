@@ -56,6 +56,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | HIKITSUGI_FUKA |  | ERROR | ロット {genpinhyo_no} は工程の途中にあるため、次の製品を選べません。製品BOP の工程がすべて終わり、在庫になったロットで選んでください。 |
 | HIKITSUGI_SAKI_FUMEI |  | ERROR | 選んだ製品は、このロットの次の製品の候補にありません。 |
 | HIKITSUGI_TORIKESHI_FUKA |  | ERROR | ロット {genpinhyo_no} は次の製品の工程に着手したか移動したため、次の製品を未定に戻せません。 |
+| KANRYOU_TORIKESHI_SHOCHI_ZUMI |  | ERROR | ロット {genpinhyo_no} は不適合 {futekigou_no} で処置（{shochi}）が決まっているため、この完了を取り消せません（処置は取り消せません）。 |
 | HIKITSUGI_ZUMI |  | ERROR | ロット {genpinhyo_no} は次の製品に引き継いでいます。先に次の製品を未定に戻してください。 |
 | SAIBAN_HANI_NASHI |  | ERROR | 拠点 {kyoten_cd} に使える現品票番号の範囲がありません。システム管理者に範囲の割り当てを頼んでください。 |
 | GENPINHYO_NO_FUSEI |  | ERROR | 現品票番号 {genpinhyo_no} はこの拠点の番号範囲に無いか、すでに使われています。 |
@@ -462,9 +463,11 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
       T_LOT_KOUTEI_RIREKI（取消による戻り）。元の変換＝取消、工程実績＝取消。
       ロットの数量・状態・現在ステップを着手前（待ち）に戻す。この完了で作ったロットは数量0・論理削除。
 受注に引き当てたロット（この完了で作ったロット・戻した対象）が使えなくなれば、その引当を自動で外す。
+この完了で作ったロットの処置前（起票だけ）の不適合は論理削除し、それに結び付く保留を解除する（DESIGN_NOTES 198）。
 戻り値: {'koutei_jisseki_id', 'torikeshi_lot_henkan_nos': [..], 'lot': lot_summary（対象ロット）,
          'mukou_lots': [現品票番号]（無効にした新ロット）,'jidou_kaijo': [..]（自動で外した引当）}
-例外: KASHU_SHIYOU_ZUMI（下流で使用済み）、HIKITSUGI_ZUMI（次の製品BOP へ引き継いだ）、JISSEKI_JOUTAI（完了でない）
+例外: KANRYOU_TORIKESHI_SHOCHI_ZUMI（この完了で作ったロットか、完了の後に起票した対象ロットの不適合の処置が決まっている）、
+      KASHU_SHIYOU_ZUMI（下流で使用済み）、HIKITSUGI_ZUMI（次の製品BOP へ引き継いだ）、JISSEKI_JOUTAI（完了でない）
 ```
 
 ### `koutei_jisseki.kensa_kekka_touroku(db: Database, user: str, genpinhyo_no: str, koutei_cd: str, hantei_kbn: str, *, meisai: list[dict] | None = None, nukitori_suu=None) -> dict`
@@ -788,8 +791,8 @@ shochi_kbn:
 
 引数: henkan_riyuu_kbn＝統合の理由（SHIP_UNIT 出荷単位調整／OTHER その他）。T_LOT_HENKAN.HENKAN_RIYUU_KBN に記録する
 
-混載規則: 所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態が一致すること。
-         どれも保留中・着手中でないこと。受注の引当（引当中・出荷準備中）が無いこと（入力ロットは全量消費するので、
+混載規則: 所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態・用途が一致すること。
+         どれも保留中・着手中・リワーク中（戻り先・復帰先がある）でないこと。受注の引当（引当中・出荷準備中）が無いこと（入力ロットは全量消費するので、
          引当があれば HIKIATE_ZUMI。先に受注の引当を外す）。
 記録: T_LOT_HENKAN（統合）、入力（各ロット全量）、出力（新ロット1）、受払（投入−／産出＋）、新ロットの到着。
       新しいロットの製造日は入力のうち最も古いもの、使用期限は最も早いもの（期限なしは数えない。DESIGN_NOTES 170）
@@ -804,7 +807,8 @@ shochi_kbn:
 統合の前に、スキャンした現品票の並びを tougou と同じ規則で確かめる（何も記録しない。統合画面で1枚読むたびに呼ぶ）。
 
 1枚目を基準にし、各ロットについて「使えるか」（仕掛中か在庫・着手中でない・保留中でない・所在＝kyoten_cd）と
-混載規則（所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態が1枚目と一致）を見る。
+混載規則（所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態・用途が1枚目と一致、
+リワーク中でない）を見る。
 同じ現品票を2回読んだら、2回目の行の error を KONSAI_FUKA（同じ現品票をすでに読みました）にする。
 戻り値: {'ok': bool（2枚以上で、どのロットにも error が無い）, 'goukei': Decimal（error の無いロットの合計）, 'tani',
          'lots': [lot_summary＋{'seihin_bop_id','bop_itm_cd','bop_han','step_no','koutei_mei','koutei_group_mei',
@@ -1400,7 +1404,8 @@ lots＝[{'genpinhyo_no','suuryou'}]：画面で選び直したロットと数量
       （警告のある受注を新しい順に limit 件。SQL では切らない。DESIGN_NOTES 158）
 戻り値: [{'juchu_no','juchusaki_kbn','saki_mei','torihikisaki_cd','aite_houjin_cd','kyoten_cd','juchu_bi','kokyaku_chuumon_no',
           'joutai_kbn','shinchoku'（JUCHU_SHINCHOKU のコード）,'nouki_bi'（未完了の行の最も早い納期。無ければ全行の最も早い納期）,
-          'gyou_suu','hinmoku'（品目の要約）,'kingaku'（単価の無い行は数えない）,'tsuuka_cd',
+          'gyou_suu','hinmoku'（品目の要約）,'kingaku'（単価の無い行は数えない。全行に単価が無ければ None）,
+          'tanka_nashi_suu'（金額から除いた単価の無い行の数。取消の行は数えない。DESIGN_NOTES 199）,'tsuuka_cd',
           'mi_hikiate_suu'（引当待ちの合計）,'keikoku': [GyoumuError.to_dict()（WARN。detail に gyou_no）]}]
 ```
 
@@ -1411,7 +1416,8 @@ lots＝[{'genpinhyo_no','suuryou'}]：画面で選び直したロットと数量
 
 戻り値: {'juchu_no','houjin_cd','tsuuka_cd','juchusaki_kbn','torihikisaki_cd','saki_mei','gaibu_cd','aite_houjin_cd',
          'kyoten_cd','kyoten_mei','juchu_bi','kokyaku_chuumon_no','bikou','joutai_kbn','shinchoku',
-         'kingaku','shukka_kingaku','keikoku': [..],
+         'kingaku','shukka_kingaku'（どちらも単価の無い行は数えない）,
+         'tanka_nashi_suu'（金額から除いた単価の無い行の数。取消の行は数えない。DESIGN_NOTES 199）,'keikoku': [..],
          'meisai': [{'gyou_no','hinmoku_id','itm_cd','sub1','hinmoku_mei','tani','juchu_suuryou','nouki_bi','hanbai_tanka',
                      'joutai_kbn','kanryou_riyuu','hikiate_suu','junbi_suu','shukka_suu','zan_suu','mi_hikiate_suu',
                      'kingaku','shukka_kingaku','shinchoku','keikoku',
@@ -2610,7 +2616,8 @@ JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129�
       SUB1・販売単価（空は販売単価マスタ）・備考は任意。日付は YYYY-MM-DD・YYYY/MM/DD・Excel のシリアル値。
       （出荷拠点・受注先・顧客注文番号）が同じ行を1つの受注にまとめ、行の順に行番号 1〜 を付ける（受注日・備考は最初の行）。
       同じ取引先・顧客注文番号の受注（取消を除く）がすでにあれば JUCHU_NIJUU（同じファイルを二度取り込まない）。
-1行でも失敗したら何も登録しない（受注ごとに SAVEPOINT で失敗を集め、最後に全体を戻す）。hikiate=True なら登録と同時に引き当てる。
+1行でも失敗したら何も登録しない（受注ごとに SAVEPOINT で失敗を集め、最後に全体を戻す）。hikiate=True なら登録と同時に引き当てる
+（ファイルの行順でなく、取り込んだ受注の行を納期の早い順〈同じなら受注日・受注番号・行番号〉に。juchu.saihikiate。DESIGN_NOTES 200）。
 戻り値: {'juchu': [{'juchu_no','kokyaku_chuumon_no','gyou_suu'}], 'kensuu': 受注の数, 'mushi': [無視した見出し]}
 例外: TORIKOMI_FILE_FUSEI、JUCHU_TORIKOMI_ERR（detail['errors']＝[{'gyou': ファイルの行番号,'message'}]）
 ```

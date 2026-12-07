@@ -157,7 +157,14 @@ async def bunkatsu(db: Database, user: str, genpinhyo_no: str, kiridashi_suuryou
 KONSAI_RULES = [("shoyuu_houjin_id", "所有法人が違います"), ("hinmoku_id", "品目が違います"),
                 ("seihin_bop_id", "製品BOPの版が違います"), ("hinshitsu_joutai_kbn", "品質状態が違います"),
                 ("shozai_kyoten_id", "所在拠点が違います"), ("genzai_bop_shiyou_kasho_id", "工程の位置が違います"),
-                ("genzai_koutei_group_step_id", "工程の位置が違います"), ("butsuri_joutai_kbn", "物理状態が違います")]
+                ("genzai_koutei_group_step_id", "工程の位置が違います"), ("butsuri_joutai_kbn", "物理状態が違います"),
+                ("youto_kbn", "用途が違います")]   # 用途は DESIGN_NOTES 197
+
+
+def _check_rework_nashi(lot: dict):
+    """リワーク中（戻り先・復帰先がある）のロットは統合しない（DESIGN_NOTES 197）。"""
+    if lot["modorisaki_koutei_group_step_id"] or lot["fukkisaki_koutei_group_step_id"]:
+        raise GyoumuError("KONSAI_FUKA", riyuu=f"{lot['genpinhyo_no']} はリワーク中です（復帰先まで1ロットで流します）")
 
 
 async def tougou(db: Database, user: str, genpinhyo_nos: list[str], kyoten_cd: str | None = None, *,
@@ -166,8 +173,8 @@ async def tougou(db: Database, user: str, genpinhyo_nos: list[str], kyoten_cd: s
 
     引数: henkan_riyuu_kbn＝統合の理由（SHIP_UNIT 出荷単位調整／OTHER その他）。T_LOT_HENKAN.HENKAN_RIYUU_KBN に記録する
 
-    混載規則: 所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態が一致すること。
-             どれも保留中・着手中でないこと。受注の引当（引当中・出荷準備中）が無いこと（入力ロットは全量消費するので、
+    混載規則: 所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態・用途が一致すること。
+             どれも保留中・着手中・リワーク中（戻り先・復帰先がある）でないこと。受注の引当（引当中・出荷準備中）が無いこと（入力ロットは全量消費するので、
              引当があれば HIKIATE_ZUMI。先に受注の引当を外す）。
     記録: T_LOT_HENKAN（統合）、入力（各ロット全量）、出力（新ロット1）、受払（投入−／産出＋）、新ロットの到着。
           新しいロットの製造日は入力のうち最も古いもの、使用期限は最も早いもの（期限なしは数えない。DESIGN_NOTES 170）
@@ -182,6 +189,7 @@ async def tougou(db: Database, user: str, genpinhyo_nos: list[str], kyoten_cd: s
         lots = [await get_lot(db, n) for n in genpinhyo_nos]
         for lt in lots:
             _check_lot_usable(lt, kyoten_cd)
+            _check_rework_nashi(lt)
             await H.check_nashi(db, lt)
         base = lots[0]
         for col, msg in KONSAI_RULES:
@@ -251,7 +259,8 @@ async def tougou_kenshou(db: Database, genpinhyo_nos: list[str], kyoten_cd: str 
     """統合の前に、スキャンした現品票の並びを tougou と同じ規則で確かめる（何も記録しない。統合画面で1枚読むたびに呼ぶ）。
 
     1枚目を基準にし、各ロットについて「使えるか」（仕掛中か在庫・着手中でない・保留中でない・所在＝kyoten_cd）と
-    混載規則（所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態が1枚目と一致）を見る。
+    混載規則（所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態・用途が1枚目と一致、
+    リワーク中でない）を見る。
     同じ現品票を2回読んだら、2回目の行の error を KONSAI_FUKA（同じ現品票をすでに読みました）にする。
     戻り値: {'ok': bool（2枚以上で、どのロットにも error が無い）, 'goukei': Decimal（error の無いロットの合計）, 'tani',
              'lots': [lot_summary＋{'seihin_bop_id','bop_itm_cd','bop_han','step_no','koutei_mei','koutei_group_mei',
@@ -267,6 +276,7 @@ async def tougou_kenshou(db: Database, genpinhyo_nos: list[str], kyoten_cd: str 
             if lt["genpinhyo_no"] in seen:
                 raise GyoumuError("KONSAI_FUKA", riyuu="同じ現品票をすでに読みました")
             _check_lot_usable(lt, kyoten_cd)
+            _check_rework_nashi(lt)
             await H.check_nashi(db, lt)
             if i > 0:
                 for col, msg in KONSAI_RULES:

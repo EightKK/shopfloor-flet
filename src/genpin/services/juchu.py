@@ -809,6 +809,11 @@ def _gyou_view(m: dict, s: dict, keta: int, kyou: date, nissuu: int, jidou: dict
             "keikoku": _keikoku(m, zan, mi, kyou, nissuu, jidou)}
 
 
+def _tanka_nashi_suu(gyou: list[dict]) -> int:
+    """受注の金額の合計から除いた（単価の無い）行の数。取消の行は金額に入らないので数えない（DESIGN_NOTES 199）。"""
+    return sum(1 for g in gyou if g["hanbai_tanka"] is None and g["joutai_kbn"] != "CANCELLED")
+
+
 _SHINCHOKU_JUN = ["JUNBI", "BUNNOU", "ICHIBU", "MI_HIKIATE", "HIKIATE_ZUMI"]
 
 
@@ -841,7 +846,8 @@ async def juchu_ichiran(db: Database, *, houjin_cd: str | None = None, kyoten_cd
           （警告のある受注を新しい順に limit 件。SQL では切らない。DESIGN_NOTES 158）
     戻り値: [{'juchu_no','juchusaki_kbn','saki_mei','torihikisaki_cd','aite_houjin_cd','kyoten_cd','juchu_bi','kokyaku_chuumon_no',
               'joutai_kbn','shinchoku'（JUCHU_SHINCHOKU のコード）,'nouki_bi'（未完了の行の最も早い納期。無ければ全行の最も早い納期）,
-              'gyou_suu','hinmoku'（品目の要約）,'kingaku'（単価の無い行は数えない）,'tsuuka_cd',
+              'gyou_suu','hinmoku'（品目の要約）,'kingaku'（単価の無い行は数えない。全行に単価が無ければ None）,
+              'tanka_nashi_suu'（金額から除いた単価の無い行の数。取消の行は数えない。DESIGN_NOTES 199）,'tsuuka_cd',
               'mi_hikiate_suu'（引当待ちの合計）,'keikoku': [GyoumuError.to_dict()（WARN。detail に gyou_no）]}]
     """
     sql_limit = f" LIMIT {int(limit)}" if limit is not None and not keikoku_nomi else ""
@@ -887,6 +893,7 @@ async def juchu_ichiran(db: Database, *, houjin_cd: str | None = None, kyoten_cd
                     "juchu_bi": r["juchu_bi"], "kokyaku_chuumon_no": r["kokyaku_chuumon_no"], "joutai_kbn": r["joutai_kbn"],
                     "shinchoku": _juchu_shinchoku(gyou), "nouki_bi": min(open_nouki) if open_nouki else None,
                     "gyou_suu": len(gyou), "hinmoku": "・".join(hin), "kingaku": sum(kin, Decimal(0)) if kin else None,
+                    "tanka_nashi_suu": _tanka_nashi_suu(gyou),
                     "tsuuka_cd": r["tsuuka_cd"], "mi_hikiate_suu": sum((g["mi_hikiate_suu"] for g in gyou), Decimal(0)),
                     "keikoku": kei})
     return out
@@ -897,7 +904,8 @@ async def juchu_shousai(db: Database, juchu_no: str, *, fusoku_nissuu: int = FUS
 
     戻り値: {'juchu_no','houjin_cd','tsuuka_cd','juchusaki_kbn','torihikisaki_cd','saki_mei','gaibu_cd','aite_houjin_cd',
              'kyoten_cd','kyoten_mei','juchu_bi','kokyaku_chuumon_no','bikou','joutai_kbn','shinchoku',
-             'kingaku','shukka_kingaku','keikoku': [..],
+             'kingaku','shukka_kingaku'（どちらも単価の無い行は数えない）,
+             'tanka_nashi_suu'（金額から除いた単価の無い行の数。取消の行は数えない。DESIGN_NOTES 199）,'keikoku': [..],
              'meisai': [{'gyou_no','hinmoku_id','itm_cd','sub1','hinmoku_mei','tani','juchu_suuryou','nouki_bi','hanbai_tanka',
                          'joutai_kbn','kanryou_riyuu','hikiate_suu','junbi_suu','shukka_suu','zan_suu','mi_hikiate_suu',
                          'kingaku','shukka_kingaku','shinchoku','keikoku',
@@ -955,6 +963,7 @@ async def juchu_shousai(db: Database, juchu_no: str, *, fusoku_nissuu: int = FUS
             "kyoten_mei": j["kyoten_mei"], "juchu_bi": j["juchu_bi"], "kokyaku_chuumon_no": j["kokyaku_chuumon_no"],
             "bikou": j["bikou"], "joutai_kbn": j["joutai_kbn"], "shinchoku": _juchu_shinchoku(meisai),
             "kingaku": sum(kin, Decimal(0)) if kin else None, "shukka_kingaku": sum(skin, Decimal(0)) if skin else None,
+            "tanka_nashi_suu": _tanka_nashi_suu(meisai),
             "keikoku": [e for g in meisai for e in g["keikoku"]], "meisai": meisai,
             "shukka": [{"shukka_no": s["shukka_no"], "joutai_kbn": s["joutai_kbn"], "shukka_nichiji": s["shukka_nichiji"]}
                        for s in shukka]}

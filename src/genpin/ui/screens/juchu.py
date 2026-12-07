@@ -67,6 +67,16 @@ def _shinchoku(code: str) -> ft.Control:
     return C.badge(label("JUCHU_SHINCHOKU", code), SHINCHOKU_KIND.get(code, "primary"))
 
 
+def _kingaku_cell(r: dict) -> ft.Control:
+    """一覧の金額。単価の無い行があれば、除いた行の数を明細と同じ橙の「単価なし」で添える（DESIGN_NOTES 199）。"""
+    kin = C.txt(f"{C.fmt_qty(r['kingaku'])} {r['tsuuka_cd']}" if r["kingaku"] is not None else "—", T.FS_SUB)
+    n = r.get("tanka_nashi_suu") or 0
+    if not n:
+        return kin
+    return ft.Column([kin, C.txt(f"単価なし {n} 行", T.FS_SMALL, color=T.ORANGE)], spacing=0, tight=True,
+                     horizontal_alignment=ft.CrossAxisAlignment.END)
+
+
 def _picker(ctx, on_result=None) -> ft.FilePicker:
     """画面を開くたびに FilePicker を作り直す（master_hoshu・settei と同じ。使い回すと2回目にファイル選択が開かない）。"""
     old = getattr(ctx, "_file_picker", None)
@@ -696,7 +706,7 @@ class Juchu:
                 row += [ft.Column([C.txt(r["hinmoku"] or "", T.FS_SUB, max_lines=1),
                                    C.txt(f"{r['gyou_suu']} 行", T.FS_SMALL, color=T.SUB)], spacing=0, tight=True),
                         nouki, _shinchoku(r["shinchoku"]),
-                        C.txt(f"{C.fmt_qty(r['kingaku'])} {r['tsuuka_cd']}" if r["kingaku"] is not None else "—", T.FS_SUB),
+                        _kingaku_cell(r),
                         "", ft.Row(_keikoku_badges(r["keikoku"]), spacing=4, wrap=True, run_spacing=4)]
             rows.append(row)
         t.set_rows(rows, [r["juchu_no"] for r in self.rows], self.sel,
@@ -731,7 +741,9 @@ class Juchu:
         return acts
 
     def kingaku(self, v) -> str:
-        return f"{C.fmt_qty(v)} {self.d['tsuuka_cd']}" if v is not None else "—"
+        s = f"{C.fmt_qty(v)} {self.d['tsuuka_cd']}" if v is not None else "—"
+        n = self.d.get("tanka_nashi_suu") or 0   # 単価の無い行を除いた合計であることを示す（DESIGN_NOTES 199）
+        return f"{s}（単価なし {n} 行を除く）" if n else s
 
     def attrs(self) -> list[tuple[str, str]]:
         d = self.d

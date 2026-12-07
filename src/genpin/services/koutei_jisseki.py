@@ -1637,9 +1637,11 @@ async def kanryou_torikeshi(db: Database, user: str, koutei_jisseki_id: int) -> 
           T_LOT_KOUTEI_RIREKI（取消による戻り）。元の変換＝取消、工程実績＝取消。
           ロットの数量・状態・現在ステップを着手前（待ち）に戻す。この完了で作ったロットは数量0・論理削除。
     受注に引き当てたロット（この完了で作ったロット・戻した対象）が使えなくなれば、その引当を自動で外す。
+    この完了で作ったロットの処置前（起票だけ）の不適合は論理削除し、それに結び付く保留を解除する（DESIGN_NOTES 198）。
     戻り値: {'koutei_jisseki_id', 'torikeshi_lot_henkan_nos': [..], 'lot': lot_summary（対象ロット）,
              'mukou_lots': [現品票番号]（無効にした新ロット）,'jidou_kaijo': [..]（自動で外した引当）}
-    例外: KASHU_SHIYOU_ZUMI（下流で使用済み）、HIKITSUGI_ZUMI（次の製品BOP へ引き継いだ）、JISSEKI_JOUTAI（完了でない）
+    例外: KANRYOU_TORIKESHI_SHOCHI_ZUMI（この完了で作ったロットか、完了の後に起票した対象ロットの不適合の処置が決まっている）、
+          KASHU_SHIYOU_ZUMI（下流で使用済み）、HIKITSUGI_ZUMI（次の製品BOP へ引き継いだ）、JISSEKI_JOUTAI（完了でない）
     """
     async with db.transaction():
         j = await _jisseki(db, koutei_jisseki_id)
@@ -1655,6 +1657,18 @@ async def kanryou_torikeshi(db: Database, user: str, koutei_jisseki_id: int) -> 
         outs = await db.query("SELECT o.*, l.genpinhyo_no FROM T_LOT_HENKAN_SHUTSURYOKU o JOIN T_LOT l ON l.lot_id = o.lot_id "
                               "WHERE o.lot_henkan_id = ANY($1::bigint[]) AND o.sakujo_flg = 0", [int_array(hids)])
         since = j["kanryou_nichiji"]
+        # 処置の決まった不適合があれば止める（この完了で作ったロットのもの、と完了の後に対象ロットへ起票したもの。
+        # 処置前のものは、この完了で作ったロットなら下で論理削除する。DESIGN_NOTES 198）
+        shin_ids = [o["lot_id"] for o in outs if o["lot_id"] not in tids]
+        futs = await db.query("""SELECT f.futekigou_id, f.futekigou_no, f.lot_id, f.joutai_kbn, f.shochi_kbn, l.genpinhyo_no
+                                   FROM T_FUTEKIGOU f JOIN T_LOT l ON l.lot_id = f.lot_id
+                                  WHERE f.sakujo_flg = 0 AND (f.lot_id = ANY($1::bigint[])
+                                        OR (f.lot_id = ANY($2::bigint[]) AND f.touroku_nichiji >= $3::timestamptz))
+                                  ORDER BY f.futekigou_id""", [int_array(shin_ids), int_array(tids), since])
+        for f in futs:
+            if f["joutai_kbn"] != "OPEN":
+                raise GyoumuError("KANRYOU_TORIKESHI_SHOCHI_ZUMI", genpinhyo_no=f["genpinhyo_no"],
+                                  futekigou_no=f["futekigou_no"], shochi=label("SHOCHI_KBN", f["shochi_kbn"]))
         for o in outs:
             if o["lot_id"] in tids:
                 continue
@@ -1703,6 +1717,13 @@ async def kanryou_torikeshi(db: Database, user: str, koutei_jisseki_id: int) -> 
             await add_rireki(db, user, S_KANRYOU_TORIKESHI, lot=t, usage_id=j["bop_shiyou_kasho_id"],
                              step_id=j["koutei_group_step_id"], jishou="CANCEL", kyoten_id=t["shozai_kyoten_id"],
                              jisseki_id=koutei_jisseki_id, now=now)
+        # 無効にしたロットの処置前の不適合は論理削除し、それに結び付く保留を解除する（DESIGN_NOTES 198）
+        for f in futs:
+            if f["lot_id"] in new_lot_ids:
+                await db.execute("UPDATE T_LOT_HORYUU SET kaijo_nichiji = $1, kaijosha = $2, koushinsha = $2, "
+                                 "koushin_nichiji = $1, koushin_shori = $3 WHERE futekigou_id = $4 AND kaijo_nichiji IS NULL "
+                                 "AND sakujo_flg = 0", [now, user, S_KANRYOU_TORIKESHI, f["futekigou_id"]])
+                await update(db, "T_FUTEKIGOU", f["futekigou_id"], {"sakujo_flg": 1}, user, S_KANRYOU_TORIKESHI)
         await update(db, "T_KOUTEI_JISSEKI", koutei_jisseki_id, {"joutai_kbn": "CANCELLED"}, user, S_KANRYOU_TORIKESHI)
         kaijo = await H.seiri(db, user, S_KANRYOU_TORIKESHI, list(tids) + [o["lot_id"] for o in outs],
                               f"完了の取消（{j['koutei_jisseki_no']}）", now)

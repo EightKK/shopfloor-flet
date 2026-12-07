@@ -108,6 +108,8 @@ MESSAGES: dict[str, dict] = {
     "HIKITSUGI_SAKI_FUMEI": {"text": "選んだ製品は、このロットの次の製品の候補にありません。"},
     "HIKITSUGI_TORIKESHI_FUKA": {"text": "ロット {genpinhyo_no} は次の製品の工程に着手したか移動したため、"
                                          "次の製品を未定に戻せません。"},
+    "KANRYOU_TORIKESHI_SHOCHI_ZUMI": {"text": "ロット {genpinhyo_no} は不適合 {futekigou_no} で処置（{shochi}）が決まっているため、"
+                                              "この完了を取り消せません（処置は取り消せません）。"},
     "HIKITSUGI_ZUMI": {"text": "ロット {genpinhyo_no} は次の製品に引き継いでいます。先に次の製品を未定に戻してください。"},
     "SAIBAN_HANI_NASHI": {"text": "拠点 {kyoten_cd} に使える現品票番号の範囲がありません。システム管理者に範囲の割り当てを頼んでください。"},
     "GENPINHYO_NO_FUSEI": {"text": "現品票番号 {genpinhyo_no} はこの拠点の番号範囲に無いか、すでに使われています。"},
