@@ -130,6 +130,10 @@ MESSAGES: dict[str, dict] = {
     "UKEIRE_MOTO_FUSEI": {"text": "受入元の指定が正しくありません：{riyuu}。"},
     "HINMOKU_TAIOU_NASHI": {"text": "品目 {itm_cd} に対応する受入法人の品目がありません（グループ共通品目の対応を登録してください）。"},
     "REWORK_SENI_NASHI": {"text": "このロットの工程にはリワークの遷移ルールがありません。"},
+    "REWORK_CHUU": {"text": "ロット {genpinhyo_no} はリワーク中のため{sousa}できません。復帰先の工程を終えてから行ってください"
+                            "（リワークをやめるときは廃棄します）。"},
+    "REWORK_RANK_FUKUSUU": {"text": "リワーク中のロットは復帰先まで1ロットで流すため、ランクを1つにまとめて完了してください"
+                                    "（{rank} に分かれています）。"},
     "HORYUU_NASHI": {"text": "解除できる保留がありません。"},
     "KENSA_KIKAKU_NASHI": {"text": "品目 {itm_cd} の工程 {koutei_cd} の検査規格がありません。"},
     # ---- 形態の変化（換算・一緒に加工する対象） ----

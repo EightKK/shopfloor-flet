@@ -372,6 +372,9 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
     ("t_koutei_jisseki_lot", "mae_butsuri_joutai_kbn", column_ddl("T_KOUTEI_JISSEKI_LOT", "MAE_BUTSURI_JOUTAI_KBN")
      + "ALTER TABLE T_KOUTEI_JISSEKI_LOT ADD CONSTRAINT CK_T_KOUTEI_JISSEKI_LOT_UPG1 "
      + re.search(r"CHECK \(MAE_BUTSURI_JOUTAI_KBN IN \(.*?\)\)", schema_sql()).group(0) + ";\n"),
+    # 復帰先でないステップでリワークを終えた完了の取消（DESIGN_NOTES 207）。移行前の行は空で、復帰先＝その実績のステップ
+    ("t_koutei_jisseki", "mae_fukkisaki_koutei_group_step_id",
+     column_ddl("T_KOUTEI_JISSEKI", "MAE_FUKKISAKI_KOUTEI_GROUP_STEP_ID")),
 ]
 
 

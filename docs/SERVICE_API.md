@@ -77,6 +77,8 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | UKEIRE_MOTO_FUSEI |  | ERROR | 受入元の指定が正しくありません：{riyuu}。 |
 | HINMOKU_TAIOU_NASHI |  | ERROR | 品目 {itm_cd} に対応する受入法人の品目がありません（グループ共通品目の対応を登録してください）。 |
 | REWORK_SENI_NASHI |  | ERROR | このロットの工程にはリワークの遷移ルールがありません。 |
+| REWORK_CHUU |  | ERROR | ロット {genpinhyo_no} はリワーク中のため{sousa}できません。復帰先の工程を終えてから行ってください（リワークをやめるときは廃棄します）。 |
+| REWORK_RANK_FUKUSUU |  | ERROR | リワーク中のロットは復帰先まで1ロットで流すため、ランクを1つにまとめて完了してください（{rank} に分かれています）。 |
 | HORYUU_NASHI |  | ERROR | 解除できる保留がありません。 |
 | KENSA_KIKAKU_NASHI |  | ERROR | 品目 {itm_cd} の工程 {koutei_cd} の検査規格がありません。 |
 | TANI_KANSAN_NASHI |  | ERROR | {moto_tani} から {saki_tani} への換算がありません。品目 {itm_cd} の単位換算を登録してください。 |
@@ -317,7 +319,7 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
       T_SEIZOU_SHIJI_JUUTOU（引継ぎ。選び直しでは前の行を論理削除）
 戻り値: {'lot': lot_summary, 'hikitsugi': 選んだ候補（hikitsugi_kouho の 'kouho' の1つ）, 'seizou_shiji_no'}
 例外: HIKITSUGI_FUKA（対象外）、HIKITSUGI_SAKI_FUMEI（候補に無い）、FUGOUKAKU、HORYUU_CHUU、HIKIATE_ZUMI（受注の引当がある）、
-      SEIZOU_SHIJI_JOUTAI、SEIZOU_SHIJI_FUICCHI、SEIZOU_HIKITSUGI_CHOUKA（製造指示を指定したとき）
+      SEIZOU_SHIJI_JOUTAI、SEIZOU_SHIJI_FUICCHI、SEIZOU_HIKITSUGI_CHOUKA（製造指示を指定したとき）、REWORK_CHUU
 ```
 
 ### `koutei_jisseki.hikitsugi_kouho(db: Database, genpinhyo_no: str) -> dict`
@@ -445,8 +447,10 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
     部材を使ったときは種別＝加工の変換で部材→対象ロットの投入を記録する（DESIGN_NOTES）。
 品目が変わる・ランク選別のステップ: T_LOT_HENKAN（加工・組立・選別）と入力（対象ロット全量＋部材）・出力（産出ロットごと）、
     新ロット（仕掛中、既定の行き先の待ち）と現品票（産出時発行）、受払（投入−・産出＋）を記録。対象ロットは消費済・数量0。
-リワークの復帰先（どちらの種類の工程でも）なら対象ロットの戻り先・復帰先を空にしてリワークの不適合を完了にし、空にする前の
-    戻り先を工程実績の MAE_MODORISAKI_KOUTEI_GROUP_STEP_ID に残す（DESIGN_NOTES 203・204。産出は受け継がない）。
+リワークの復帰先（どちらの種類の工程でも）か良品が0なら対象ロットの戻り先・復帰先を空にしてリワークの不適合を完了にし、
+    空にする前の戻り先・復帰先を工程実績の MAE_MODORISAKI_・MAE_FUKKISAKI_KOUTEI_GROUP_STEP_ID に残す（DESIGN_NOTES 203・204・207。
+    産出は受け継がない）。リワークの途中の品目が変わる工程では良品の産出1ロットが戻り先・復帰先を受け継ぎ、不適合をそのロットへ
+    付け替える（良品のランクが2つ以上なら REWORK_RANK_FUKUSUU）。切り出す不良はリワークを受け継がない（DESIGN_NOTES 206）。
 対象ロットの完了の前の物理状態を工程実績ロットの MAE_BUTSURI_JOUTAI_KBN に残す（DESIGN_NOTES 205）。
 戻り値:
   {'koutei_jisseki': _jisseki_view, 'lot_henkan_nos': [..], 'moto_lot': lot_summary,
@@ -468,8 +472,9 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
 受注に引き当てたロット（この完了で作ったロット・戻した対象）が使えなくなれば、その引当を自動で外す。
 この完了で作ったロットの処置前（起票だけ）の不適合は論理削除する（DESIGN_NOTES 198）。そのロットを指す記録も片付ける：
 保留は解除、検査結果と明細・使用期限の変更履歴・棚卸の明細は論理削除（DESIGN_NOTES 201）。
-リワークの復帰先の完了なら、対象ロットの戻り先・復帰先を戻し、この完了で閉じたリワークの不適合を処置決定に戻す
-（工程実績の MAE_MODORISAKI_KOUTEI_GROUP_STEP_ID。DESIGN_NOTES 203）。
+この完了で対象ロットの戻り先・復帰先を空にしていれば戻し、この完了で閉じたリワークの不適合を処置決定に戻す
+（工程実績の MAE_MODORISAKI_・MAE_FUKKISAKI_KOUTEI_GROUP_STEP_ID。DESIGN_NOTES 203・207）。産出ロットへ付け替えた
+リワークの不適合は対象ロットへ戻す（DESIGN_NOTES 206）。
 戻り値: {'koutei_jisseki_id', 'torikeshi_lot_henkan_nos': [..], 'lot': lot_summary（対象ロット）,
          'mukou_lots': [現品票番号]（無効にした新ロット）,'jidou_kaijo': [..]（自動で外した引当）}
 例外: KANRYOU_TORIKESHI_SHOCHI_ZUMI（この完了で作ったロットか、完了の後に起票した対象ロットの不適合の処置が決まっている）、
@@ -531,7 +536,7 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
 起票済み（処置前）の不適合があればそれを処置決定にし、無ければ新しく作る。保留が残っていれば解除する。
 戻り値: {'futekigou_no', 'lot': lot_summary, 'modorisaki': {'step_no','koutei_mei'}, 'fukkisaki': {'step_no','koutei_mei'},
          'jidou_kaijo': [..]（自動で外した受注の引当）}
-例外: REWORK_SENI_NASHI
+例外: REWORK_SENI_NASHI、REWORK_CHUU（もうリワーク中。DESIGN_NOTES 206）
 ```
 
 ### `koutei_jisseki.sagyou_list(db: Database, kyoten_cd: str, koutei_cds: list[str] | None = None) -> dict`
@@ -730,9 +735,10 @@ shochi_kbn:
   CONCESSION … 特別採用。品質＝条件付き、保留を解除、不適合＝完了。工程を終えた不良ロット（そのステップで完了）なら
                既定の行き先の待ちへ進め（行き先が無ければ在庫）、保留置場から出す
   SCRAP      … 廃棄。受払（廃棄−、発生元＝不適合）、ロット＝廃棄・数量0、保留を解除、不適合＝完了。受注の引当は自動で外す
+               処置決定のリワーク中のロットも廃棄できる（リワークをやめる。その不適合を廃棄で完了。DESIGN_NOTES 206）
 戻り値: {'futekigou_no', 'shochi_kbn', 'lot': lot_summary, 'ikisaki': {'step_no','koutei_mei'}|None,
          'modorisaki'・'fukkisaki'（リワークのとき）, 'jidou_kaijo': [..]（起票の保留・廃棄で自動で外した受注の引当）}
-例外: SHOCHI_FUSEI、SAGYOU_CHUU_SHOCHI（作業中の工程実績がある）、FUTEKIGOU_SHOCHI_ZUMI（処置決定済み）、
+例外: SHOCHI_FUSEI、SAGYOU_CHUU_SHOCHI（作業中の工程実績がある）、FUTEKIGOU_SHOCHI_ZUMI（処置決定済み。リワークの廃棄は除く）、
       REWORK_SENI_NASHI、LOT_SHOCHI_FUKA
 ```
 
@@ -771,14 +777,14 @@ shochi_kbn:
       henkan_riyuu_kbn＝分割の理由（REWORK 一部リワーク／SAMPLE サンプル抜き取り／SHIP_UNIT 出荷単位調整／OTHER その他）。
       T_LOT_HENKAN.HENKAN_RIYUU_KBN に記録する。shukka_meisai_id＝倉庫のピッキングで切り出すときの出荷明細（souko.picking が
       渡す。その明細の受注の出荷準備中の引当は切り出す側として数える）
-条件: 元ロットが仕掛中か在庫、着手中でない、保留中でない。切り出し合計 < 元の数量（元に残す数量が要る）。
+条件: 元ロットが仕掛中か在庫、着手中でない、保留中でない、リワーク中でない（REWORK_CHUU。DESIGN_NOTES 206）。切り出し合計 < 元の数量（元に残す数量が要る）。
       受注の引当は元のロットに残るので、元に残す数量は（引当中＋受注の出荷準備中）以上（HIKIATE_ZUMI）
 記録: T_LOT_HENKAN（分割・確定）、入力1行（元ロット×合計）、出力（新ロットごと）、新しい T_LOT と発行履歴（産出時発行）、
       T_LOT_UKEHARAI（元ロット 投入−合計、新ロット 産出＋）、T_LOT_KOUTEI_RIREKI（新ロットの到着）。
       新しいロットは元ロットの製造日・使用期限を引き継ぐ（DESIGN_NOTES 170）
 戻り値: {'lot_henkan_no', 'lot_henkan_id', 'moto_lot': lot_summary, 'shin_lots': [lot_summary]}
 例外: HENKAN_RIYUU_FUSEI, SUURYOU_FUSEI, BUNKATSU_SUURYOU_FUSEI, HORYUU_LOT_SOUSA_FUKA, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI,
-      HIKIATE_ZUMI
+      HIKIATE_ZUMI, REWORK_CHUU
 ```
 
 ### `lot_henkan.suuryou_icchi_kenshou(db: Database, lot_henkan_id: int) -> dict`
@@ -1106,7 +1112,7 @@ shukkasaki_kbn＝出荷先区分（省略時は出荷 sid から引く）。期�
       ロットの数量を減らし、0 になれば物理状態＝出荷済。現在ステップが法人間移動のステップなら工程遷移履歴に完了を追記。
 戻り値: {'shukka_no','shukka_id','meisai': [{'shukka_meisai_id','genpinhyo_no','suuryou'}]}
 例外: SHUKKA_SAKI_FUMEI, SHUKKA_SUURYOU_CHOUKA, HORYUU_LOT_SOUSA_FUKA, FUGOUKAKU, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI,
-      HIKIATE_ZUMI, KIGEN_GIRE, SHUKKA_KENSA_MI, KOKYAKU_SHUKKA_ZAIKO_NOMI
+      HIKIATE_ZUMI, KIGEN_GIRE, SHUKKA_KENSA_MI, KOKYAKU_SHUKKA_ZAIKO_NOMI, REWORK_CHUU（リワーク中。DESIGN_NOTES 206）
 ```
 
 ### `idou.shuppatsu_touroku(db: Database, user: str, *, kyoten_cd: str, kubun: str, genpinhyo_nos: list[str], ikisaki_cd: str, aite_denpyou_no: str | None = None) -> dict`

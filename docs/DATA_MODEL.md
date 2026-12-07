@@ -560,7 +560,8 @@
 - JOUTAI_KBN 状態
 - NYUURYOKU_HOUSHIKI_KBN 入力方式
 - UK TANMATSU_TORIHIKI_ID 端末側取引ID
-- FK MAE_MODORISAKI_KOUTEI_GROUP_STEP_ID 復帰前の戻り先ステップ（この完了でリワークの復帰先を終えたときだけ。完了の取消で戻す）
+- FK MAE_MODORISAKI_KOUTEI_GROUP_STEP_ID 終える前の戻り先ステップ（この完了で対象ロットのリワークを終えたときだけ。完了の取消で戻す）
+- FK MAE_FUKKISAKI_KOUTEI_GROUP_STEP_ID 終える前の復帰先ステップ（この完了で対象ロットのリワークを終えたときだけ。完了の取消で戻す）
 
 ### T_KOUTEI_JISSEKI_SAGYOUSHA 工程実績作業者
 

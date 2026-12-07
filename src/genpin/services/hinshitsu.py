@@ -187,9 +187,10 @@ async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: 
       CONCESSION … 特別採用。品質＝条件付き、保留を解除、不適合＝完了。工程を終えた不良ロット（そのステップで完了）なら
                    既定の行き先の待ちへ進め（行き先が無ければ在庫）、保留置場から出す
       SCRAP      … 廃棄。受払（廃棄−、発生元＝不適合）、ロット＝廃棄・数量0、保留を解除、不適合＝完了。受注の引当は自動で外す
+                   処置決定のリワーク中のロットも廃棄できる（リワークをやめる。その不適合を廃棄で完了。DESIGN_NOTES 206）
     戻り値: {'futekigou_no', 'shochi_kbn', 'lot': lot_summary, 'ikisaki': {'step_no','koutei_mei'}|None,
              'modorisaki'・'fukkisaki'（リワークのとき）, 'jidou_kaijo': [..]（起票の保留・廃棄で自動で外した受注の引当）}
-    例外: SHOCHI_FUSEI、SAGYOU_CHUU_SHOCHI（作業中の工程実績がある）、FUTEKIGOU_SHOCHI_ZUMI（処置決定済み）、
+    例外: SHOCHI_FUSEI、SAGYOU_CHUU_SHOCHI（作業中の工程実績がある）、FUTEKIGOU_SHOCHI_ZUMI（処置決定済み。リワークの廃棄は除く）、
           REWORK_SENI_NASHI、LOT_SHOCHI_FUKA
     """
     if shochi_kbn not in SHOCHI:
@@ -198,7 +199,8 @@ async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: 
         lot = await get_lot(db, genpinhyo_no)
         await _require_not_working(db, lot)
         f = await _open_futekigou(db, lot["lot_id"])
-        if f and f["joutai_kbn"] == "DECIDED":
+        # 処置決定のリワークは、廃棄に限って変えられる（リワークをやめる。途中で不合格になったときの出口。DESIGN_NOTES 206）
+        if f and f["joutai_kbn"] == "DECIDED" and not (f["shochi_kbn"] == "REWORK" and shochi_kbn == "SCRAP"):
             raise GyoumuError("FUTEKIGOU_SHOCHI_ZUMI", futekigou_no=f["futekigou_no"],
                               shochi=label("SHOCHI_KBN", f["shochi_kbn"]))
         kaijo: list[dict] = []
