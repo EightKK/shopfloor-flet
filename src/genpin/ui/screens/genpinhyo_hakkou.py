@@ -2,9 +2,9 @@
 
 左＝製品BOP（版）と品目の選択、中央＝製造指示（任意）・数量（テンキー）と外部指示番号、右＝最初のステップ・実施拠点と「現品票を発行」。
 製造指示を選ぶと製品BOP・品目・数量（未着手の残り）が入り、発行したロットが指示に紐づく（パラメータ shiji で選んだ状態で開く。
-DESIGN_NOTES 162・184）。製品BOP・品目を選び直すと指示は外す。
+DESIGN_NOTES 162・204）。製品BOP・品目を選び直すと指示は外す。
 かんばんを選ぶと製品BOP（今日使う版）・発行する品目・発行数量が入る（パラメータ kanban で選んだ状態で開き、発行の後は
-「かんばんへ戻る」を出す。DESIGN_NOTES 190）。製品BOP・品目・数量を変えるとかんばんは外す。製造指示とは同時に選べない。
+「かんばんへ戻る」を出す。DESIGN_NOTES 210）。製品BOP・品目・数量を変えるとかんばんは外す。製造指示とは同時に選べない。
 発行後は現品票番号を大きく出す（ラベルの印刷は「ラベルを印刷しました」の表示だけ）。
 """
 from __future__ import annotations
@@ -373,6 +373,9 @@ class Hakkou:
             C.label_value("製品BOP", f"{r['bop']['itm_cd']} {r['bop']['sub1'] or ''}　版{r['bop']['han']}"),
             C.label_value("最初のステップ", f"{k['step_no']} {k['koutei_mei']}　{k['jisshi_kyoten_cd']} {k['jisshi_kyoten_mei']}"),
         ]
+        lot = r.get("lot") or {}
+        if lot.get("seizou_bi"):   # 現品票に載る製造日・使用期限（DESIGN_NOTES 169）
+            rows.append(C.label_value("製造日・使用期限", f"{lot['seizou_bi']}　期限 {lot.get('shiyou_kigen_bi') or 'なし'}"))
         if r.get("gaibu"):
             rows.append(C.label_value("外部指示番号", r["gaibu"]))
         if r.get("seizou_shiji_no"):

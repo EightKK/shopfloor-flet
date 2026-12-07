@@ -38,6 +38,19 @@ def _hin(row: dict) -> str:
     return f"{row.get('itm_cd') or ''} {row.get('sub1') or ''}".strip()
 
 
+def _kigen_kensa(row: dict) -> str:
+    """有効日数・出荷前検査の要約（どちらも無ければ空。DESIGN_NOTES 169・175）。"""
+    return "・".join(x for x in (f"期限 {row['yuukou_nissuu']}日" if row.get("yuukou_nissuu") is not None else "",
+                                 "出荷前検査" if row.get("shukka_kensa_flg") else "") if x)
+
+
+def _lot_kanri_cell(row: dict) -> ft.Control:
+    """ロット管理の列（下に有効日数・出荷前検査）。"""
+    s = _kigen_kensa(row)
+    lk = C.txt(label("LOT_KANRI_KBN", row["lot_kanri_kbn"]), T.FS_BODY)
+    return ft.Column([lk, C.txt(s, T.FS_SMALL, color=T.SUB, max_lines=2)], spacing=0, tight=True) if s else lk
+
+
 
 SelTable = C.SelTable   # 共通部品（components.SelTable）に移した
 
@@ -146,10 +159,10 @@ class Master:
             ft.Row([fbtn("すべての区分", lambda: self.set_h("h_kbn", None), self.h_kbn is None, "hk_all")]
                    + [fbtn(n, lambda c=c: self.set_h("h_kbn", c), self.h_kbn == c, f"hk_{c}")
                       for c, n, _ in codes.CODES["HINMOKU_KBN"]], spacing=T.GAP)], spacing=T.GAP)
-        t = SelTable([("法人", 60), ("品目コード", 3), ("品目名", 4), ("区分", 90), ("単位", 70), ("ロット管理", 100),
+        t = SelTable([("法人", 60), ("品目コード", 3), ("品目名", 4), ("区分", 90), ("単位", 70), ("ロット管理", 120),
                       ("グループ共通品目", 4), ("換算係数", 100, "right")], self.pick_hinmoku, key="h")
         t.set_rows([[r["houjin_cd"], C.txt(_hin(r), T.FS_BODY, bold=True), r["hinmoku_mei"],
-                     label("HINMOKU_KBN", r["hinmoku_kbn"]), r["kijun_tani"], label("LOT_KANRI_KBN", r["lot_kanri_kbn"]),
+                     label("HINMOKU_KBN", r["hinmoku_kbn"]), r["kijun_tani"], _lot_kanri_cell(r),
                      C.txt(f"{r['kyoutsuu_hinmoku_cd']}　{r['kyoutsuu_hinmoku_mei'] or ''}" if r["kyoutsuu_hinmoku_cd"]
                            else "—", T.FS_SUB, color=T.TEXT if r["kyoutsuu_hinmoku_cd"] else T.FAINT),
                      C.fmt_qty(r["kansan_keisuu"])]
@@ -208,10 +221,10 @@ class Master:
             t.set_rows([[C.txt(_hin(r), T.FS_BODY, bold=True), r["hinmoku_mei"], label("HINMOKU_KBN", r["hinmoku_kbn"])]
                         for r in rows], [r["hinmoku_id"] for r in rows], self.h_sel)
         else:
-            t = SelTable([("法人", 60), ("品目コード", 3), ("品目名", 4), ("区分", 90), ("単位", 70), ("ロット管理", 100),
+            t = SelTable([("法人", 60), ("品目コード", 3), ("品目名", 4), ("区分", 90), ("単位", 70), ("ロット管理", 120),
                           ("グループ共通品目", 4), ("換算係数", 100, "right")], self.pick_hinmoku, key="h")
             t.set_rows([[r["houjin_cd"], C.txt(_hin(r), T.FS_BODY, bold=True), r["hinmoku_mei"],
-                         label("HINMOKU_KBN", r["hinmoku_kbn"]), r["kijun_tani"], label("LOT_KANRI_KBN", r["lot_kanri_kbn"]),
+                         label("HINMOKU_KBN", r["hinmoku_kbn"]), r["kijun_tani"], _lot_kanri_cell(r),
                          C.txt(f"{r['kyoutsuu_hinmoku_cd']}　{r['kyoutsuu_hinmoku_mei'] or ''}" if r["kyoutsuu_hinmoku_cd"]
                                else "—", T.FS_SUB, color=T.TEXT if r["kyoutsuu_hinmoku_cd"] else T.FAINT),
                          C.fmt_qty(r["kansan_keisuu"])]
@@ -227,7 +240,9 @@ class Master:
             attrs=[("法人", f"法人{h['houjin_cd']} {hm.get(h['houjin_cd'], '')}"), ("単位", h["kijun_tani"]),
                    ("グループ共通品目", f"{h['kyoutsuu_hinmoku_cd']}　{h['kyoutsuu_hinmoku_mei'] or ''}"
                     if h["kyoutsuu_hinmoku_cd"] else None),
-                   ("換算係数", C.fmt_qty(h["kansan_keisuu"]))])
+                   ("換算係数", C.fmt_qty(h["kansan_keisuu"])),
+                   ("有効日数", f"{h['yuukou_nissuu']}日" if h.get("yuukou_nissuu") is not None else "—"),
+                   ("出荷前検査", "要" if h.get("shukka_kensa_flg") else "—")])
         mid = C.object_page(header, [C.obj_section("使用箇所", w.control, count=len(u["wariate"])),
                                C.obj_section("仕掛・在庫のロット", l.control, count=len(u["lots"]))])
         return C.fcl(begin, mid, ratio=(5, 5))

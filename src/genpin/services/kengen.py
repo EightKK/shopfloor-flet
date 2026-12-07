@@ -7,7 +7,7 @@
 機能 JUCHU（受注）は受注の登録・引当・出荷準備と販売単価のマスタ保守に使う（ロール「営業」。参照は IDOU でもよい：
 JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129）。
 機能 SEIZOU_SHIJI（製造指示）は製造指示の登録・変更・打切り・取消に使う（班長が登録、作業者・営業が参照。DESIGN_NOTES 167）。
-機能 KANBAN（かんばん）はかんばんの設定の登録・変更・廃止に使う（班長が登録、作業者が参照。DESIGN_NOTES 190）。
+機能 KANBAN（かんばん）はかんばんの設定の登録・変更・廃止に使う（班長が登録、作業者が参照。DESIGN_NOTES 210）。
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ KINOU = {
 # 製造指示の登録（班長と管理者）。現品票発行の画面で指示を選ぶのは現品票発行の登録だけでよい。
 SEIZOU_SHIJI_SANSHOU: list[tuple[str, str]] = [("SEIZOU_SHIJI", "READ")]
 SEIZOU_SHIJI_TOUROKU: list[tuple[str, str]] = [("SEIZOU_SHIJI", "WRITE")]
-# かんばんの画面で使う必要な権限（DESIGN_NOTES 190）。参照はかんばんの参照（作業者）、設定の登録・変更・廃止はかんばんの登録
+# かんばんの画面で使う必要な権限（DESIGN_NOTES 210）。参照はかんばんの参照（作業者）、設定の登録・変更・廃止はかんばんの登録
 # （班長と管理者）。かんばんで現品票を発行するのは現品票発行の登録だけでよい。
 KANBAN_SANSHOU: list[tuple[str, str]] = [("KANBAN", "READ")]
 KANBAN_TOUROKU: list[tuple[str, str]] = [("KANBAN", "WRITE")]

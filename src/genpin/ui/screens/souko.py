@@ -58,7 +58,7 @@ class Souko:
         self.last: dict | None = None
         # 仕入先受入
         self.uk = {"tori": None, "hin": None, "qty": "", "tanka": "", "tanka_tani": "", "lotno": "", "denpyou": "",
-                   "basho": {"value": "SHELF", "label": "部材棚"}}
+                   "seizou": "", "kigen": "", "basho": {"value": "SHELF", "label": "部材棚"}}
         self.uk_rows: list[dict] = []
         self.uk_err = None
         self.uk_last = None
@@ -150,16 +150,18 @@ class Souko:
         self.draw()
 
     async def add_gyou(self):
-        zaiko = await souko.haibun_kanou_zaiko(self.db, self.kyoten)
+        # 顧客向けは出荷前検査が済んでいないロットを数えない（その数量は別に出す。DESIGN_NOTES 175）
+        zaiko = await souko.haibun_kanou_zaiko(self.db, self.kyoten, self.new["kbn"])
         used = {g["hinmoku_id"] for g in self.new["gyou"]}
         items = [{"value": r["hinmoku_id"], "label": f"{_hin(r)}　{r['hinmoku_mei']}",
-                  "sub": f"配分できる {C.fmt_qty(r['suuryou'])} {r['tani']}（{r['lot_suu']}ロット）"}
+                  "sub": f"配分できる {C.fmt_qty(r['suuryou'])} {r['tani']}（{r['lot_suu']}ロット）"
+                         + (f"　出荷前検査が未了 {C.fmt_qty(r['kensa_mi_suuryou'])}" if r["kensa_mi_suuryou"] else "")}
                  for r in zaiko if r["hinmoku_id"] not in used]
 
         def chosen(v):
             r = next(x for x in zaiko if x["hinmoku_id"] == v)
             self.new["gyou"].append({"hinmoku_id": v, "label": _hin(r), "mei": r["hinmoku_mei"], "tani": r["tani"],
-                                     "kanou": r["suuryou"], "qty": ""})
+                                     "kanou": r["suuryou"], "kensa_mi": r["kensa_mi_suuryou"], "qty": ""})
             self.draw()
 
         C.choice_dialog(self.ctx, "品目（配分できる在庫）", items, chosen, empty_text="配分できる在庫がありません")
@@ -302,8 +304,11 @@ class Souko:
                 self.draw()
 
             rows.append(C.list_row(ft.Column([C.txt(f"{g['label']}　{g['mei']}", T.FS_BODY),
-                                              C.txt(f"配分できる {C.fmt_qty(g['kanou'])} {g['tani']}", T.FS_SMALL,
-                                                    color=T.SUB)], spacing=0, tight=True),
+                                              ft.Row([C.txt(f"配分できる {C.fmt_qty(g['kanou'])} {g['tani']}", T.FS_SMALL,
+                                                            color=T.SUB)]
+                                                     + ([C.badge(f"出荷前検査が未了 {C.fmt_qty(g['kensa_mi'])}", "warn")]
+                                                        if g.get("kensa_mi") else []), spacing=6, wrap=True)],
+                                             spacing=0, tight=True),
                                    trailing=ft.Row([C.text_input(g["qty"], hint="数量", width=140,
                                                                  keyboard=ft.KeyboardType.NUMBER, key=f"qty_{i}",
                                                                  on_change=setq),
@@ -381,7 +386,9 @@ class Souko:
                      C.txt(f"{C.fmt_qty(m['suuryou'])} {m['tani']}", T.FS_SUB),
                      "",
                      ft.Row([C.txt(m["hokan_basho_mei"] or "—", T.FS_SUB)]
-                            + ([C.badge(f"分割（ロット {C.fmt_qty(m['lot_suuryou'])}）", "warn")] if m["bunkatsu"] else []),
+                            + ([C.badge(f"分割（ロット {C.fmt_qty(m['lot_suuryou'])}）", "warn")] if m["bunkatsu"] else [])
+                            + ([C.badge("期限切れ", "error")] if m.get("kigen_gire") else [])
+                            + ([C.badge("出荷前検査が未了", "warn")] if m.get("shukka_kensa_mi") else []),
                             spacing=6, wrap=True)] for m in d["meisai"]])
         if fiori:
             # Object page：見出し（出荷番号・ピッキングの札・出荷先と品目の要点）、セクション「配分したロット」、
@@ -470,13 +477,14 @@ class Souko:
             self.db, self.u["user_cd"], kyoten_cd=self.kyoten, ukeiremoto_kbn="SUPPLIER",
             hinmoku_id=u["hin"]["value"], suuryou=str(q), torihikisaki_cd=u["tori"]["value"], tanka=u["tanka"],
             shiiresaki_lot_no=u["lotno"].strip() or None, gaibu_denpyou_no=u["denpyou"].strip() or None,
-            hokan_basho_cd=u["basho"]["value"]), on_error=on_err)
+            hokan_basho_cd=u["basho"]["value"], seizou_bi=u["seizou"].strip() or None,
+            shiyou_kigen_bi=u["kigen"].strip() or None), on_error=on_err)
         if r:
             self.uk_err = None
             self.uk_last = r
             self.ctx.log("shiire-ukeire", {"ukeire_no": r["ukeire_no"], "no": r["lot"]["genpinhyo_no"]})
             self.ctx.notify(f"受入 {r['ukeire_no']}：現品票 {r['lot']['genpinhyo_no']} を発行しました")
-            u.update({"qty": "", "lotno": "", "denpyou": ""})
+            u.update({"qty": "", "lotno": "", "denpyou": "", "seizou": "", "kigen": ""})
             await self.uk_tanka_shokichi()
             self.uk_rows = await souko.shiire_ukeire_ichiran(self.db, self.kyoten)
             self.draw()
@@ -504,6 +512,11 @@ class Souko:
                     C.txt(u["tanka_tani"], T.FS_BODY, color=T.SUB)],
                    spacing=T.GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             C.text_input(u["lotno"], hint="仕入先ロット番号（任意）", key="uk_lotno", on_change=lambda v: u.__setitem__("lotno", v)),
+            # 製造日・使用期限（任意。省くと製造日＝受入日、期限＝製造日＋品目の有効日数。DESIGN_NOTES 170）
+            ft.Row([C.text_input(u["seizou"], hint="製造日（任意）", expand=1, key="uk_seizou",
+                                 on_change=lambda v: u.__setitem__("seizou", v)),
+                    C.text_input(u["kigen"], hint="使用期限（任意）", expand=1, key="uk_kigen",
+                                 on_change=lambda v: u.__setitem__("kigen", v))], spacing=T.GAP),
             C.text_input(u["denpyou"], hint="納品書番号（任意）", key="uk_denpyou",
                          on_change=lambda v: u.__setitem__("denpyou", v)),
         ]
@@ -513,7 +526,9 @@ class Souko:
             r = self.uk_last
             form.append(ft.Row([C.state_icon("ok", 24),
                                 C.txt(f"受入 {r['ukeire_no']}　現品票 {r['lot']['genpinhyo_no']}　{_hin(r['lot'])} "
-                                      f"{C.fmt_qty(r['lot']['suuryou'])} {r['lot']['tani']}", T.FS_BODY, expand=True)],
+                                      f"{C.fmt_qty(r['lot']['suuryou'])} {r['lot']['tani']}　製造 {r['lot']['seizou_bi']}"
+                                      + (f"　期限 {r['lot']['shiyou_kigen_bi']}" if r["lot"].get("shiyou_kigen_bi") else ""),
+                                      T.FS_BODY, expand=True)],
                                spacing=8))
         if not (u["tori"] and u["hin"]):
             form.append(C.next_step("仕入先と品目を選び、数量を入れてください", key="uk_tsugi"))
@@ -538,7 +553,7 @@ class Souko:
         if fiori:
             # 左の列＝入力のページ（受入の内容のセクション、受入を登録はフッター）、右の列＝最近の受入の一覧
             begin = C.column_page(
-                ft.Column([C.obj_section("受入の内容", form[1:6]), *form[6:]], spacing=16, tight=True),
+                ft.Column([C.obj_section("受入の内容", form[1:7]), *form[7:]], spacing=16, tight=True),
                 header=C.object_header("仕入先から受入", sub=self.kyoten), footer=C.footer_bar([touroku]))
             mid = ft.Container(ft.Column([C.list_toolbar("最近の受入", len(self.uk_rows)),
                                           ft.Container(t.control, expand=True)], spacing=10, expand=True), padding=16)

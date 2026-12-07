@@ -13,8 +13,8 @@ from genpin.db.base import D, Database, insert, norm, one, parse_ts, q2, to_loca
 from genpin.schema.codes import CODES, label
 from ._common import (LOT_SELECT, add_rireki, add_ukeharai, buzai_shiyou_chuu, create_lot, get_kyoten, get_lot, get_sagyouku,
                       get_sagyousha, group_next_steps, hinmoku_hyouji, hold_basho_id, ikisaki_kouho, ikisaki_result,
-                      int_array, kansan_keisuu, lot_summary, next_doc_no, q4, souchi_katashiki_of_koutei, step_info,
-                      step_info_many, usage_of_step, wariate)
+                      int_array, kansan_keisuu, kigen_gire, lot_summary, next_doc_no, q4, seizou_kigen_matome,
+                      souchi_katashiki_of_koutei, step_info, step_info_many, usage_of_step, wariate)
 from .errors import GyoumuError, juuyou_jun
 from . import _hikiate as H
 from .lot_henkan import add_input, add_output, bunkatsu_core, create_henkan
@@ -88,11 +88,14 @@ def _taishou_error(code: str, lot: dict, **detail) -> GyoumuError:
 
 
 async def _taishou_horyuu_kenshou(db: Database, jid: int) -> None:
-    """対象ロット（最初の対象と一緒に加工する対象のすべて）のどれかが保留中なら HORYUU_CHUU（再開の検証。DESIGN_NOTES 152）。"""
+    """対象ロット（最初の対象と一緒に加工する対象のすべて）のどれかが保留中なら HORYUU_CHUU（再開の検証。DESIGN_NOTES 152）、
+    使用期限が切れていれば KIGEN_GIRE（DESIGN_NOTES 172）。"""
     for t in await _targets(db, jid):
         tl = await get_lot(db, lot_id=t["lot_id"])
         if tl["horyuu_flg"]:
             raise _taishou_error("HORYUU_CHUU", tl, riyuu=await _open_hold_reason(db, tl["lot_id"]))
+        if e := kigen_gire(tl):
+            raise _taishou_error("KIGEN_GIRE", tl, kigen=e.detail["kigen"])
 
 
 async def _taishou_kanryou_kenshou(db: Database, jid: int) -> None:
@@ -107,6 +110,8 @@ async def _taishou_kanryou_kenshou(db: Database, jid: int) -> None:
             raise _taishou_error("HORYUU_CHUU", tl, riyuu=await _open_hold_reason(db, tl["lot_id"]))
         if tl["hinshitsu_joutai_kbn"] == "FAIL":
             raise _taishou_error("FUGOUKAKU", tl)
+        if e := kigen_gire(tl):   # 作業中に期限が切れた（DESIGN_NOTES 172）
+            raise _taishou_error("KIGEN_GIRE", tl, kigen=e.detail["kigen"])
         if tl["butsuri_joutai_kbn"] not in ("WIP", "STOCK"):
             raise _taishou_error("LOT_SHIYOU_FUKA", tl, joutai=label("BUTSURI_JOUTAI_KBN", tl["butsuri_joutai_kbn"]))
         if D(tl["genzai_suuryou"]) <= 0 or D(tl["genzai_suuryou"]) < D(t["suuryou"]):
@@ -242,6 +247,8 @@ async def _kenshou(db: Database, lot: dict, kyoten: dict, step: dict) -> list[Gy
         errs.append(GyoumuError("HORYUU_CHUU", riyuu=await _open_hold_reason(db, lot["lot_id"])))
     if lot["hinshitsu_joutai_kbn"] == "FAIL":
         errs.append(GyoumuError("FUGOUKAKU"))
+    if e := kigen_gire(lot):   # 使用期限切れ（拠点の今日 > 期限。DESIGN_NOTES 172）
+        errs.append(e)
     if e := buzai_shiyou_chuu(lot):
         errs.append(e)
     try:   # 受注に引き当てた在庫は工程に入れない（先に引当を外す。DESIGN_NOTES 124）
@@ -342,7 +349,7 @@ async def sagyou_list(db: Database, kyoten_cd: str, koutei_cds: list[str] | None
     着手できる: 所在＝この拠点、仕掛中、工程状態＝待ち、保留なし、不合格でない、現在ステップの実施拠点＝この拠点、
               法人間移動のステップ（INTERCO）でない（法人間の出荷で終える）
     並び: 製造指示の優先度（急ぎ → 通常と指示なし → 低）、納期の早い順（納期なしは後）、現品票番号（DESIGN_NOTES 166）。
-          在庫切れのかんばんの対象品目を作るロットは急ぎと同じ順位にする（DESIGN_NOTES 189）
+          在庫切れのかんばんの対象品目を作るロットは急ぎと同じ順位にする（DESIGN_NOTES 209）
     戻り値: {'chakushu_dekiru': [行], 'sagyouchuu': [行]}
       行 = {'lot_id','genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani','step_no','koutei_cd','koutei_mei',
             'joutai'（'開始待ち'/'リワーク'/'作業中'/'中断'）,'machi_fun'（現在ステップに着いてからの分）,
@@ -373,7 +380,7 @@ async def sagyou_list(db: Database, kyoten_cd: str, koutei_cds: list[str] | None
             continue
         targets.append((lot, si))
     infos = await tairyuu_info_many(db, targets, now)
-    kire = await kire_bop_ids(db, k["kyoten_id"])
+    kire = await kire_bop_ids(db, k["kyoten_id"], kyou)
     run_ids = [lot["lot_id"] for lot, _ in targets if lot["koutei_joutai_kbn"] == "RUN"]
     active = {}
     if run_ids:
@@ -540,7 +547,7 @@ async def kaishi(db: Database, user: str, *, genpinhyo_no: str, kyoten_cd: str, 
     同じ tanmatsu_torihiki_id で2回呼ばれたら（オフライン再送）、作り直さず最初の結果を返す。
     戻り値: _jisseki_view の dict（koutei_jisseki_id, koutei_jisseki_no, joutai_kbn, chakushu_nichiji, sagyousha, souchi, keika_fun）
             ＋ 'saisou': bool（再送で既存を返したとき True）
-    例外: 検証NGの GyoumuError（KOUTEI_MIKANRYOU, JISSHI_KYOTEN_CHIGAI, SHOZAI_CHIGAI, YUSOU_CHUU, HORYUU_CHUU, FUGOUKAKU）、
+    例外: 検証NGの GyoumuError（KOUTEI_MIKANRYOU, JISSHI_KYOTEN_CHIGAI, SHOZAI_CHIGAI, YUSOU_CHUU, HORYUU_CHUU, FUGOUKAKU, KIGEN_GIRE）、
           TACHAKUSHU（他の作業者が作業中）、SOUCHI_MI_SCAN, SOUCHI_KATASHIKI_CHIGAI, SOUCHI_KADOU_FUKA, SAGYOUSHA_NASHI
     """
     async with db.transaction():
@@ -722,7 +729,7 @@ async def buzai_scan(db: Database, user: str, koutei_jisseki_id: int, genpinhyo_
              'message': None | BUZAI_FUSOKU の to_dict（06章 No8「あと 0.39 L。もう1本スキャンしてください」）,
              'buzai_list': 全部材の行, 'nokori_tensuu': 未完了の品目数}
     例外: BUZAI_HINMOKU_CHIGAI（No7。記録しない）、BUZAI_SHIYOU_FUKA（保留中・不合格・消費済・着手中・
-          ほかの作業で使い切り など。No7）、HAIBUN_ZUMI（出荷の準備に配分済み）、HIKIATE_ZUMI（受注の引当を割る）、BUZAI_JUUFUKU、BUZAI_SUMI、BUZAI_HITSUYOU_NASHI、JISSEKI_JOUTAI、LOT_NASHI
+          ほかの作業で使い切り など。No7）、KIGEN_GIRE（使用期限切れ）、HAIBUN_ZUMI（出荷の準備に配分済み）、HIKIATE_ZUMI（受注の引当を割る）、BUZAI_JUUFUKU、BUZAI_SUMI、BUZAI_HITSUYOU_NASHI、JISSEKI_JOUTAI、LOT_NASHI
     """
     async with db.transaction():
         j = await _jisseki(db, koutei_jisseki_id)
@@ -753,6 +760,8 @@ async def buzai_scan(db: Database, user: str, koutei_jisseki_id: int, genpinhyo_
         if riyuu:
             raise GyoumuError("BUZAI_SHIYOU_FUKA", genpinhyo_no=lot["genpinhyo_no"], riyuu=riyuu,
                               hinmoku_id=lot["hinmoku_id"])
+        if e := kigen_gire(lot):   # 使用期限切れの部材は投入しない（DESIGN_NOTES 172）
+            raise e
         from .idou import haibun_zumi_check
         await haibun_zumi_check(db, lot)
         if any(x["genpinhyo_no"] == lot["genpinhyo_no"] for x in row["lots"]):
@@ -812,6 +821,8 @@ async def _buzai_kanryou_kenshou(db: Database, j: dict) -> None:
             riyuu = "不合格"
         elif ml["butsuri_joutai_kbn"] not in ("STOCK", "WIP"):
             riyuu = label("BUTSURI_JOUTAI_KBN", ml["butsuri_joutai_kbn"])
+        elif e := kigen_gire(ml):   # 読み込んだ後で期限が切れた（DESIGN_NOTES 172）
+            riyuu = f"使用期限（{e.detail['kigen']}）切れ"
         elif ml["shozai_kyoten_id"] != j["jisshi_kyoten_id"]:
             riyuu = f"{ml['shozai_kyoten_mei']}にある"
         elif D(ml["genzai_suuryou"]) < D(m["suuryou"]):
@@ -844,7 +855,7 @@ async def saikai(db: Database, user: str, koutei_jisseki_id: int) -> dict:
     工程実績を着手に戻す。
 
     戻り値: _jisseki_view の dict
-    例外: HORYUU_CHUU（文言の頭に対象ロットの現品票番号）、SOUCHI_KADOU_FUKA、JISSEKI_JOUTAI
+    例外: HORYUU_CHUU・KIGEN_GIRE（文言の頭に対象ロットの現品票番号）、SOUCHI_KADOU_FUKA、JISSEKI_JOUTAI
     """
     async with db.transaction():
         j = await _jisseki(db, koutei_jisseki_id)
@@ -965,7 +976,7 @@ async def kanryou(db: Database, user: str, koutei_jisseki_id: int, *, ryouhin_su
         rank_suu    … ランク別の数 {ランクコード: 数}（産出品目が複数＝ランク選別の工程。ランクコード＝産出品目の SUB1）
         furyou      … 不良の理由別の数 {理由コード: 数}。省略時は作業中に登録した数（furyou_touroku）を使う
     検証: 部材がすべて照合済み（BUZAI_MI_SCAN）、対象ロットのすべて（一緒に加工する対象を含む）がまだ使える
-        （保留 HORYUU_CHUU・不合格 FUGOUKAKU・状態や数量 LOT_SHIYOU_FUKA。文言の頭に現品票番号。DESIGN_NOTES 152）、
+        （保留 HORYUU_CHUU・不合格 FUGOUKAKU・使用期限切れ KIGEN_GIRE・状態や数量 LOT_SHIYOU_FUKA。文言の頭に現品票番号。DESIGN_NOTES 152）、
         読み込んだ部材ロットがまだ使える（保留・不合格・状態・所在・数量。BUZAI_KANRYOU_FUKA）、良品（ランク計）＋不良＝投入数（超過 SUURYOU_CHOUKA＝06章 No9、不足 SUURYOU_FUSOKU）
     数量の単位: 品目が変わる工程は産出品目の基準単位で入れる。投入は単位換算マスタで換算する（例 3 フープ → 15000 個）。
         換算が無ければ TANI_KANSAN_NASHI。対象ロットが複数（taishou_tsuika）なら投入はその合計で、全部を変換の入力にする。
@@ -1066,8 +1077,10 @@ async def kanryou(db: Database, user: str, koutei_jisseki_id: int, *, ryouhin_su
             h = await create_henkan(db, user, S_KANRYOU, houjin_id=lot["shoyuu_houjin_id"], kyoten=k, shubetsu=kind,
                                     jisseki_id=koutei_jisseki_id, now=now)
             henkan_nos.append(h["lot_henkan_no"])
+            tlots = []
             for t in targets:   # 対象（一緒に加工する対象を含む）を全量投入
                 tl = lot if t["lot_id"] == lot["lot_id"] else await get_lot(db, lot_id=t["lot_id"])
+                tlots.append(tl)
                 tq1 = D(t["suuryou"])
                 await add_input(db, user, S_KANRYOU, h["lot_henkan_id"], tl, tq1)
                 await add_ukeharai(db, user, S_KANRYOU, lot_id=tl["lot_id"], houjin_id=tl["shoyuu_houjin_id"],
@@ -1104,13 +1117,20 @@ async def kanryou(db: Database, user: str, koutei_jisseki_id: int, *, ryouhin_su
                         usage_id, step_id, kj, butsuri = si["bop_shiyou_kasho_id"], si["koutei_group_step_id"], \
                             "DONE", "STOCK"
                     hinsh, basho = "PENDING", None
+                # 製造日・使用期限：品目が変わる産出は今日を製造日に（部材・元の期限は引き継がない）。品目が同じ産出と
+                # 選別（ランク分け）は対象ロットの製造日・期限を引き継ぐ（複数なら統合と同じまとめ方。DESIGN_NOTES 170）
+                if kind == "SORT" or item["hinmoku_id"] == lot["hinmoku_id"]:
+                    sb, kg = seizou_kigen_matome(tlots)
+                    hiki = {"seizou_bi": sb, "shiyou_kigen_bi": kg}
+                else:
+                    hiki = {}
                 nl = await create_lot(db, user, S_KANRYOU, houjin_id=lot["shoyuu_houjin_id"],
                                       hinmoku_id=item["hinmoku_id"], suuryou=q, tani=item.get("kijun_tani") or lot["tani"],
                                       kyoten=await get_kyoten(db, kyoten_id=lot["shozai_kyoten_id"]), hakkou_kbn="OUTPUT",
                                       butsuri=butsuri, hinshitsu=hinsh, seihin_bop_id=lot["seihin_bop_id"],
                                       usage_id=usage_id, step_id=step_id, koutei_joutai=kj, basho_id=basho,
                                       gaibu_shiji_no=lot["gaibu_shiji_no"], youto=lot["youto_kbn"],
-                                      seizou_shiji_id=lot["seizou_shiji_id"], now=now)
+                                      seizou_shiji_id=lot["seizou_shiji_id"], **hiki, now=now)
                 await add_output(db, user, S_KANRYOU, h["lot_henkan_id"], nl, q, kbn, rc)
                 await add_ukeharai(db, user, S_KANRYOU, lot_id=nl["lot_id"], houjin_id=nl["shoyuu_houjin_id"],
                                    hinmoku_id=nl["hinmoku_id"], kyoten_id=nl["shozai_kyoten_id"], kbn="OUTPUT",
@@ -1324,7 +1344,7 @@ async def _hikitsugi_info_many(db: Database, lots: list[dict], *, shiji: bool = 
     """ロットごとの引継ぎの情報 {lot_id: {'joutai','moto','moto_seihin_bop_id','kouho'}}（joutai が None のロットは入れない）。
     照会はロット数によらずまとめて行う。候補＝ロットの所有法人の承認済の製品BOP のうち、最初のステップの投入品目に
     ロットの品目があるもの。引き継ぐ元の製品BOP と同じ対象品目の製品BOP（同じ製品の別の版）は除く。
-    shiji＝候補ごとに選べる製造指示（_shiji_kouho）を添える（DESIGN_NOTES 183）。"""
+    shiji＝候補ごとに選べる製造指示（_shiji_kouho）を添える（DESIGN_NOTES 203）。"""
     rireki = await _hikitsugi_rireki(db, [lt["lot_id"] for lt in lots])
     st = {}
     for lt in lots:
@@ -1367,7 +1387,7 @@ async def _hikitsugi_info_many(db: Database, lots: list[dict], *, shiji: bool = 
 async def _shiji_kouho(db: Database, st: dict, out: dict) -> None:
     """引継ぎの候補（out の 'kouho'）ごとに、選べる製造指示を添える：製品BOP が候補と同じ、指示の品目・単位がロットと同じ、
     製造拠点がロットの所在拠点と同じ未完了の指示（優先度→納期→番号）。'shiji_kitei'＝最初に選んでおく指示（残りが足りる先頭。
-    引き継いだ直後のロットは今の指示）。引き継いだ直後のロットの今の指示は、そのロットの分を残りに戻して数える（DESIGN_NOTES 183）。
+    引き継いだ直後のロットは今の指示）。引き継いだ直後のロットの今の指示は、そのロットの分を残りに戻して数える（DESIGN_NOTES 203）。
       'shiji': [{'seizou_shiji_no','nouki_bi','yuusendo_kbn','shiji_suuryou','chakushu_suu','nokori','tani','tariru','genzai'}]"""
     bops = {c["seihin_bop_id"] for v in out.values() for c in v["kouho"]}
     kyotens = {st[lid][0]["shozai_kyoten_id"] for lid in out}
@@ -1439,7 +1459,7 @@ async def hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: i
     """ロットを次の製品BOP に引き継ぐ（選び直しも同じ）。同じロット・同じ現品票番号のまま、製品BOP を付け替えて
     その最初のステップの待ちにする。
 
-    製造指示（DESIGN_NOTES 181・183）：ロットは前の指示から外れる（前の指示は T_LOT.MAE_SEIZOU_SHIJI_ID に残し、取消で戻す）。
+    製造指示（DESIGN_NOTES 201・203）：ロットは前の指示から外れる（前の指示は T_LOT.MAE_SEIZOU_SHIJI_ID に残し、取消で戻す）。
     seizou_shiji_no を指定すると、ロットをその指示に付け替え、ロットの数量を指示の着手分に数える（製造指示充当＝引継ぎ）。
     指示は候補の 'shiji' にあるもの（未完了・製品BOP・品目・製造拠点＝所在拠点・単位が同じ）で、着手分＋ロットの数量が
     指示数量以下であること。None は指示なしで引き継ぐ。引き継いだ直後のロットを同じ製品で呼ぶと指示だけを選び直す。
@@ -1493,7 +1513,7 @@ async def hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: i
         if shiji:
             await seizou_shiji.juutou(db, user, S_HIKITSUGI, shiji=shiji, lot=lot, kbn="HIKITSUGI",
                                       suuryou=lot["genzai_suuryou"], now=now)
-        # 外した指示・付けた指示の完了を見直す（中間品の指示は在庫になった時点で完了のまま。DESIGN_NOTES 181）
+        # 外した指示・付けた指示の完了を見直す（中間品の指示は在庫になった時点で完了のまま。DESIGN_NOTES 201）
         await seizou_shiji.joutai_minaoshi(db, user, seizou_shiji_ids=[ima, mae, shiji["seizou_shiji_id"] if shiji else None])
         lot = await get_lot(db, lot_id=lot["lot_id"])
     return {"lot": lot_summary(lot), "hikitsugi": {**c, "genzai": True}, "seizou_shiji_no": lot["seizou_shiji_no"]}
@@ -1501,7 +1521,7 @@ async def hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: i
 
 async def hikitsugi_torikeshi(db: Database, user: str, genpinhyo_no: str) -> dict:
     """引き継いだ直後のロットを、次の製品が未定の状態（引き継ぐ元の製品BOP の最後のステップを終えた在庫）に戻す。
-    製造指示は引継ぎ前の指示に戻し、引継ぎで充てた分（製造指示充当）を取り消す（DESIGN_NOTES 183）。
+    製造指示は引継ぎ前の指示に戻し、引継ぎで充てた分（製造指示充当）を取り消す（DESIGN_NOTES 203）。
 
     記録: T_LOT（元の製品BOP・使用箇所・ステップ、工程状態＝完了、物理状態＝在庫、製造指示）、T_LOT_KOUTEI_RIREKI（取消による戻り）、
           T_SEIZOU_SHIJI_JUUTOU（論理削除）

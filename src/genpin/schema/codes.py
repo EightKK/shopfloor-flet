@@ -98,7 +98,7 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
     "T_SEIZOU_SHIJI.JOUTAI_KBN": [("OPEN", "未完了", "Open"), ("DONE", "完了", "Done"), ("CLOSED", "打切り", "Closed"),
                                   ("CANCELLED", "取消", "Cancelled")],
     "YUUSENDO_KBN": [("HIGH", "急ぎ", "Urgent"), ("NORMAL", "通常", "Normal"), ("LOW", "低", "Low")],
-    # 製造指示充当の区分（発行・引継ぎ。DESIGN_NOTES 182）
+    # 製造指示充当の区分（発行・引継ぎ。DESIGN_NOTES 202）
     "T_SEIZOU_SHIJI_JUUTOU.JUUTOU_KBN": [("HAKKOU", "発行", "Issue"), ("HIKITSUGI", "引継ぎ", "Hand over")],
     "HEN_KBN": [("HENKAN", "変換", "Transaction"), ("INTERCO", "法人間", "Intercompany"), ("PAID_SUPPLY", "有償支給", "Paid supply")],
     # ---- 共通 ----
@@ -114,6 +114,8 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
                                  ("NOUKI_OKURE", "納期遅れ", "Overdue order"), ("HIKIATE_FUSOKU", "引当不足", "Short allocation"),
                                  ("HIKIATE_KAIJO", "引当の自動解除", "Allocation auto-released"),
                                  ("SEIZOU_OKURE", "製造指示の遅れ", "Late manufacturing order"),
+                                 ("KIGEN_GIRE", "使用期限切れ", "Expired lot"),
+                                 ("KIGEN_MAJIKA", "使用期限間近", "Lot expiring soon"),
                                  ("KANBAN_KIRE", "かんばんの在庫切れ", "Kanban stock-out")],
     # ---- 区分列ではないがコードマスタで持つもの（CHECK 制約は掛けない） ----
     # 受注・受注明細の進み具合（services/juchu.py が数量から決める表示用の状態。DESIGN_NOTES 122）
@@ -122,7 +124,7 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
                         ("BUNNOU", "分納中", "Partly shipped"), ("KANRYOU", "完了", "Done"),
                         ("UCHIKIRI", "打ち切り", "Closed"), ("TORIKESHI", "取消", "Cancelled")],
     # 製造指示の進み具合（services/seizou_shiji.py がロットから決める表示用の状態。DESIGN_NOTES 163）
-    # 発行・引継ぎを合わせた「着手」で数える（コードは変えず表示名を改めた。DESIGN_NOTES 184）
+    # 発行・引継ぎを合わせた「着手」で数える（コードは変えず表示名を改めた。DESIGN_NOTES 204）
     "SEIZOU_SHINCHOKU": [("MI_HAKKOU", "未着手", "Not started"), ("ICHIBU", "一部着手", "Partly started"),
                          ("SHIKAKARI", "仕掛中", "In process"), ("KANRYOU", "完了", "Done"),
                          ("UCHIKIRI", "打切り", "Closed"), ("TORIKESHI", "取消", "Cancelled")],

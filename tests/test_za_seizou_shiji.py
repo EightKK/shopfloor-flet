@@ -1,6 +1,6 @@
 """(za) 製造指示：登録・変更・取消・打切り、現品票発行の上限と確かめ、ロットの受け継ぎ、進み具合、完了の自動の付け外し、
 3つの警告（納期遅れ・遅れ見込み・着手遅れ）、作業リストの並び、アラート、受注から作る、移行（DESIGN_NOTES 161〜168）。
-着手分（発行・引継ぎ）への読み替え（DESIGN_NOTES 184）に合わせて、未発行は mi_chakushu_suu で見る。"""
+着手分（発行・引継ぎ）への読み替え（DESIGN_NOTES 204）に合わせて、未発行は mi_chakushu_suu で見る。"""
 from datetime import date
 from decimal import Decimal as D
 
@@ -13,7 +13,7 @@ from conftest import assert_balances, jst, lot
 
 A, B, C, DD, E = (f"MO-JP1-261122-000{i}" for i in range(1, 6))
 F = "MO-JP1-261126-0001"
-G = "MO-JP1-261122-0006"   # 製品111X。4790912 を引継ぎで充てた（DESIGN_NOTES 191）
+G = "MO-JP1-261122-0006"   # 製品111X。4790912 を引継ぎで充てた（DESIGN_NOTES 211）
 J7 = "SO-JP1-261126-0003"
 
 
@@ -313,7 +313,7 @@ async def test_sagyou_list_jun(db):
         return [x["genpinhyo_no"][-4:] for x in (await kj.sagyou_list(db, "JP1"))["chakushu_dekiru"]]
 
     s = (await kj.sagyou_list(db, "JP1"))["chakushu_dekiru"]
-    # 0901（リードフレーム個片のかんばんが在庫切れ）は急ぎと同じ順位で、納期なしなので急ぎの指示の後（DESIGN_NOTES 189）
+    # 0901（リードフレーム個片のかんばんが在庫切れ）は急ぎと同じ順位で、納期なしなので急ぎの指示の後（DESIGN_NOTES 209）
     assert [(x["genpinhyo_no"][-4:], x["seizou_shiji_no"], x["nouki_bi"], x["yuusendo_kbn"], x["nouki_okure"], x["zaiko_kire"])
             for x in s[:5]] == [
         ("1802", B, "2026-12-25", "HIGH", False, False), ("0901", None, None, None, False, True),
@@ -394,12 +394,15 @@ async def test_upgrade_adds_seizou_shiji(db):
     before = [await db.query(q) for q in (sql, ck, ix, cd, kg)]
     assert all(before)
     rules = await db.query("SELECT alert_rule_cd, taishou_kbn, tsuuchisaki FROM M_ALERT_RULE WHERE taishou_kbn = 'SEIZOU_OKURE'")
-    # 製造指示の無い版には、後から足した製造指示充当・引継ぎ前の製造指示・かんばんも無い（DESIGN_NOTES 182・186）
+    # 製造指示の無い版には、後から足した製造指示充当・引継ぎ前の製造指示・かんばんも無い（DESIGN_NOTES 202・206）
     await db.exec_script("""DROP TABLE T_SEIZOU_SHIJI_JUUTOU; DROP TABLE M_KANBAN; ALTER TABLE T_LOT DROP COLUMN MAE_SEIZOU_SHIJI_ID;
                             DELETE FROM M_ALERT_RULE WHERE taishou_kbn = 'KANBAN_KIRE';
                             DELETE FROM M_ROLE_KENGEN WHERE kinou_cd = 'KANBAN';
                             DELETE FROM M_CODE WHERE code_shubetsu = 'T_SEIZOU_SHIJI_JUUTOU.JUUTOU_KBN'
                                OR (code_shubetsu = 'M_ALERT_RULE.TAISHOU_KBN' AND code = 'KANBAN_KIRE');""")
+    # 製造指示が無い版には使用期限の変更履歴・アラートの対象「使用期限」も無い（DESIGN_NOTES 177）
+    await db.exec_script("""DROP TABLE T_LOT_KIGEN_RIREKI;
+                            DELETE FROM M_ALERT_RULE WHERE taishou_kbn IN ('KIGEN_GIRE', 'KIGEN_MAJIKA');""")
     await db.exec_script("""ALTER TABLE T_LOT DROP COLUMN SEIZOU_SHIJI_ID; DROP TABLE T_SEIZOU_SHIJI;
                             DELETE FROM M_ROLE_KENGEN WHERE kinou_cd = 'SEIZOU_SHIJI';
                             DELETE FROM M_ALERT_RULE WHERE taishou_kbn = 'SEIZOU_OKURE';

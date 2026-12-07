@@ -277,7 +277,7 @@ def _sc_home(ctx, dekiru: list, chuu: list, chouka: list, yusou, alert_n, counts
     # 段階のカード：画面の入口（丸い行）と、業務の流れ（guide.FLOW）にある待ちの件数
     by_route = {m.ROUTE: m for m in ctx.screens}
     waiting = {f["route"]: counts.get(f["key"]) for f in G.FLOW if counts.get(f["key"])}
-    if counts.get("hakkou"):   # かんばんの補充待ちは、かんばんの行にも出す（DESIGN_NOTES 189）
+    if counts.get("hakkou"):   # かんばんの補充待ちは、かんばんの行にも出す（DESIGN_NOTES 209）
         waiting["/kanban"] = ("補充待ち", counts["hakkou"][1])
     stages: list[ft.Control] = []
     for i, (stage, sub, routes) in enumerate(STAGES):
@@ -362,11 +362,11 @@ async def build(ctx, params: dict) -> ft.Control:
                                           if r["mi_hikiate_suu"] > 0))   # 件数を切らずに数える（DESIGN_NOTES 158）
         from genpin.services import seizou_shiji
 
-        # 未着手が残る未完了の製造指示（法人の全拠点。DESIGN_NOTES 166・184）
+        # 未着手が残る未完了の製造指示（法人の全拠点。DESIGN_NOTES 166・204）
         counts["seizou"] = ("未着手", await seizou_shiji.mi_chakushu_kensuu(ctx.db, houjin_cd=u.get("houjin_cd")))
         from genpin.services import kanban
 
-        # かんばんの補充待ちの枚数（この拠点。現品票発行の段階に出す。DESIGN_NOTES 189）
+        # かんばんの補充待ちの枚数（この拠点。現品票発行の段階に出す。DESIGN_NOTES 209）
         counts["hakkou"] = ("かんばん補充待ち", await kanban.hojuu_machi_maisuu(ctx.db, kyoten_cd=u.get("kyoten_cd")))
     except Exception as ex:  # noqa: BLE001
         ctx.log("home-error", "flow", str(ex))

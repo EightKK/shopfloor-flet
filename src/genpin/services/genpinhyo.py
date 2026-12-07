@@ -39,9 +39,9 @@ async def hakkou(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int
         youto         … 用途 NORMAL/SAMPLE/EVAL
         seizou_shiji_no … 製造指示（任意）。未完了で、製品BOP・品目・発行拠点が指示と同じで、着手分＋この数量が指示数量以下で
                           あること（着手分＝発行・引継ぎ）。ロットを指示に紐づけ、充当（発行）を記録し、指示の完了を見直す
-                          （DESIGN_NOTES 162・164・182）
+                          （DESIGN_NOTES 162・164・202）
         kanban_id     … かんばん（任意。製造指示と同時には指定できない）。製品BOP（今日使う版）・品目・発行拠点・数量が設定どおりで、
-                          同じトランザクションで数え直した補充待ちが 1 以上であること（DESIGN_NOTES 188）
+                          同じトランザクションで数え直した補充待ちが 1 以上であること（DESIGN_NOTES 208）
     記録: T_LOT（仕掛中・未判定・最初のステップの待ち。製造指示）、T_GENPINHYO_HAKKOU_RIREKI（仕掛開始）、
           T_LOT_UKEHARAI（産出＋、発生元＝現品票発行）、T_LOT_KOUTEI_RIREKI（到着）、T_SEIZOU_SHIJI_JUUTOU（製造指示のとき）
     戻り値: {'lot': lot_summary, 'genpinhyo_no', 'koutei': {'step_no','koutei_mei','jisshi_kyoten_cd','jisshi_kyoten_mei'},

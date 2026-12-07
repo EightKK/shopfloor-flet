@@ -1,19 +1,20 @@
 """かんばん（後補充）：設定の登録・変更・廃止、一覧・詳細（仕掛・在庫・補充待ちの枚数）、現品票発行の確かめ、在庫切れ。
 
 - 生産指示かんばん（仕掛けかんばん）だけを扱う。現品票1枚＝かんばん1枚とみなす。工程間・拠点間の引取りかんばん、仕入先かんばんは
-  範囲外。納期は持たない（DESIGN_NOTES 185）。
+  範囲外。納期は持たない（DESIGN_NOTES 205）。
 - 設定（M_KANBAN）＝拠点（作って置く拠点）×対象品目（作って置く品目＝製品BOP の対象品目）ごとの枚数・収容数（在庫1枚あたりの
   数量。対象品目の基準単位）・発行数量（1枚で現品票を発行する数量。発行する品目の基準単位）・発行する品目（最初のステップの
   品目が複数のとき）。製品BOP の版は持たず、発行の時点で対象品目の承認済の版のうち、適用開始日が拠点の今日以前で最も新しい版
-  （同じ日なら版の大きい方）を使う。廃止は論理削除（DESIGN_NOTES 186）。
-- 数え方（表に持たず毎回ロットから。DESIGN_NOTES 187）：
+  （同じ日なら版の大きい方）を使う。廃止は論理削除（DESIGN_NOTES 206）。
+- 数え方（表に持たず毎回ロットから。DESIGN_NOTES 207）：
   仕掛の枚数＝その拠点にある、対象品目の製品BOP（どの版でも）で工程の残るロット（仕掛中・輸送中、工程状態が待ち・着手中、
   数量 > 0、不合格でない）のロット数。かんばんで発行したかは問わない。
-  在庫の枚数＝その拠点にある対象品目の在庫ロット（物理状態＝在庫、不合格でない、基準単位）の数量の合計 ÷ 収容数の切り上げ。
+  在庫の枚数＝その拠点にある対象品目の在庫ロット（物理状態＝在庫、不合格でない、使用期限が切れていない、基準単位）の数量の
+  合計 ÷ 収容数の切り上げ。期限切れは拠点の今日で判定する（使えない在庫なので補充の対象。DESIGN_NOTES 207）。
   補充待ち＝max(0, 枚数 −（仕掛＋在庫）)。在庫切れ＝在庫の枚数が 0。
 - 発行（genpinhyo.hakkou の kanban_id）は、製品BOP・品目・拠点・数量が設定どおりで、同じトランザクションで数え直した
-  補充待ちが 1 以上のときだけ通す（DESIGN_NOTES 188）。
-判断は docs/DESIGN_NOTES.md 185〜。
+  補充待ちが 1 以上のときだけ通す（DESIGN_NOTES 208）。
+判断は docs/DESIGN_NOTES.md 205〜。
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ import math
 from decimal import Decimal
 
 from genpin.db.base import D, Database, insert, norm, one, update
-from ._common import LOT_SELECT, first_step_id, first_usage, get_kyoten, int_array, step_info_many, wariate
+from ._common import LOT_SELECT, first_step_id, first_usage, get_kyoten, int_array, kyoten_kyou, step_info_many, wariate
 from .errors import GyoumuError
 
 # 他のサービスから使う内部部品（UI からは使わない。SERVICE_API.md に載せない）
@@ -56,6 +57,11 @@ _SHIKAKARI_COND = """l.sakujo_flg = 0 AND l.genzai_suuryou > 0 AND l.butsuri_jou
                      AND l.koutei_joutai_kbn IN ('WAIT', 'RUN') AND l.hinshitsu_joutai_kbn <> 'FAIL'"""
 _ZAIKO_COND = """l.sakujo_flg = 0 AND l.genzai_suuryou > 0 AND l.butsuri_joutai_kbn = 'STOCK'
                  AND l.hinshitsu_joutai_kbn <> 'FAIL'"""
+
+
+def _kigen_cond(param: str) -> str:
+    """使用期限が切れていない（期限なし、または期限 ≥ 拠点の今日）。param は拠点の今日（date）の式。"""
+    return f"(l.shiyou_kigen_bi IS NULL OR l.shiyou_kigen_bi >= {param})"
 
 
 # ---------------------------------------------------------------------------
@@ -130,10 +136,13 @@ async def _kazoe(db: Database, rows: list[dict]) -> None:
               JOIN M_SEIHIN_BOP b ON b.seihin_bop_id = l.seihin_bop_id
              WHERE {_SHIKAKARI_COND} AND l.shozai_kyoten_id = ANY($1::bigint[]) AND b.hinmoku_id = ANY($2::bigint[])
              GROUP BY 1, 2""", [ks, hs])}
+    kyou = {r["kyoten_id"]: kyoten_kyou(r["timezone"]) for r in rows}   # 拠点の今日（使用期限の判定）
     stock = {(x["kyoten_id"], x["hinmoku_id"], x["tani"]): D(x["q"]) for x in await db.query(
         f"""SELECT l.shozai_kyoten_id AS kyoten_id, l.hinmoku_id, l.tani, sum(l.genzai_suuryou) AS q FROM T_LOT l
-             WHERE {_ZAIKO_COND} AND l.shozai_kyoten_id = ANY($1::bigint[]) AND l.hinmoku_id = ANY($2::bigint[])
-             GROUP BY 1, 2, 3""", [ks, hs])}
+              JOIN unnest($3::bigint[], $4::date[]) AS t(kyoten_id, kyou) ON t.kyoten_id = l.shozai_kyoten_id
+             WHERE {_ZAIKO_COND} AND {_kigen_cond("t.kyou")} AND l.hinmoku_id = ANY($2::bigint[])
+               AND l.shozai_kyoten_id = ANY($1::bigint[])
+             GROUP BY 1, 2, 3""", [ks, hs, int_array(sorted(kyou)), "{" + ",".join(kyou[k] for k in sorted(kyou)) + "}"])}
     for r in rows:
         shuuyou = D(r["shuuyou_suu"])
         q = stock.get((r["kyoten_id"], r["hinmoku_id"], r["tani"]), Decimal(0))
@@ -156,7 +165,7 @@ def _view(r: dict) -> dict:
 
 
 def _jun(r: dict):
-    """並び：在庫切れ → 補充待ちの割合の大きい順 → 品目（DESIGN_NOTES 189）。"""
+    """並び：在庫切れ → 補充待ちの割合の大きい順 → 品目（DESIGN_NOTES 209）。"""
     return (0 if r["zaiko_kire"] else 1, -(Decimal(r["hojuu_machi"]) / Decimal(int(r["maisuu"]))), r["itm_cd"], r["sub1"] or "",
             r["kyoten_cd"])
 
@@ -205,8 +214,8 @@ async def shousai(db: Database, kanban_id: int) -> dict:
     out = _view(r)
     lots = await db.query(LOT_SELECT + f""" AND l.shozai_kyoten_id = $1 AND (
                             (({_SHIKAKARI_COND}) AND l.seihin_bop_id IN (SELECT seihin_bop_id FROM M_SEIHIN_BOP WHERE hinmoku_id = $2))
-                            OR (({_ZAIKO_COND}) AND l.hinmoku_id = $2 AND l.tani = $3))
-                          ORDER BY l.genpinhyo_no""", [r["kyoten_id"], r["hinmoku_id"], r["tani"]])
+                            OR (({_ZAIKO_COND}) AND {_kigen_cond("$4::date")} AND l.hinmoku_id = $2 AND l.tani = $3))
+                          ORDER BY l.genpinhyo_no""", [r["kyoten_id"], r["hinmoku_id"], r["tani"], kyoten_kyou(r["timezone"])])
     han = {x["seihin_bop_id"]: x["han"] for x in await db.query(
         "SELECT seihin_bop_id, han FROM M_SEIHIN_BOP WHERE hinmoku_id = $1", [r["hinmoku_id"]])}
     sis = await step_info_many(db, [(x["genzai_bop_shiyou_kasho_id"], x["genzai_koutei_group_step_id"]) for x in lots
@@ -235,16 +244,18 @@ async def hojuu_machi_maisuu(db: Database, *, houjin_cd: str | None = None, kyot
     return sum(r["hojuu_machi"] for r in await ichiran(db, houjin_cd=houjin_cd, kyoten_cd=kyoten_cd))
 
 
-async def kire_bop_ids(db: Database, kyoten_id: int) -> set[int]:
+async def kire_bop_ids(db: Database, kyoten_id: int, kyou: str) -> set[int]:
     """この拠点の在庫切れのかんばんの対象品目を作る製品BOP（どの版でも）。工程実績入力の作業リストの並び・印に使う。
-    照会1回（ロット数・設定数によらない。DESIGN_NOTES 189）。在庫の枚数が 0 ⇔ 在庫の数量の合計が 0（切り上げのため）。"""
+    kyou は拠点の今日（使用期限の判定）。照会1回（ロット数・設定数によらない。DESIGN_NOTES 209）。
+    在庫の枚数が 0 ⇔ 在庫の数量の合計が 0（切り上げのため）。"""
     return {x["seihin_bop_id"] for x in await db.query(
         f"""SELECT b.seihin_bop_id FROM M_KANBAN kb
               JOIN M_HINMOKU i ON i.hinmoku_id = kb.hinmoku_id
               JOIN M_SEIHIN_BOP b ON b.hinmoku_id = kb.hinmoku_id AND b.sakujo_flg = 0
              WHERE kb.sakujo_flg = 0 AND kb.kyoten_id = $1
-               AND NOT EXISTS (SELECT 1 FROM T_LOT l WHERE {_ZAIKO_COND} AND l.shozai_kyoten_id = kb.kyoten_id
-                                  AND l.hinmoku_id = kb.hinmoku_id AND l.tani = i.kijun_tani)""", [kyoten_id])}
+               AND NOT EXISTS (SELECT 1 FROM T_LOT l WHERE {_ZAIKO_COND} AND {_kigen_cond("$2::date")}
+                                  AND l.shozai_kyoten_id = kb.kyoten_id
+                                  AND l.hinmoku_id = kb.hinmoku_id AND l.tani = i.kijun_tani)""", [kyoten_id, kyou])}
 
 
 # ---------------------------------------------------------------------------
@@ -253,7 +264,7 @@ async def kire_bop_ids(db: Database, kyoten_id: int) -> set[int]:
 async def hakkou_kenshou(db: Database, kanban_id: int, *, seihin_bop_id: int, hinmoku_id: int, kyoten_id: int,
                          suuryou: Decimal) -> dict:
     """かんばんで現品票を発行できるか。製品BOP（今日使う版）・発行する品目・拠点・数量が設定どおりで、補充待ちが 1 以上。
-    呼び出し側のトランザクションの中で数え直す（DESIGN_NOTES 188）。
+    呼び出し側のトランザクションの中で数え直す（DESIGN_NOTES 208）。
     戻り値: ichiran の行と同じ形。例外: MASTER_NASHI, KANBAN_BOP_NASHI, KANBAN_HAKKOU_HINMOKU, KANBAN_FUICCHI, KANBAN_HOJUU_NASHI"""
     r = await _kanban(db, kanban_id)
     if r["hakkou_dekinai"]:

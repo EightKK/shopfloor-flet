@@ -10,8 +10,8 @@ from decimal import Decimal
 
 from genpin.db.base import D, Database, insert, norm, one, update, utcnow
 from genpin.schema.codes import label
-from ._common import (LOT_SELECT, add_rireki, add_ukeharai, buzai_shiyou_chuu, get_kyoten, get_lot, ikisaki_kouho, int_array, lot_summary,
-                      next_doc_no, step_info)
+from ._common import (LOT_SELECT, add_rireki, add_ukeharai, buzai_shiyou_chuu, get_kyoten, get_lot, hizuke_ni, ikisaki_kouho, int_array,
+                      kigen_joutai, kyoten_kyou, lot_summary, next_doc_no, step_info)
 from .errors import GyoumuError
 from . import _hikiate as H
 from . import koutei_jisseki as kj
@@ -21,6 +21,7 @@ S_KIHYOU = "HINSHITSU.FUTEKIGOU_KIHYOU"
 S_SHOCHI = "HINSHITSU.SHOCHI_KETTEI"
 S_KAIJO = "HINSHITSU.HORYUU_KAIJO"
 S_KENSA = "HINSHITSU.KENSA"
+S_KIGEN = "HINSHITSU.KIGEN_HENKOU"
 
 SHOCHI = ("REWORK", "CONCESSION", "SCRAP")
 _DEAD = ("CONSUMED", "SHIPPED", "SCRAPPED")
@@ -116,7 +117,8 @@ async def lot_hinshitsu(db: Database, genpinhyo_no: str) -> dict:
     戻り値: {'lot': lot_summary, 'step': {'step_no','koutei_mei','koutei_group_mei'}|None,
              'horyuu': [{'horyuu_riyuu_kbn','bikou','horyuu_nichiji'}]（解除されていないもの）,
              'futekigou': 処置が終わっていない不適合|None, 'rework_dekiru': bool（リワークの遷移ルールがある）,
-             'sagyou_chuu': bool（着手中・中断中の工程実績がある）}
+             'sagyou_chuu': bool（着手中・中断中の工程実績がある）,
+             'kigen_joutai': 'GIRE'|'MAJIKA'|None（使用期限の状態）, 'kigen_rireki': kigen_rireki}
     """
     lot = await get_lot(db, genpinhyo_no)
     step = None
@@ -132,7 +134,9 @@ async def lot_hinshitsu(db: Database, genpinhyo_no: str) -> dict:
     working = await kj._active_jisseki(db, lot["lot_id"])
     return {"lot": {**lot_summary(lot), "shozai_hokan_basho_mei": lot["shozai_hokan_basho_mei"]}, "step": step,
             "horyuu": holds, "futekigou": _futekigou_view(await _open_futekigou(db, lot["lot_id"])),
-            "rework_dekiru": rework, "sagyou_chuu": bool(working)}
+            "rework_dekiru": rework, "sagyou_chuu": bool(working),
+            "kigen_joutai": kigen_joutai(lot["shiyou_kigen_bi"], kyoten_kyou(lot["shozai_timezone"])),
+            "kigen_rireki": await kigen_rireki(db, genpinhyo_no)}
 
 
 # ---------------------------------------------------------------------------
@@ -369,6 +373,50 @@ async def kensa_rireki(db: Database, genpinhyo_no: str) -> list[dict]:
                                FROM T_KENSA_KEKKA r LEFT JOIN M_KENSA_KIKAKU s ON s.kensa_kikaku_id = r.kensa_kikaku_id
                                LEFT JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id
                               WHERE r.lot_id = $1 AND r.sakujo_flg = 0 ORDER BY r.touroku_nichiji DESC, r.kensa_kekka_id DESC""",
+                          [lot["lot_id"]])
+
+
+# ---------------------------------------------------------------------------
+# 使用期限の変更（DESIGN_NOTES 173）
+# ---------------------------------------------------------------------------
+async def kigen_henkou(db: Database, user: str, genpinhyo_no: str, shiyou_kigen_bi, riyuu: str) -> dict:
+    """ロットの使用期限を変える（再検査で延長・短縮など。期限切れのロットも変えられる）。理由は必須。
+    shiyou_kigen_bi＝新しい期限 'YYYY-MM-DD'（空・None で期限なし）。
+
+    記録: T_LOT_KIGEN_RIREKI（前の期限・後の期限・理由・日時）、T_LOT.SHIYOU_KIGEN_BI
+    戻り値: {'lot': lot_summary, 'mae_kigen_bi', 'ato_kigen_bi'}
+    例外: KIGEN_RIYUU_NASHI、SEIZOU_HIZUKE_FUSEI（日付の形）、KIGEN_FUSEI（製造日より前）、KIGEN_ONAJI、
+          KIGEN_HENKOU_FUKA（消費済・出荷済・廃棄のロット）
+    """
+    riyuu = (riyuu or "").strip()
+    if not riyuu:
+        raise GyoumuError("KIGEN_RIYUU_NASHI")
+    ato = hizuke_ni(shiyou_kigen_bi)
+    async with db.transaction():
+        lot = await get_lot(db, genpinhyo_no)
+        if lot["butsuri_joutai_kbn"] in _DEAD:
+            raise GyoumuError("KIGEN_HENKOU_FUKA", genpinhyo_no=genpinhyo_no,
+                              joutai=label("BUTSURI_JOUTAI_KBN", lot["butsuri_joutai_kbn"]))
+        mae = str(lot["shiyou_kigen_bi"])[:10] if lot["shiyou_kigen_bi"] else None
+        if ato and ato < str(lot["seizou_bi"])[:10]:
+            raise GyoumuError("KIGEN_FUSEI", kigen=ato, seizou_bi=str(lot["seizou_bi"])[:10])
+        if ato == mae:
+            raise GyoumuError("KIGEN_ONAJI", kigen=ato or "期限なし")
+        now = utcnow()
+        await insert(db, "T_LOT_KIGEN_RIREKI", {"houjin_id": lot["shoyuu_houjin_id"], "lot_id": lot["lot_id"],
+                                                "mae_kigen_bi": mae, "ato_kigen_bi": ato, "henkou_riyuu": riyuu,
+                                                "henkou_nichiji": now}, user, S_KIGEN)
+        await update(db, "T_LOT", lot["lot_id"], {"shiyou_kigen_bi": ato}, user, S_KIGEN)
+        lot = await get_lot(db, lot_id=lot["lot_id"])
+    return {"lot": lot_summary(lot), "mae_kigen_bi": mae, "ato_kigen_bi": ato}
+
+
+async def kigen_rireki(db: Database, genpinhyo_no: str) -> list[dict]:
+    """ロットの使用期限の変更履歴（新しい順）。
+    戻り値: [{'mae_kigen_bi','ato_kigen_bi','henkou_riyuu','henkou_nichiji','tourokusha'}]"""
+    lot = await get_lot(db, genpinhyo_no)
+    return await db.query("""SELECT mae_kigen_bi, ato_kigen_bi, henkou_riyuu, henkou_nichiji, tourokusha FROM T_LOT_KIGEN_RIREKI
+                              WHERE lot_id = $1 AND sakujo_flg = 0 ORDER BY henkou_nichiji DESC, lot_kigen_rireki_id DESC""",
                           [lot["lot_id"]])
 
 

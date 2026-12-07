@@ -270,7 +270,7 @@ EN: dict[str, str] = {
     "指示なし": "No order", "引き継げる在庫はありません": "No stock to hand over",
     "指示数量": "Order qty", "発行する品目": "Item to issue", "工程別の仕掛": "WIP by process", "理由": "Reason",
     "遅れ見込み": "Expected late", "製造指示を作る": "Create manufacturing order",
-    # かんばん（DESIGN_NOTES 185〜）
+    # かんばん（DESIGN_NOTES 205〜）
     "かんばん": "Kanban", "かんばんを選ぶ（任意）": "Select kanban (optional)", "かんばんなし": "No kanban",
     "かんばんへ戻る": "Back to kanban", "枚数": "Cards", "収容数": "Qty per card", "発行数量": "Issue qty",
     "補充待ち": "To replenish", "在庫切れ": "Stock-out", "仕掛": "WIP", "対象品目": "Target item",
@@ -282,6 +282,13 @@ EN: dict[str, str] = {
     "製造指示が選ばれていません": "No manufacturing order selected", "条件に合う製造指示はありません": "No manufacturing orders match",
     "製造指示・品目": "Order / item", "発行 / 指示": "Issued / ordered", "工程の残る仕掛はありません": "No remaining WIP",
     "製造指示の遅れ": "Late manufacturing orders", "製品BOP（承認済）": "Product BOP (approved)",
+    # 製造日・使用期限・出荷前検査（DESIGN_NOTES 169〜）
+    "製造から": "Since mfg", "経過期間別（製造日から）": "By age (since mfg date)", "期限切れ": "Expired",
+    "期限間近": "Expiring soon", "出荷前検査が未了": "Pre-ship inspection pending", "製造日（任意）": "Mfg date (optional)",
+    "使用期限（任意）": "Expiry date (optional)", "製造日・使用期限": "Mfg date / expiry", "使用期限を変える": "Change expiry",
+    "使用期限の変更": "Change expiry date", "新しい使用期限（空で期限なし）": "New expiry (blank = none)",
+    "理由（再検査で延長など）": "Reason (e.g. extended after re-test)", "期限を変える": "Change", "有効日数": "Shelf life (days)",
+    "出荷前検査": "Pre-ship inspection",
 }
 
 

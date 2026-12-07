@@ -9,9 +9,9 @@
 - "result"  登録結果と行き先：新しい現品票ごとの行き先、移動が必要の表示、候補が複数なら選択
             製品BOP の工程がすべて終わったロットは、次に作る製品（次の製品BOP）を選ぶ（選ぶまで在庫。DESIGN_NOTES 93）。
             候補ごとに充てる製造指示を選べる（既定は優先度→納期で残りが足りる先頭。「指示なし」にもできる。パラメータ
-            shiji で開くとその指示を選んでおく。DESIGN_NOTES 183）
+            shiji で開くとその指示を選んでおく。DESIGN_NOTES 203）
 
-作業リストでは、在庫切れのかんばんの対象品目を作るロットを急ぎと同じ順位にし、「在庫切れ」の小札を付ける（DESIGN_NOTES 189）。
+作業リストでは、在庫切れのかんばんの対象品目を作るロットを急ぎと同じ順位にし、「在庫切れ」の小札を付ける（DESIGN_NOTES 209）。
 
 スキャン欄に読んだ値の振り分け：現品票番号の形（英数字-10桁）ならロットか部材、作業者コードなら作業者の追加、それ以外は装置。
 """
@@ -61,14 +61,14 @@ def _hin(row: dict) -> str:
 
 
 def _isogi_badges(r: dict) -> list[ft.Control]:
-    """急ぎ（製造指示の優先度）と在庫切れ（かんばん。橙）の小札（DESIGN_NOTES 166・189）。"""
+    """急ぎ（製造指示の優先度）と在庫切れ（かんばん。橙）の小札（DESIGN_NOTES 166・209）。"""
     return (([C.badge("急ぎ", "primary")] if r.get("yuusendo_kbn") == "HIGH" else [])
             + ([C.badge("在庫切れ", "warn")] if r.get("zaiko_kire") else []))
 
 
 def _joutai_cell(r: dict) -> ft.Control:
     """作業リストの「状態・納期」：状態の下に製造指示の納期（過ぎていれば橙の太字）と「急ぎ」・「在庫切れ」の小札
-    （DESIGN_NOTES 166・189）。指示もかんばんもなければ状態だけ（960px 幅でも工程名を詰めないよう、納期は別の列にしない）。"""
+    （DESIGN_NOTES 166・209）。指示もかんばんもなければ状態だけ（960px 幅でも工程名を詰めないよう、納期は別の列にしない）。"""
     st = C.txt(r["joutai"], T.FS_BODY)
     if not r.get("nouki_bi") and not r.get("zaiko_kire"):
         return st

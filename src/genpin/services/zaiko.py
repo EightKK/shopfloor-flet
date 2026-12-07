@@ -1,13 +1,19 @@
 """在庫照会：在庫残高（所有法人×所在拠点×品目×状態）、工程別仕掛、外注先預け、輸送中、経過期間別、滞留判定。"""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from genpin.db.base import D, Database, parse_ts, to_local, utcnow
-from ._common import LOT_SELECT, get_kyoten, int_array, step_info_many
+from ._common import LOT_SELECT, get_kyoten, int_array, kigen_joutai, kyoten_kyou, shukka_kensa_mi, step_info_many
 
 _INTERNAL = ("tairyuu_info", "tairyuu_info_many")  # koutei_jisseki.sagyou_list が使う内部部品
+
+
+def _seizou_keika(lot: dict, now: datetime) -> int:
+    """製造日からの経過日数（所在拠点の今日−製造日。DESIGN_NOTES 171）。"""
+    kyou = date.fromisoformat(kyoten_kyou(lot.get("shozai_timezone"), now))
+    return (kyou - date.fromisoformat(str(lot["seizou_bi"])[:10])).days
 
 
 async def zaiko_shoukai(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None,
@@ -135,7 +141,7 @@ async def yusouchuu(db: Database, *, houjin_cd: str | None = None) -> list[dict]
 
 
 async def keika_kikan_betsu(db: Database, *, kyoten_cd: str | None = None, kugiri: tuple = (7, 30, 90)) -> list[dict]:
-    """経過期間別の在庫（ロットの登録＝現品票発行からの経過日数で区切る）。
+    """経過期間別の在庫（ロットの製造日からの経過日数で区切る。DESIGN_NOTES 171）。
 
     引数: kugiri＝区切りの日数（既定 7・30・90 → 「0-7日」「8-30日」「31-90日」「91日超」）
     戻り値: [{'kyoten_cd','itm_cd','sub1','hinmoku_mei','tani','kikan','lot_suu','suuryou'}]
@@ -155,7 +161,7 @@ async def keika_kikan_betsu(db: Database, *, kyoten_cd: str | None = None, kugir
         lo = k + 1
     out: dict[tuple, dict] = {}
     for l in lots:
-        days = (now - parse_ts(l["touroku_nichiji"])).days
+        days = _seizou_keika(l, now)
         kikan = next((lab for a, b, lab in labels if a <= days <= b), f"{kugiri[-1]}日超")
         key = (l["shozai_kyoten_cd"], l["itm_cd"], l["sub1"], kikan)
         r = out.setdefault(key, {"kyoten_cd": l["shozai_kyoten_cd"], "itm_cd": l["itm_cd"], "sub1": l["sub1"],
@@ -370,7 +376,9 @@ async def zaiko_lot_meisai(db: Database, *, houjin_cd: str | None = None, kyoten
     戻り値: [{'lot_id','genpinhyo_no','houjin_cd','kyoten_cd','kyoten_mei','kyoten_kbn','itm_cd','sub1','hinmoku_mei',
               'suuryou','tani','butsuri_joutai_kbn','hinshitsu_joutai_kbn','horyuu_flg','koutei_joutai_kbn',
               'koutei_group_mei','step_no','koutei_mei','touroku_nichiji',
-              'keika_nissuu_touroku': int（現品票の登録からの日数）,'kikan': 経過期間の名前,
+              'seizou_bi','shiyou_kigen_bi'（無ければ None）,'kigen_joutai': 'GIRE'（期限切れ）|'MAJIKA'（30日以内）|None,
+              'shukka_kensa_mi': bool（出荷前検査が要る品目で、品質が合格・条件付きでない）,
+              'keika_nissuu_seizou': int（製造日からの日数）,'kikan': 経過期間の名前,
               'tairyuu': None | {'keika_nissuu','hyoujun_lt','chouka','machi_fun'}（現在ステップがある仕掛中・輸送中のみ。tairyuu_info）,
               'idou_denpyou_no','idou_moto_kyoten_cd','shuppatsu_nichiji'（輸送中の移動伝票。無ければ None）,
               'seizou_shiji_no'（製造指示。無ければ None）,
@@ -412,7 +420,7 @@ async def zaiko_lot_meisai(db: Database, *, houjin_cd: str | None = None, kyoten
                 t = t_map[r["lot_id"]]
                 tairyuu = {"keika_nissuu": t["keika_nissuu"], "hyoujun_lt": t["hyoujun_lt"], "chouka": t["chouka"],
                            "machi_fun": t["machi_fun"]}
-        days = (now - parse_ts(r["touroku_nichiji"])).days
+        days = _seizou_keika(r, now)
         d = idou.get(r["lot_id"]) or {}
         out.append({"lot_id": r["lot_id"], "genpinhyo_no": r["genpinhyo_no"], "houjin_cd": r["houjin_cd"],
                     "kyoten_cd": r["shozai_kyoten_cd"], "kyoten_mei": r["shozai_kyoten_mei"],
@@ -421,7 +429,10 @@ async def zaiko_lot_meisai(db: Database, *, houjin_cd: str | None = None, kyoten
                     "butsuri_joutai_kbn": r["butsuri_joutai_kbn"], "hinshitsu_joutai_kbn": r["hinshitsu_joutai_kbn"],
                     "horyuu_flg": r["horyuu_flg"], "koutei_joutai_kbn": r["koutei_joutai_kbn"],
                     "koutei_group_mei": group_mei, "step_no": step_no, "koutei_mei": koutei_mei,
-                    "touroku_nichiji": r["touroku_nichiji"], "keika_nissuu_touroku": days,
+                    "touroku_nichiji": r["touroku_nichiji"], "seizou_bi": r["seizou_bi"],
+                    "shiyou_kigen_bi": r["shiyou_kigen_bi"],
+                    "kigen_joutai": kigen_joutai(r["shiyou_kigen_bi"], kyoten_kyou(r["shozai_timezone"], now)),
+                    "shukka_kensa_mi": shukka_kensa_mi(r), "keika_nissuu_seizou": days,
                     "kikan": _kikan_label(days, kugiri), "tairyuu": tairyuu,
                     "idou_denpyou_no": d.get("idou_denpyou_no"), "idou_moto_kyoten_cd": d.get("idou_moto_kyoten_cd"),
                     "shuppatsu_nichiji": d.get("shuppatsu_nichiji"), "seizou_shiji_no": r["seizou_shiji_no"],
@@ -429,4 +440,27 @@ async def zaiko_lot_meisai(db: Database, *, houjin_cd: str | None = None, kyoten
                     "hikiate_kanou": max(D(r["genzai_suuryou"]) - D(r["hk_hikiate"]) - D(r["hk_haibun"]), Decimal(0))
                     if r["butsuri_joutai_kbn"] == "STOCK" and not r["horyuu_flg"] and r["hinshitsu_joutai_kbn"] != "FAIL"
                     else Decimal(0)})
+    return out
+
+
+async def kigen_ichiran(db: Database, *, houjin_cd: str | None = None, nissuu: int | None = None) -> list[dict]:
+    """使用期限が切れた（nissuu 省略）・nissuu 日以内に切れる（期限切れは含まない）ロット。数量が0でない、出荷・消費・廃棄の済んで
+    いないもの（在庫・仕掛中・輸送中）。期限は所在拠点の今日で判定（期限当日は使える。DESIGN_NOTES 172・174）。
+
+    戻り値: [{'genpinhyo_no','houjin_cd','kyoten_cd','itm_cd','sub1','hinmoku_mei','suuryou','tani','butsuri_joutai_kbn',
+              'shiyou_kigen_bi','nokori_nissuu': int（期限までの日数。切れていれば負）}]（期限の早い順）
+    """
+    now = utcnow()
+    rows = await db.query(f"SELECT * FROM ({LOT_SELECT}) l WHERE l.genzai_suuryou > 0 AND l.shiyou_kigen_bi IS NOT NULL "
+                          "AND l.butsuri_joutai_kbn IN ('WIP','STOCK','TRANSIT') AND ($1::text IS NULL OR l.houjin_cd = $1) "
+                          "ORDER BY l.shiyou_kigen_bi, l.genpinhyo_no", [houjin_cd])
+    out = []
+    for r in rows:
+        kyou = date.fromisoformat(kyoten_kyou(r["shozai_timezone"], now))
+        nokori = (date.fromisoformat(str(r["shiyou_kigen_bi"])[:10]) - kyou).days
+        if (nokori < 0) if nissuu is None else (0 <= nokori <= int(nissuu)):
+            out.append({"genpinhyo_no": r["genpinhyo_no"], "houjin_cd": r["houjin_cd"], "kyoten_cd": r["shozai_kyoten_cd"],
+                        "itm_cd": r["itm_cd"], "sub1": r["sub1"], "hinmoku_mei": r["hinmoku_mei"],
+                        "suuryou": D(r["genzai_suuryou"]), "tani": r["tani"], "butsuri_joutai_kbn": r["butsuri_joutai_kbn"],
+                        "shiyou_kigen_bi": str(r["shiyou_kigen_bi"])[:10], "nokori_nissuu": nokori})
     return out

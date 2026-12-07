@@ -9,7 +9,7 @@ import pytest
 
 from genpin.db.base import fixed_clock, parse_ts, to_local, utcnow, D
 from genpin.services import kanban, koutei_jisseki as kj, zaiko
-from genpin.services._common import LOT_SELECT, get_kyoten, step_info
+from genpin.services._common import LOT_SELECT, get_kyoten, kyoten_kyou, step_info
 from conftest import jst
 
 JST = timezone(timedelta(hours=9))
@@ -60,7 +60,7 @@ async def ref_sagyou_list(db, kyoten_cd, koutei_cds=None):
                                        "AND l.genzai_koutei_group_step_id IS NOT NULL ORDER BY l.genpinhyo_no",
                           [k["kyoten_id"]])
     now = utcnow()
-    kire = await kanban.kire_bop_ids(db, k["kyoten_id"])   # かんばんの在庫切れ（DESIGN_NOTES 189。並びの比較のために足した）
+    kire = await kanban.kire_bop_ids(db, k["kyoten_id"], kyoten_kyou(k["timezone"]))   # かんばんの在庫切れ（DESIGN_NOTES 209。並びの比較のために足した）
     dekiru, chuu = [], []
     for lot in lots:
         si = await step_info(db, lot["genzai_bop_shiyou_kasho_id"], lot["genzai_koutei_group_step_id"])
@@ -181,4 +181,4 @@ async def test_query_count_does_not_grow_with_lots(db):
     finally:
         db.query = orig
     assert len(r["chakushu_dekiru"]) + len(r["sagyouchuu"]) > 5
-    assert len(calls) <= 8, len(calls)   # かんばんの在庫切れの照会1回を足した（DESIGN_NOTES 189）
+    assert len(calls) <= 8, len(calls)   # かんばんの在庫切れの照会1回を足した（DESIGN_NOTES 209）

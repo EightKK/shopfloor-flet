@@ -5,18 +5,18 @@
   外部指示番号を持つ。生産計画・所要量計算・負荷計算・日程の自動計画は持たない。
 - 現品票の発行（genpinhyo.hakkou の seizou_shiji_no）でロットが指示に紐づき（T_LOT.SEIZOU_SHIJI_ID）、工程の完了の産出・不良、
   分割、統合（入力がすべて同じ指示のとき）で受け継ぐ。次の製品への引継ぎ（koutei_jisseki.hikitsugi）では前の指示から外れ、
-  引継ぎ先の製品BOP の指示を選べばそれに付け替わる（DESIGN_NOTES 181・183）。
+  引継ぎ先の製品BOP の指示を選べばそれに付け替わる（DESIGN_NOTES 201・203）。
 - 指示に充てたロットは製造指示充当（T_SEIZOU_SHIJI_JUUTOU。区分＝発行・引継ぎ）に残す。着手分＝その数量の合計（ロットの紐づけが
   後で変わっても減らない）。着手分の合計は指示数量を超えられない（発行も引継ぎも）。
 - 進み具合は毎回数える（表に持たない）：着手分（発行分＋引継ぎ分）、未着手＝指示数量−着手分、
-  内訳＝今紐づいているロット（数量あり・論理削除でない）を仕掛中・輸送中・在庫に分けた数（DESIGN_NOTES 182・184）。
+  内訳＝今紐づいているロット（数量あり・論理削除でない）を仕掛中・輸送中・在庫に分けた数（DESIGN_NOTES 202・204）。
 - 状態：未完了（OPEN）→ 完了（DONE。指示数量まで着手し、工程の残る仕掛＝仕掛中か輸送中で工程状態が待ち・着手中のロットが無い）
   は joutai_minaoshi が自動で付け外しする（ロットの状態・数量・発行を変える処理がそれぞれ呼ぶ）。打切り（CLOSED）・取消（CANCELLED）は手で。
   一覧・詳細はいまのロットから完了かを数え直して返す（保存した状態に頼らない）。
 - 警告（未完了のもの。GyoumuError WARN の to_dict）：納期遅れ（製造拠点の今日が納期の後）、遅れ見込み（仕掛のロットの残りの
   標準LTを拠点カレンダーの稼働日で今日に足すと納期の後）、着手遅れ（未着手が残っていて、着手期限＝納期−製品BOPの標準LTの合計
   〈稼働日〉を過ぎた。コードは SEIZOU_HAKKOU_OKURE のまま）。
-判断は docs/DESIGN_NOTES.md 161〜168・181〜184。
+判断は docs/DESIGN_NOTES.md 161〜168・201〜204。
 """
 from __future__ import annotations
 
@@ -351,7 +351,7 @@ async def joutai_minaoshi(db: Database, user: str, *, lot_ids=(), seizou_shiji_i
     """ロット（lot_ids）が紐づく製造指示と seizou_shiji_ids の、保存した状態（未完了・完了）を数え直した状態に合わせる。
 
     完了＝指示数量まで着手し（発行・引継ぎ）、工程の残る仕掛（仕掛中か輸送中で、工程状態が待ち・着手中のロット）が無い。
-    満たさなくなれば未完了に戻す。打切り・取消は変えない。呼び出し側のトランザクションの中で呼ぶ（DESIGN_NOTES 164・181）。
+    満たさなくなれば未完了に戻す。打切り・取消は変えない。呼び出し側のトランザクションの中で呼ぶ（DESIGN_NOTES 164・201）。
     戻り値: 状態を変えた製造指示番号の list
     """
     ids = {int(i) for i in seizou_shiji_ids if i is not None}
@@ -403,7 +403,7 @@ async def hakkou_kenshou(db: Database, seizou_shiji_no: str, *, seihin_bop_id: i
 async def hikitsugi_kenshou(db: Database, seizou_shiji_no: str, *, lot: dict, seihin_bop_id: int) -> dict:
     """次の製品への引継ぎで指示を選べるか（koutei_jisseki.hikitsugi が呼ぶ。ロットの今の充当は外してから呼ぶ）。
     未完了・製品BOP が引継ぎ先と同じ・品目がロットの品目と同じ・製造拠点がロットの所在拠点と同じ・単位が同じ・
-    着手分＋ロットの数量 ≤ 指示数量（DESIGN_NOTES 183）。
+    着手分＋ロットの数量 ≤ 指示数量（DESIGN_NOTES 203）。
     戻り値: 製造指示の行。例外: MASTER_NASHI, SEIZOU_SHIJI_JOUTAI, SEIZOU_SHIJI_FUICCHI, SEIZOU_HIKITSUGI_CHOUKA"""
     r = (await _progress(db, [await _shiji(db, seizou_shiji_no)]))[0]
     if r["joutai_kbn"] != "OPEN":
@@ -452,7 +452,7 @@ async def hikitsugi_shiji(db: Database, seihin_bop_ids, kyoten_ids) -> list[dict
 
 
 async def juutou(db: Database, user: str, shori: str, *, shiji: dict, lot: dict, kbn: str, suuryou, now=None) -> int:
-    """製造指示にロットを充てた記録を足す（発行・引継ぎ。DESIGN_NOTES 182）。戻り値: 製造指示充当ID"""
+    """製造指示にロットを充てた記録を足す（発行・引継ぎ。DESIGN_NOTES 202）。戻り値: 製造指示充当ID"""
     return await insert(db, "T_SEIZOU_SHIJI_JUUTOU", {
         "houjin_id": shiji["houjin_id"], "seizou_shiji_id": shiji["seizou_shiji_id"], "lot_id": lot["lot_id"],
         "juutou_kbn": kbn, "suuryou": D(suuryou), "tani": lot["tani"], "juutou_nichiji": now or utcnow()}, user, shori)
@@ -472,7 +472,7 @@ async def juutou_torikeshi(db: Database, user: str, shori: str, *, lot_id: int, 
 
 
 async def juutou_ikou(db: Database) -> None:
-    """製造指示充当の表が無かった版の DB を移す（migrate.UPGRADES。DESIGN_NOTES 182）。
+    """製造指示充当の表が無かった版の DB を移す（migrate.UPGRADES。DESIGN_NOTES 202）。
     ①今の紐づけから発行の充当を作る（仕掛開始の発行履歴と、その発行の受払の数量。前の版の「発行済」と同じ数え方）。
     ②前の版で引継ぎにより指示を受け継いだロット（ロットの製品BOP が指示の製品BOP と違う）は指示から外し、前の指示に残す。
     ③未完了・完了の指示の完了を見直す。"""
@@ -698,7 +698,7 @@ async def shousai(db: Database, seizou_shiji_no: str) -> dict:
 
 async def hikitsugi_dekiru_lots(db: Database, r: dict) -> list[dict]:
     """製造指示（_BASE_SQL の行＋進み具合）に引継ぎで充てられる在庫のロット：製造拠点にある、指示の品目・単位の在庫で、
-    前の製品BOP の工程がすべて終わり（次の製品が未定）、次の製品の候補に指示の製品BOP があるもの（DESIGN_NOTES 183）。
+    前の製品BOP の工程がすべて終わり（次の製品が未定）、次の製品の候補に指示の製品BOP があるもの（DESIGN_NOTES 203）。
     戻り値: [{'genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani','horyuu_flg','hinshitsu_joutai_kbn',
               'tariru'（数量 ≤ 未着手）,'erabenai'（不合格・保留中）}]（足りるものを先に、現品票番号順）"""
     from .koutei_jisseki import _hikitsugi_info_many   # 循環 import を避ける

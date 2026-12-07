@@ -1,4 +1,4 @@
-"""(zd) かんばん（生産指示かんばん。DESIGN_NOTES 185〜190）：仕掛・在庫・補充待ちの数え方（在庫は収容数で切り上げ、不合格・
+"""(zd) かんばん（生産指示かんばん。DESIGN_NOTES 205〜210）：仕掛・在庫・補充待ちの数え方（在庫は収容数で切り上げ、不合格・
 ほかの拠点・輸送中は数えない）、引継ぎ・出荷・部材の消費・移動で補充待ちが増える、補充待ち 0 では発行できない、
 設定どおりの数量でだけ発行できる、版の選び方、在庫切れのアラートと作業リスト、設定の確かめ。"""
 import math
@@ -56,7 +56,7 @@ async def test_sample(db):
 
 
 async def test_kirage_to_fugoukaku(db):
-    """在庫の枚数＝在庫の数量の合計 ÷ 収容数の切り上げ。不合格の在庫は数えない。"""
+    """在庫の枚数＝在庫の数量の合計 ÷ 収容数の切り上げ。不合格・使用期限切れの在庫は数えない。"""
     set_clock(jst(27, 12))
     await kanban.henkou(db, "nakamura", K_MID, shuuyou_suu=150)
     assert await _k(db, K_MID) == (1, 2, 2, False)            # 200 ÷ 150 → 2 枚
@@ -65,6 +65,14 @@ async def test_kirage_to_fugoukaku(db):
     await kanban.henkou(db, "nakamura", K_MID, shuuyou_suu=100)
     await db.execute("UPDATE T_LOT SET hinshitsu_joutai_kbn = 'FAIL' WHERE genpinhyo_no = $1", [MACHI])
     assert await _k(db, K_MID) == (1, 0, 4, True)
+    # 使用期限の切れた在庫も数えない（拠点の今日で判定。期限の当日は使える。DESIGN_NOTES 172）
+    await db.execute("UPDATE T_LOT SET hinshitsu_joutai_kbn = 'PASS', shiyou_kigen_bi = '2026-11-26' WHERE genpinhyo_no = $1",
+                     [MACHI])
+    assert await _k(db, K_MID) == (1, 0, 4, True)
+    s = (await kj.sagyou_list(db, "JP1"))["chakushu_dekiru"]
+    assert "JP1-0004790914" in [x["genpinhyo_no"] for x in s if x["zaiko_kire"]]
+    await db.execute("UPDATE T_LOT SET shiyou_kigen_bi = '2026-11-27' WHERE genpinhyo_no = $1", [MACHI])
+    assert await _k(db, K_MID) == (1, 2, 2, False)
     # 枚数を減らして仕掛＋在庫より少なくしても、補充待ちは 0（負にしない）
     await db.execute("UPDATE T_LOT SET hinshitsu_joutai_kbn = 'PASS' WHERE genpinhyo_no = $1", [MACHI])
     await kanban.henkou(db, "nakamura", K_MID, maisuu=2)
