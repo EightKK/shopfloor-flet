@@ -497,7 +497,9 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
 
 引数: koutei_group_step_id＝端末で選んだステップ（省略時はロットの現在ステップ）、sagyousha_cd＝ログイン中の作業者
 戻り値:
-  {'lot': lot_summary＋{'seihin_bop_id','gaibu_shiji_no','seizou_shiji_no','seizou_nouki_bi','seizou_yuusendo_kbn'},
+  {'lot': lot_summary＋{'seihin_bop_id','gaibu_shiji_no','seizou_shiji_no','seizou_nouki_bi','seizou_yuusendo_kbn',
+           'seizou_nouki_okure': bool（拠点の今日が製造指示の納期の後）,'zaiko_kire': bool（この拠点の在庫切れの
+           かんばんの対象品目を作るロット。sagyou_list と同じ）},
    'koutei': {'bop_shiyou_kasho_id','koutei_group_step_id','step_no','koutei_cd','koutei_mei','koutei_kbn',
               'koutei_group_mei','step_shubetsu_kbn','jisshi_kyoten_cd','jisshi_kyoten_mei', ...},
    'joutai': 'KAISHI_MACHI'（開始待ち）| 'SAGYOU_CHUU' | 'CHUUDAN' | 'CHAKUSHU_FUKA',

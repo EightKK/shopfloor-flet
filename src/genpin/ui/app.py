@@ -514,6 +514,10 @@ class Shell:
         seq = self.render_seq
         t_in = time.perf_counter()
         path, params = split_route(route if route is not None else self.page.route)
+        # 前の画面で開いていたダイアログを閉じる（戻る・ハッシュの変更で移ったときに画面に残らないように）
+        n_dlg = C.close_all_dialogs(self.page)
+        if n_dlg:
+            log("dialog-closed", {"route": path, "n": n_dlg})
         m, rest = self.find(path)
         if rest:
             params["_path"] = rest

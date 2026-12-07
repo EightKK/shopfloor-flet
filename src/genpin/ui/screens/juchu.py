@@ -1090,10 +1090,11 @@ class Juchu:
                                                          p["sw"], p["cols"]])]
                                  + ([C.obj_section("結果", p["res"])] if p["res"] else []), top=[p["hint"]])
             return C.fiori_page(page, tabs=tabs)
-        head = ft.Column([self.filter_bar()] + ([tabs] if tabs else []), spacing=4)
         mid = self.fiori_form() if self.new else (self.fiori_detail() if self.d else None)
         if mid is not None and not C.fcl_wide(self.ctx):
-            return C.fiori_page(C.fcl(mid), tabs=head, own_surface=True)
+            # 詳細を全幅で出すときは一覧が無いので、一覧の絞り込みは出さない（詳細の列の高さを残す）
+            return C.fiori_page(C.fcl(mid), tabs=tabs, own_surface=True)
+        head = ft.Column([self.filter_bar()] + ([tabs] if tabs else []), spacing=4)
         n_kei = sum(1 for r in self.rows if r["keikoku"])
         begin = C.list_column("受注", len(self.rows), self.list_table(True), actions=self.list_actions(fiori=True),
                               head=([C.badge(f"警告 {n_kei}", "warn")] if n_kei else []) + (self.status() if mid is None else []))
@@ -1111,7 +1112,9 @@ class Juchu:
             attrs=self.attrs()[1:],
             actions=[C.button("一覧へ戻る" if full else "閉じる", self.back, kind="text",
                               icon=ft.Icons.ARROW_BACK if full else ft.Icons.CLOSE, key="btn_back")])
-        sections: list[ft.Control] = [C.obj_section("明細", self.meisai_table(), count=len(d["meisai"]))]
+        # 行ごとの警告は明細の表の下（行には引当不足などの札が付いている。明細を見出しのすぐ下に見せる）
+        sections: list[ft.Control] = [C.obj_section("明細", [self.meisai_table()] + self.keikoku_panel(),
+                                                    count=len(d["meisai"]))]
         g = self.g(self.gyou)
         if g:
             sections.append(C.obj_section(f"行 {g['gyou_no']}　{_hin(g)}　{g['hinmoku_mei']}", self.gyou_body(g)))
@@ -1123,7 +1126,7 @@ class Juchu:
         sections.append(C.obj_section("出荷", self.shukka_table(), count=len(d["shukka"])))
         acts = self.header_actions()
         footer = C.footer_bar(acts, layout="wrap") if acts else None
-        return C.object_page(header, sections, footer=footer, top=self.keikoku_panel() + self.status())
+        return C.object_page(header, sections, footer=footer, top=self.status())
 
     def fiori_form(self) -> ft.Control:
         p = self.form_parts()

@@ -168,6 +168,7 @@ PGlite は BIGINT・NUMERIC・日付・日時を JS の値にしないよう par
 - 画面は `ui/screens/<名前>.py` に1画面1モジュール。`ROUTE`・`TITLE`・`GROUP`・`ORDER`・`ICON`・`async def build(ctx, params)` を持ち、`screens/__init__.py` の `SCREEN_MODULES` に名前を足すと読み込まれる（読み込めない画面は飛ばしてコンソールに記録し、全体を止めない）。
 - `AppContext`（`ui/context.py`）が `db`・`user`・`navigate`・`notify`・`demo_mode` を持つ。
 - イベントハンドラの例外はアプリ全体の受け皿（`BaseControl._trigger_event` を包む）で拾い、画面を止めない。
+- 画面を移るとき（`Shell.render`）は、前の画面で `page.show_dialog` で開いたダイアログを閉じる（`C.close_all_dialogs`。スナックバーは残す）。Flet の内部の `Page._dialogs` を読むので、Flet を上げたら確かめる。
 
 詳細は [UI_GUIDELINES.md](UI_GUIDELINES.md)。
 
