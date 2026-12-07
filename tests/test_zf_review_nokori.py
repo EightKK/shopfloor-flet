@@ -49,7 +49,7 @@ async def test_tougou_youto_chigai(db):
 
 
 async def test_tougou_rework_chuu(db):
-    """リワーク中のロット（戻り先・復帰先あり）は、ほかのロットとも、同じリワークを分けたロットどうしでも統合できない。"""
+    """リワーク中のロット（戻り先・復帰先あり）は、ほかのロットと統合できず、分割もできない（DESIGN_NOTES 197・206）。"""
     await _maeshori(db)
     await hs.shochi_kettei(db, "yamada", NG_NO, "REWORK")
     n, s = await lot(db, NG_NO), await lot(db, SAME)
@@ -60,12 +60,9 @@ async def test_tougou_rework_chuu(db):
         assert e.value.code == "KONSAI_FUKA" and "リワーク中" in e.value.message
         k = await lot_henkan.tougou_kenshou(db, nos, "JP1")
         assert not k["ok"] and k["lots"][nos.index(NG_NO)]["error"]["code"] == "KONSAI_FUKA"
-    b = await lot_henkan.bunkatsu(db, "nakamura", NG_NO, [2], "JP1", henkan_riyuu_kbn="OTHER")
-    bn = b["shin_lots"][0]["genpinhyo_no"]
-    assert (await lot(db, bn))["fukkisaki_koutei_group_step_id"] == n["fukkisaki_koutei_group_step_id"]
-    with pytest.raises(GyoumuError) as e:
-        await lot_henkan.tougou(db, "nakamura", [NG_NO, bn], "JP1", henkan_riyuu_kbn="SHIP_UNIT")
-    assert e.value.code == "KONSAI_FUKA" and "リワーク中" in e.value.message
+    with pytest.raises(GyoumuError) as e:   # 分けることもできない（DESIGN_NOTES 206）
+        await lot_henkan.bunkatsu(db, "nakamura", NG_NO, [2], "JP1", henkan_riyuu_kbn="OTHER")
+    assert e.value.code == "REWORK_CHUU"
     n = await lot(db, NG_NO)
     assert (n["butsuri_joutai_kbn"], n["fukkisaki_koutei_group_step_id"] is not None) == ("WIP", True)
     assert [(x["shochi_kbn"], x["joutai_kbn"]) for x in await _futekigou(db, NG_NO)] == [("REWORK", "DECIDED")]

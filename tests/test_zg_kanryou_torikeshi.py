@@ -227,21 +227,8 @@ async def test_rework_fukkisaki_torikeshi(db):
     await assert_balances(db)
 
 
-async def test_rework_bunkatsu_fukkisaki_torikeshi(db):
-    """リワーク中のロットを分けたロット（不適合を持たない）の復帰先の完了を取り消しても、戻り先・復帰先が戻る。"""
-    from genpin.services import lot_henkan
-    await _maeshori(db)
-    await hs.shochi_kettei(db, "yamada", NG_NO, "REWORK")
-    b = await lot_henkan.bunkatsu(db, "nakamura", NG_NO, [2], "JP1", henkan_riyuu_kbn="REWORK")
-    bn = b["shin_lots"][0]["genpinhyo_no"]
-    mae = await _joutai(db, bn)
-    assert mae["fukkisaki_koutei_group_step_id"] and mae["futekigou"] == []
-    jid = await _kanryou(db, bn, D(2))
-    assert (await lot(db, bn))["fukkisaki_koutei_group_step_id"] is None
-    await kj.kanryou_torikeshi(db, "suzuki", jid)
-    assert await _joutai(db, bn) == mae
-    assert [x[1:] for x in (await _joutai(db, NG_NO))["futekigou"]] == [("REWORK", "DECIDED")]   # 元のロットの不適合は触らない
-    await assert_balances(db)
+# リワーク中のロットは分割できない（DESIGN_NOTES 206）ので、分けたロットの復帰先の完了を取り消す場合は無い
+# （tests/test_zh_rework_uketsugi.py の test_rework_chuu_sousa_tomeru）
 
 
 # ---------------------------------------------------------------------------
