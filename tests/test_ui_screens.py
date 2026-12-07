@@ -297,9 +297,12 @@ async def test_smartcraft_sagyou_shiji(db):
         await s.open_lot(okure["genpinhyo_no"])
         card = _find_key(s.root, "sc_work_card")
         sj = _find_key(card, "sc_shiji")
-        assert okure["seizou_shiji_no"] in _texts(sj) and okure["nouki_bi"] in _texts(sj)
-        nouki = next(c for c in _all(sj) if isinstance(c, ft.Text) and c.value == okure["nouki_bi"])
+        assert okure["seizou_shiji_no"] in _texts(sj) and f"納期 {okure['nouki_bi']}" in _texts(sj)
+        nouki = next(c for c in _all(sj) if isinstance(c, ft.Text) and c.value == f"納期 {okure['nouki_bi']}")
         assert nouki.color == T.ORANGE
+        # 1行（作業時間の下）に詰める。良品と不良も1行に並べる（960×768 でカードの下の操作を送らずに見せる）
+        assert isinstance(sj, ft.Row) and sj.wrap
+        assert any(isinstance(c, ft.Row) and {"良品", "不良"} <= set(_texts(c)) for c in _all(card))
         await s.open_lot(isogi["genpinhyo_no"])
         assert "急ぎ" in _texts(_find_key(s.root, "sc_shiji"))
         await s.open_lot(kire["genpinhyo_no"])
@@ -338,6 +341,47 @@ def test_close_all_dialogs():
     assert C.close_all_dialogs(page) == 0                     # 二重に閉じない
     assert C.close_all_dialogs(SimpleNamespace()) == 0        # ダイアログの束が無いページ
     assert C.close_all_dialogs(SimpleNamespace(_dialogs=SimpleNamespace(controls=[]))) == 0
+
+
+def test_close_dialog_skips_snackbar():
+    """close_dialog は、いちばん上の「ダイアログ」を閉じる（後から出た通知のスナックバーは閉じない）。"""
+    from types import SimpleNamespace
+
+    from genpin.ui import components as C
+
+    class Dlg(ft.AlertDialog):
+        def update(self):
+            pass
+
+    lower, upper = Dlg(open=True), Dlg(open=True)
+    sb = ft.SnackBar(content=ft.Text("通知"), open=True)
+    ctx = SimpleNamespace(page=SimpleNamespace(_dialogs=SimpleNamespace(controls=[lower, upper, sb])))
+    C.close_dialog(ctx)
+    assert (lower.open, upper.open, sb.open) == (True, False, True)
+    C.close_dialog(ctx)
+    assert (lower.open, sb.open) == (False, True)
+    C.close_dialog(ctx)                                        # ダイアログが無ければ何もしない（通知は残す）
+    assert sb.open
+    popped = []                                                # ダイアログの束が無いページは Flet の pop_dialog に任せる
+    C.close_dialog(SimpleNamespace(page=SimpleNamespace(pop_dialog=lambda: popped.append(1))))
+    assert popped == [1]
+
+
+def test_footer_order():
+    """フッターの並び：壊す操作（danger・destructive）は左へ離し、強調ボタン（primary）は右端。ほかは渡した順。"""
+    from genpin.ui import components as C
+
+    p = C.primary_button("確定", lambda: None, key="p")
+    a = C.outline_button("変更", lambda: None, key="a")
+    d = C.button("取消", lambda: None, kind="danger", key="d")
+    t = C.button("廃止", lambda: None, kind="text", destructive=True, key="t")
+    b = C.outline_button("打切り", lambda: None, key="b")
+    for layout in ("row", "wrap"):
+        row = C.footer_bar([p, a, d, t, b], layout=layout).content
+        keys = [c.key for c in row.controls if c.key]
+        assert keys == ["d", "t", "a", "b", "p"], (layout, keys)
+        i_gap = 2   # 壊す操作の後に間（row は伸びる余白、wrap は決まった幅）
+        assert row.controls[i_gap].key is None and row.controls[i_gap].content is None
 
 
 def _find_key(c, key):

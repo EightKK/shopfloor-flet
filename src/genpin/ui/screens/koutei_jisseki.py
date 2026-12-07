@@ -672,15 +672,17 @@ class Jisseki:
             C.txt(name, 30, bold=True, color=big_color, no_wrap=True),
             ft.Row([C.txt("作業時間", T.FS_SUB, color=T.SUB), time_ctrl], spacing=10,
                    vertical_alignment=ft.CrossAxisAlignment.END),
+            *self.sc_shiji_rows(),
             ft.Container(height=1, bgcolor=T.LINE, margin=ft.Margin.symmetric(vertical=4)),
             C.kv_row("投入", sc["tounyuu"], unit=tani),
         ]
         if sc.get("keisuu") not in (None, 1) and sc.get("moto_tani") != tani:
             body.append(C.txt(f"（{C.fmt_qty(sc['tounyuu_moto'])} {sc['moto_tani']} を換算）", T.FS_SMALL, color=T.SUB))
-        body += [C.kv_row("良品", sc["ryouhin"], unit=tani),
-                 C.kv_row("不良", sc["furyou"], unit=tani, color=T.RED if sc["furyou"] else None),
+        # 良品と不良は1行に並べる（960×768 でも、カードの下の操作を送らずに見せるため）
+        body += [ft.Row([ft.Container(C.kv_row("良品", sc["ryouhin"], unit=tani), expand=1),
+                         ft.Container(C.kv_row("不良", sc["furyou"], unit=tani, color=T.RED if sc["furyou"] else None),
+                                      expand=1)], spacing=20),
                  C.kv_row("残り", sc["nokori"], unit=tani, size=26)]
-        body += self.sc_shiji_rows()
         taishou = y.get("taishou") or []
         if len(taishou) > 1:
             body.append(C.txt("一緒に加工", T.FS_SMALL, color=T.SUB))
@@ -688,23 +690,25 @@ class Jisseki:
         return C.state_card("作業", body, tone=tone, state=name, key="sc_work_card")
 
     def sc_shiji_rows(self) -> list[ft.Control]:
-        """作業カードの製造指示の行：番号と「急ぎ」・「在庫切れ」の小札、納期（過ぎていれば橙の太字）。標準の左の情報欄・
-        作業リストと同じ内容（DESIGN_NOTES 166・194）。指示もかんばんの在庫切れも無いロットでは何も足さない。"""
+        """作業カードの製造指示の1行（作業時間の下）：番号と「急ぎ」・「在庫切れ」の小札、右に納期（過ぎていれば橙）。
+        標準の左の情報欄・作業リストと同じ内容（DESIGN_NOTES 166・194）。指示の無いかんばんのロットは「かんばん」と
+        在庫切れの小札だけ。指示もかんばんの在庫切れも無いロットでは何も足さない。右の列は 320px なので1行に詰め、
+        入らないとき（急ぎと在庫切れが両方付くなど）だけ折り返す。"""
         lot = self.y["lot"]
         sn = lot.get("seizou_shiji_no")
         badges = _isogi_badges({"yuusendo_kbn": lot.get("seizou_yuusendo_kbn"), "zaiko_kire": lot.get("zaiko_kire")})
         if not sn and not badges:
             return []
-        rows: list[ft.Control] = [ft.Container(height=1, bgcolor=T.LINE, margin=ft.Margin.symmetric(vertical=4))]
-        if sn:   # 右の列は 320px：番号と小札は別の行にする
-            rows.append(C.kv_row("製造指示", sn, size=T.FS_SUB))
+        if sn:
             okure = bool(lot.get("seizou_nouki_okure"))
-            rows.append(C.kv_row("納期", lot.get("seizou_nouki_bi") or "—", color=T.ORANGE if okure else None))
-        if badges and sn:
-            rows.append(ft.Row(badges, spacing=6, alignment=ft.MainAxisAlignment.END))
-        elif badges:   # 指示の無いかんばんのロット：在庫切れの印だけ
-            rows.append(C.kv_row("かんばん", ft.Row(badges, spacing=6, tight=True)))
-        return [ft.Column(rows, spacing=6, tight=True, key="sc_shiji")]
+            left = ft.Row([C.txt(sn, T.FS_SMALL, bold=True, no_wrap=True)] + badges, spacing=6, tight=True,
+                          vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            parts = [left, C.txt(f"納期 {lot.get('seizou_nouki_bi') or '—'}", T.FS_SMALL, bold=True, no_wrap=True,
+                                 color=T.ORANGE if okure else T.TEXT)]
+        else:
+            parts = [C.txt("かんばん", T.FS_SMALL, color=T.SUB), ft.Row(badges, spacing=6, tight=True)]
+        return [ft.Row(parts, spacing=6, run_spacing=4, wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                       vertical_alignment=ft.CrossAxisAlignment.CENTER, key="sc_shiji")]
 
     def sc_buttons(self) -> ft.Control:
         """作業カードの下の丸ボタン（中断する・保留する は淡いオレンジ地。押せないときは灰色＋理由の1行）。"""
