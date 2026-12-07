@@ -680,11 +680,31 @@ class Jisseki:
         body += [C.kv_row("良品", sc["ryouhin"], unit=tani),
                  C.kv_row("不良", sc["furyou"], unit=tani, color=T.RED if sc["furyou"] else None),
                  C.kv_row("残り", sc["nokori"], unit=tani, size=26)]
+        body += self.sc_shiji_rows()
         taishou = y.get("taishou") or []
         if len(taishou) > 1:
             body.append(C.txt("一緒に加工", T.FS_SMALL, color=T.SUB))
             body += [C.txt(f"{t['genpinhyo_no']}　{C.fmt_qty(t['suuryou'])}", T.FS_SUB) for t in taishou]
         return C.state_card("作業", body, tone=tone, state=name, key="sc_work_card")
+
+    def sc_shiji_rows(self) -> list[ft.Control]:
+        """作業カードの製造指示の行：番号と「急ぎ」・「在庫切れ」の小札、納期（過ぎていれば橙の太字）。標準の左の情報欄・
+        作業リストと同じ内容（DESIGN_NOTES 166・194）。指示もかんばんの在庫切れも無いロットでは何も足さない。"""
+        lot = self.y["lot"]
+        sn = lot.get("seizou_shiji_no")
+        badges = _isogi_badges({"yuusendo_kbn": lot.get("seizou_yuusendo_kbn"), "zaiko_kire": lot.get("zaiko_kire")})
+        if not sn and not badges:
+            return []
+        rows: list[ft.Control] = [ft.Container(height=1, bgcolor=T.LINE, margin=ft.Margin.symmetric(vertical=4))]
+        if sn:   # 右の列は 320px：番号と小札は別の行にする
+            rows.append(C.kv_row("製造指示", sn, size=T.FS_SUB))
+            okure = bool(lot.get("seizou_nouki_okure"))
+            rows.append(C.kv_row("納期", lot.get("seizou_nouki_bi") or "—", color=T.ORANGE if okure else None))
+        if badges and sn:
+            rows.append(ft.Row(badges, spacing=6, alignment=ft.MainAxisAlignment.END))
+        elif badges:   # 指示の無いかんばんのロット：在庫切れの印だけ
+            rows.append(C.kv_row("かんばん", ft.Row(badges, spacing=6, tight=True)))
+        return [ft.Column(rows, spacing=6, tight=True, key="sc_shiji")]
 
     def sc_buttons(self) -> ft.Control:
         """作業カードの下の丸ボタン（中断する・保留する は淡いオレンジ地。押せないときは灰色＋理由の1行）。"""

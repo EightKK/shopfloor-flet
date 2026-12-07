@@ -327,6 +327,19 @@ async def test_sagyou_list_jun(db):
     assert kj.sagyou_jun({"yuusendo_kbn": None, "nouki_bi": None, "genpinhyo_no": "X"}) == (1, "9999-12-31", "X")
 
 
+async def test_lot_yomikomi_shiji_kire(db):
+    """読込（工程実績入力の作業画面）の製造指示・納期遅れ・在庫切れは、作業リストの行と同じ（SmartCraft風の作業カードに出す）。"""
+    set_clock(jst(27, 12))
+    s = (await kj.sagyou_list(db, "JP1"))["chakushu_dekiru"]
+    for x in s[:5]:   # 急ぎ・在庫切れ（指示なし）・納期遅れ・通常を含む
+        lot_ = (await kj.lot_yomikomi(db, x["genpinhyo_no"], "JP1"))["lot"]
+        assert (lot_["seizou_shiji_no"], lot_["seizou_nouki_bi"], lot_["seizou_yuusendo_kbn"], lot_["seizou_nouki_okure"],
+                lot_["zaiko_kire"]) == (x["seizou_shiji_no"], x["nouki_bi"], x["yuusendo_kbn"], x["nouki_okure"],
+                                        x["zaiko_kire"])
+    assert {x["genpinhyo_no"][-4:] for x in s[:5] if x["zaiko_kire"]} == {"0901"}
+    assert {x["genpinhyo_no"][-4:] for x in s[:5] if x["nouki_okure"]} == {"1817"}
+
+
 async def test_alert_seizou_okure(db):
     set_clock(jst(27, 12))
 

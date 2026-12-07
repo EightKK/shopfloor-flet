@@ -669,10 +669,11 @@ class SeizouShiji:
     def draw_fiori(self) -> ft.Control:
         """上の白い帯＝フィルターバー、左の列＝製造指示の一覧、右の列＝選んだ指示の Object page か新規の入力。
         横 C.FCL_2COL_MIN_W 未満では右の列を全幅で出す（「一覧へ戻る」で戻る）。"""
-        head = self.filter_bar()
         mid = self.fiori_form() if self.new else (self.fiori_detail() if self.d else None)
         if mid is not None and not C.fcl_wide(self.ctx):
-            return C.fiori_page(C.fcl(mid), tabs=head, own_surface=True)
+            # 詳細を全幅で出すときは一覧が無いので、一覧の絞り込みは出さない（詳細の列の高さを残す）
+            return C.fiori_page(C.fcl(mid), own_surface=True)
+        head = self.filter_bar()
         n_kei = sum(1 for r in self.rows if r["keikoku"])
         begin = C.list_column("製造指示", len(self.rows), self.list_table(True), actions=self.list_actions(fiori=True),
                               head=([C.badge(f"警告 {n_kei}", "warn")] if n_kei else []) + (self.status() if mid is None else []))

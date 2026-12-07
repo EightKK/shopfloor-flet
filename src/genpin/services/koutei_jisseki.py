@@ -431,7 +431,9 @@ async def lot_yomikomi(db: Database, genpinhyo_no: str, kyoten_cd: str, *, koute
 
     引数: koutei_group_step_id＝端末で選んだステップ（省略時はロットの現在ステップ）、sagyousha_cd＝ログイン中の作業者
     戻り値:
-      {'lot': lot_summary＋{'seihin_bop_id','gaibu_shiji_no','seizou_shiji_no','seizou_nouki_bi','seizou_yuusendo_kbn'},
+      {'lot': lot_summary＋{'seihin_bop_id','gaibu_shiji_no','seizou_shiji_no','seizou_nouki_bi','seizou_yuusendo_kbn',
+               'seizou_nouki_okure': bool（拠点の今日が製造指示の納期の後）,'zaiko_kire': bool（この拠点の在庫切れの
+               かんばんの対象品目を作るロット。sagyou_list と同じ）},
        'koutei': {'bop_shiyou_kasho_id','koutei_group_step_id','step_no','koutei_cd','koutei_mei','koutei_kbn',
                   'koutei_group_mei','step_shubetsu_kbn','jisshi_kyoten_cd','jisshi_kyoten_mei', ...},
        'joutai': 'KAISHI_MACHI'（開始待ち）| 'SAGYOU_CHUU' | 'CHUUDAN' | 'CHAKUSHU_FUKA',
@@ -497,10 +499,15 @@ async def lot_yomikomi(db: Database, genpinhyo_no: str, kyoten_cd: str, *, koute
     taishou = await _targets(db, j["koutei_jisseki_id"]) if j else [
         {"lot_id": lot["lot_id"], "suuryou": D(lot["genzai_suuryou"]), "genpinhyo_no": lot["genpinhyo_no"]}]
     res_lot = lot_summary(lot)
+    kyou = to_local(utcnow(), k.get("timezone")).date().isoformat()
+    nouki = str(lot["seizou_nouki_bi"])[:10] if lot["seizou_nouki_bi"] else None
+    from .kanban import kire_bop_ids  # 循環 import を避ける
+    kire = bool(lot["seihin_bop_id"]) and lot["seihin_bop_id"] in await kire_bop_ids(db, k["kyoten_id"], kyou)
     res_lot.update({"seihin_bop_id": lot["seihin_bop_id"], "gaibu_shiji_no": lot["gaibu_shiji_no"],
-                    "seizou_shiji_no": lot["seizou_shiji_no"],
-                    "seizou_nouki_bi": str(lot["seizou_nouki_bi"])[:10] if lot["seizou_nouki_bi"] else None,
-                    "seizou_yuusendo_kbn": lot["seizou_yuusendo_kbn"]})
+                    "seizou_shiji_no": lot["seizou_shiji_no"], "seizou_nouki_bi": nouki,
+                    "seizou_yuusendo_kbn": lot["seizou_yuusendo_kbn"],
+                    # 作業リストの行と同じ判定（sagyou_list の nouki_okure・zaiko_kire）
+                    "seizou_nouki_okure": bool(nouki and nouki < kyou), "zaiko_kire": kire})
     return {
         "lot": res_lot, "koutei": _step_dict(si), "joutai": joutai, "errors": [e.to_dict() for e in juuyou_jun(errs)],
         "chuui": chuui, "souchi_hitsuyou": bool(types),
