@@ -1,7 +1,7 @@
 """seed.py（サンプルデータの正本）を Node 上の PGlite で流し、その結果を INSERT 文に書き出して
 src/genpin/schema/seed.sql を作る。ブラウザでは seed.sql を1回の exec_script で流すだけで済む（速い）。
 マスタも履歴も固定の時刻で入れるので、同じ元からは同じ seed.sql になる（決定的）。ブラウザでは流す直前に日付を今日に合わせて
-整数の週だけずらす（schema/seed_zurashi.py。DESIGN_NOTES 211〜）。
+整数の週だけずらす（schema/seed_zurashi.py。DESIGN_NOTES 206〜）。
 
 使い方: python3 tools/gen_seed_sql.py
 """

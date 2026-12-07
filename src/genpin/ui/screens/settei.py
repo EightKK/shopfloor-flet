@@ -2,7 +2,7 @@
 
 エクスポート／インポートは docs/ARCHITECTURE.md §9 で確かめた方法（FilePicker.save_file、PickFiles(with_data=True)、
 BrowserDatabase.export_bytes／import_bytes）。初期化は migrate.reset_all（スキーマを作り直してサンプルデータを流す。
-日付は今日に合わせて整数の週だけずらす。DESIGN_NOTES 211）。
+日付は今日に合わせて整数の週だけずらす。DESIGN_NOTES 206）。
 """
 from __future__ import annotations
 
@@ -230,7 +230,7 @@ class Settei:
         self.busy("初期データを準備しています")
         try:
             from genpin.schema import seed_zurashi
-            kyou = seed_zurashi.kyou_jst()   # サンプルの日付を今日に合わせてずらす（DESIGN_NOTES 211）
+            kyou = seed_zurashi.kyou_jst()   # サンプルの日付を今日に合わせてずらす（DESIGN_NOTES 206）
             shuu = await migrate.reset_all(self.ctx.db, kyou=kyou)
             await self._restore_user()
             self.ctx.log("seed-zurashi", {"kyou": kyou.isoformat(), "shuu": shuu})

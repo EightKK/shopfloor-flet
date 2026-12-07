@@ -15,7 +15,7 @@ from check_web import UI, open_app
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from genpin.schema import seed_zurashi  # noqa: E402  (標準ライブラリだけ)
 
-# アプリは初回起動・初期化でサンプルの日付を今日に合わせて整数の週だけずらす（DESIGN_NOTES 211）。シナリオに書く伝票番号・
+# アプリは初回起動・初期化でサンプルの日付を今日に合わせて整数の週だけずらす（DESIGN_NOTES 206）。シナリオに書く伝票番号・
 # 日付・月は seed.sql のもの（2026年11月）で書き、同じ変換（Z）でずらした後の値にして使う
 SHUU = seed_zurashi.shuusuu(seed_zurashi.kyou_jst())
 

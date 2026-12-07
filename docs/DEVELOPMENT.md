@@ -77,7 +77,7 @@ python tools/check_web.py juchu              # 受注（一覧→詳細→引当
 python tools/check_web.py custom --script x.py   # x.py の run(ui) を動かす
 ```
 
-- アプリは初回起動・初期化でサンプルの日付を今日に合わせて整数の週だけずらす（DESIGN_NOTES 211）。シナリオでは伝票番号・日付・
+- アプリは初回起動・初期化でサンプルの日付を今日に合わせて整数の週だけずらす（DESIGN_NOTES 206）。シナリオでは伝票番号・日付・
   月を seed.sql の値（2026年11月）で書き、`check_scenarios.Z(...)`（`genpin.schema.seed_zurashi.zurasu` に今日の週数を渡したもの）で
   ずらした後の値にして使う。e2e は起動ログ `seed-zurashi` の週数がシナリオの見込みと同じことを確かめる。ずらしを切る抜け道は無い。
 - Flutter のキャンバス描画なので DOM セレクタは使えない。セマンティクス（読み上げ用 DOM）を有効にし、表示されている文字で部品を探す（座標を決め打ちしない）。シナリオは `tools/check_scenarios.py`。
