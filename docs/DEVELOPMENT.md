@@ -77,6 +77,9 @@ python tools/check_web.py juchu              # 受注（一覧→詳細→引当
 python tools/check_web.py custom --script x.py   # x.py の run(ui) を動かす
 ```
 
+- アプリは初回起動・初期化でサンプルの日付を今日に合わせて整数の週だけずらす（DESIGN_NOTES 211）。シナリオでは伝票番号・日付・
+  月を seed.sql の値（2026年11月）で書き、`check_scenarios.Z(...)`（`genpin.schema.seed_zurashi.zurasu` に今日の週数を渡したもの）で
+  ずらした後の値にして使う。e2e は起動ログ `seed-zurashi` の週数がシナリオの見込みと同じことを確かめる。ずらしを切る抜け道は無い。
 - Flutter のキャンバス描画なので DOM セレクタは使えない。セマンティクス（読み上げ用 DOM）を有効にし、表示されている文字で部品を探す（座標を決め打ちしない）。シナリオは `tools/check_scenarios.py`。
 - 画面は `[GENPIN] ...` の行をコンソールに出し（`genpin.ui.context.log`）、シナリオはその行を待って進む。
 - 出力は `build/check/<シナリオ>/`（連番の PNG、console.log、summary.json）。summary.json に外部へのリクエスト（空であること）、HTTP エラー、未処理の例外、確かめた値が出る。
@@ -90,7 +93,7 @@ python tools/check_web.py custom --script x.py   # x.py の run(ui) を動かす
 |---|---|---|
 | 表・列：`docs/DATA_MODEL.md` | `gen_ddl.py` → `gen_seed_sql.py` → `gen_docs_data.py` → `gen_docs_diagrams.py` | schema.sql、seed.sql、docs_data/tables.py、図 |
 | 図：`docs/DIAGRAMS.md` | `gen_docs_diagrams.py` | `assets/docs/dm/*.svg`、docs_data/diagrams.py |
-| サンプルデータ `schema/seed.py`、または services | `gen_seed_sql.py` | seed.sql（サービス関数を過去時刻に固定して流した結果のダンプ） |
+| サンプルデータ `schema/seed.py`、または services | `gen_seed_sql.py` | seed.sql（サービス関数を過去時刻に固定して流した結果のダンプ。マスタも固定の時刻で入れるので決定的：同じ元から作り直しても差分が出ない。`tests/test_zh_seed_zurashi.py` が今の seed.py から作った中身と seed.sql が同じことを確かめる） |
 | services の docstring | `gen_service_api.py` | docs/SERVICE_API.md |
 | BPMN（`tools/gen_docs_bpmn.py` の中身） | `gen_docs_bpmn.py` | BPMN の SVG・ファイル、docs_data/bpmn_data.py |
 

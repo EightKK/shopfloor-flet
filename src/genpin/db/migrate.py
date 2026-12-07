@@ -3,6 +3,9 @@
 - `await ensure_schema(db)` … スキーマ未適用なら schema.sql とサンプルデータを流す（起動時に呼ぶ）。戻り値 True＝今回適用した
 - `await reset_all(db)`     … public スキーマを消して作り直し、schema.sql とサンプルデータを流し直す（「初期化」）
 - `await apply_schema(db, with_seed=True)` … 空の DB にスキーマ（と任意でサンプルデータ）を流す
+  3つとも kyou（今日の日付）を渡すと、seed.sql の日付を今日に合わせて整数の週だけずらしてから流す（schema/seed_zurashi.py。
+  DESIGN_NOTES 211〜）。既定（None）はずらさない＝2026年11月のまま（テスト・seed.sql の生成）。アプリの起動と設定の初期化は今日を渡す
+- `await zurashi_shuusuu(db)` … サンプルを何週ずらして入れたか（マスタの登録日時から読む。分からなければ None）
 - `await upgrade(db)`       … 前の版のスキーマで作られた DB（ブラウザに残っているもの・前の版でエクスポートしたファイル）に、
                               後から足した列・表を足す（起動時とインポートの後に呼ぶ）。足したものの名前の list を返す
 - `await ensure_kansa(db)`  … 監査ログのトリガー（全表の登録・変更・論理削除を T_KANSA_LOG に記録）を付ける。
@@ -11,6 +14,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from pathlib import Path
 
 from .base import Database
@@ -45,20 +49,40 @@ def seed_sql() -> str | None:
         return p.read_text(encoding="utf-8") if p.exists() else None
 
 
-async def apply_schema(db: Database, with_seed: bool = True, use_seed_sql: bool = True) -> None:
-    """空の DB にスキーマを流し、with_seed ならサンプルデータも入れる。
+async def apply_schema(db: Database, with_seed: bool = True, use_seed_sql: bool = True, kyou: date | None = None) -> int:
+    """空の DB にスキーマを流し、with_seed ならサンプルデータも入れる。ずらした週数を返す（ずらさなければ 0）。
 
     use_seed_sql=True なら seed.sql（速い）を流し、無ければ seed.py（サービス関数で履歴を作る）を使う。
+    kyou を渡すと seed.sql の日付を「kyou − 基準日」の整数の週だけ後ろへずらす（seed.py で作るときはずらさない）。
     """
     await db.exec_script(schema_sql())
+    shuu = 0
     if with_seed:
         s = seed_sql() if use_seed_sql else None
         if s:
-            await db.exec_script(s)
+            from genpin.schema import seed_zurashi
+            shuu = seed_zurashi.shuusuu(kyou)
+            await db.exec_script(seed_zurashi.zurashi_sql(s, shuu))
         else:
             from genpin.schema.seed import load_seed
             await load_seed(db)
     await ensure_kansa(db)
+    return shuu
+
+
+async def zurashi_shuusuu(db: Database) -> int | None:
+    """サンプルデータを何週ずらして入れたか。マスタの登録日時は seed.MASTER_NICHIJI に固定してあり、一緒にずれるので、
+    法人A の登録日時との差から求める（DB の表を増やさずに控える）。サンプルでない・前の版の DB など、分からなければ None。"""
+    from genpin.db.base import parse_ts
+    from genpin.schema.seed import MASTER_NICHIJI
+    r = await db.query("SELECT touroku_nichiji FROM M_HOUJIN WHERE houjin_cd = 'A' AND tourokusha = 'SEED' "
+                       "ORDER BY houjin_id LIMIT 1")
+    if not r:
+        return None
+    sa = parse_ts(r[0]["touroku_nichiji"]) - MASTER_NICHIJI
+    if sa.total_seconds() < 0 or sa.total_seconds() % (7 * 86400):
+        return None
+    return int(sa.total_seconds() // (7 * 86400))
 
 
 # 監査ログ（DESIGN_NOTES 63）。誰が＝登録者・更新者（利用者コード）から M_USER を引く。何を＝表・主キー・変わった列（変更前後）。
@@ -417,16 +441,16 @@ async def upgrade(db: Database) -> list[str]:
     return done
 
 
-async def ensure_schema(db: Database, with_seed: bool = True) -> bool:
-    """スキーマ未適用なら schema.sql とサンプルデータを流す。適用したら True。"""
+async def ensure_schema(db: Database, with_seed: bool = True, kyou: date | None = None) -> bool:
+    """スキーマ未適用なら schema.sql とサンプルデータ（kyou を渡せば今日に合わせてずらす）を流す。適用したら True。"""
     if await is_applied(db):
         await upgrade(db)
         return False
-    await apply_schema(db, with_seed)
+    await apply_schema(db, with_seed, kyou=kyou)
     return True
 
 
-async def reset_all(db: Database, with_seed: bool = True) -> None:
-    """全消去して再投入する（public スキーマを作り直す）。"""
+async def reset_all(db: Database, with_seed: bool = True, kyou: date | None = None) -> int:
+    """全消去して再投入する（public スキーマを作り直す）。kyou を渡せばサンプルを今日に合わせてずらす。ずらした週数を返す。"""
     await db.exec_script("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; SET TIME ZONE 'UTC';")
-    await apply_schema(db, with_seed)
+    return await apply_schema(db, with_seed, kyou=kyou)

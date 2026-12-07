@@ -1,7 +1,8 @@
 """設定：DB のエクスポート・インポート・初期化、デモ用の候補表示、表示言語、見た目のテーマ、権限、版情報。
 
 エクスポート／インポートは docs/ARCHITECTURE.md §9 で確かめた方法（FilePicker.save_file、PickFiles(with_data=True)、
-BrowserDatabase.export_bytes／import_bytes）。初期化は migrate.reset_all（スキーマを作り直してサンプルデータを流す）。
+BrowserDatabase.export_bytes／import_bytes）。初期化は migrate.reset_all（スキーマを作り直してサンプルデータを流す。
+日付は今日に合わせて整数の週だけずらす。DESIGN_NOTES 211）。
 """
 from __future__ import annotations
 
@@ -193,7 +194,9 @@ class Settei:
         try:
             await self.ctx.db.import_bytes(data)
             if not await migrate.is_applied(self.ctx.db):
-                await migrate.ensure_schema(self.ctx.db)
+                from genpin.schema import seed_zurashi
+                await migrate.ensure_schema(self.ctx.db, kyou=seed_zurashi.kyou_jst())
+                self.ctx.log("seed-zurashi", {"shuu": await migrate.zurashi_shuusuu(self.ctx.db)})
                 self.ctx.notify("このファイルにはアプリのデータが無かったため、サンプルデータを入れました", "warn")
             else:
                 up = await migrate.upgrade(self.ctx.db)   # 前の版でエクスポートしたファイル
@@ -226,8 +229,11 @@ class Settei:
 
         self.busy("初期データを準備しています")
         try:
-            await migrate.reset_all(self.ctx.db)
+            from genpin.schema import seed_zurashi
+            kyou = seed_zurashi.kyou_jst()   # サンプルの日付を今日に合わせてずらす（DESIGN_NOTES 211）
+            shuu = await migrate.reset_all(self.ctx.db, kyou=kyou)
             await self._restore_user()
+            self.ctx.log("seed-zurashi", {"kyou": kyou.isoformat(), "shuu": shuu})
             self.ctx.log("reset-done")
             self.ctx.notify("サンプルデータの状態に戻しました")
         except Exception as ex:  # noqa: BLE001

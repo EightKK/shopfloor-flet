@@ -256,8 +256,9 @@ async def test_kigen_alert(db):
     al = {a["alert_rule_cd"]: a for a in await kanri.alert_hantei(db, "A")}
     assert al["AL-KIGEN-GIRE"]["kensuu"] == 1 and "JP1-0004790455" in al["AL-KIGEN-GIRE"]["items"][0]
     assert "8日超過" in al["AL-KIGEN-GIRE"]["items"][0]
-    assert [x.split("　")[0] for x in al["AL-KIGEN-MAJIKA"]["items"]] == ["JP1-0004790461"]
-    assert "あと22日" in al["AL-KIGEN-MAJIKA"]["items"][0]
+    # サンプルの期限間近の例 4790456（期限 12/7。DESIGN_NOTES 214）と、期限を 12/20 にした 4790461（期限の早い順）
+    assert [x.split("　")[0] for x in al["AL-KIGEN-MAJIKA"]["items"]] == ["JP1-0004790456", "JP1-0004790461"]
+    assert "あと9日" in al["AL-KIGEN-MAJIKA"]["items"][0] and "あと22日" in al["AL-KIGEN-MAJIKA"]["items"][1]
     m = {x["genpinhyo_no"]: x for x in await zaiko.zaiko_lot_meisai(db, itm_cd="PL-MAT-12")}
     assert m["JP1-0004790455"]["kigen_joutai"] == "GIRE" and m["JP1-0004790455"]["shiyou_kigen_bi"] == "2026-11-20"
     m = {x["genpinhyo_no"]: x for x in await zaiko.zaiko_lot_meisai(db, itm_cd="PL-MAT-20")}

@@ -116,10 +116,24 @@ PGlite は BIGINT・NUMERIC・日付・日時を JS の値にしないよう par
 
 | 関数 | 内容 |
 |---|---|
-| `ensure_schema(db)` | 未適用なら schema.sql と seed.sql を流す。適用済みなら `upgrade` |
+| `ensure_schema(db, kyou=None)` | 未適用なら schema.sql と seed.sql を流す。適用済みなら `upgrade` |
 | `upgrade(db)` | `UPGRADES` の順に、既存ブラウザの DB へ後から足した表・列を足す |
-| `reset_all(db)` | `DROP SCHEMA public CASCADE` で全消去し流し直す（画面の「初期化」） |
-| `apply_schema(db, with_seed=True, use_seed_sql=True)` | 空の DB に流す。`use_seed_sql=False` なら seed.py でサービス関数を流して履歴を作る |
+| `reset_all(db, kyou=None)` | `DROP SCHEMA public CASCADE` で全消去し流し直す（画面の「初期化」）。ずらした週数を返す |
+| `apply_schema(db, with_seed=True, use_seed_sql=True, kyou=None)` | 空の DB に流す。`use_seed_sql=False` なら seed.py でサービス関数を流して履歴を作る |
+| `zurashi_shuusuu(db)` | サンプルを何週ずらして入れたか（マスタの登録日時から読む。分からなければ None） |
+
+### サンプルデータの日付（DESIGN_NOTES 211〜216）
+
+- seed.sql は seed.py を 2026年11月の時刻に固定して流した結果（履歴 11/16〜11/27、基準日 `seed.KIJUN_BI`＝2026-11-27、マスタの
+  登録日時 `seed.MASTER_NICHIJI`）。生成は決定的で、同じ元からは同じ seed.sql になる。
+- 上の3つの関数に `kyou`（今日）を渡すと、seed.sql の**文字列**を流す直前に `schema/seed_zurashi.zurashi_sql` で一様に書き換え、
+  日付を「今日 − 基準日」の**整数の週**だけ後ろへずらす（曜日を保つ）。ISO の日付・日時、伝票番号の YYMMDD、会計の連携番号
+  `ACC-<拠点>-<YYYYMMDD>`、月次締めの年月（締めた月＝ずらした後の最初の受払の月の前月）が対象。伝票番号・連携の本文・監査ログの
+  中の日付も同じだけずれるので食い違わない。7日未満ならずらさない。変換は正規表現1本（約43万文字で数十ミリ秒）。
+- アプリの起動（初回）と設定の初期化・空のファイルのインポートは今日（日本の暦日 `seed_zurashi.kyou_jst()`）を渡し、ずらした
+  週数を起動ログ `[GENPIN] seed-zurashi {"kyou":…, "shuu":…}` に出す。DB には表を増やさず、ずれたマスタの登録日時で控える
+  （`zurashi_shuusuu`）。テスト・seed.sql の生成は `kyou` を渡さない（2026年11月のまま。スナップショット "base" も同じ）。
+- 割り切り：入れた後は実際の時間で古くなる（滞留・納期遅れが日ごとに増える）。設定の「初期化」で入れ直せば今日に合う。
 
 ## 6. services の約束
 

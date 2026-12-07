@@ -1,7 +1,7 @@
 """起動とシェル（上部バー＋左ナビ＋本文）、ハッシュルーティング。
 
 起動の流れ：DB を開く（genpin.db.open_database）→ migrate.ensure_schema（初回はスキーマとサンプルデータ投入。
-「初期データを準備しています」を表示）→ 既定の利用者（高橋、作業区 PL1）→ シェルを組み、今のルートの画面を出す。
+サンプルの日付は今日に合わせて整数の週だけずらす〈DESIGN_NOTES 211〉。「初期データを準備しています」を表示）→ 既定の利用者（高橋、作業区 PL1）→ シェルを組み、今のルートの画面を出す。
 
 ルート：`#/koutei-jisseki?no=JP1-0004821802` → 画面モジュールの ROUTE と一致するものの build(ctx, {'no': ...})。
 ROUTE と完全一致が無ければ前方一致（ROUTE + "/..."）を探し、残りを params['_path'] に入れる。どれにも当たらなければホーム。
@@ -742,8 +742,11 @@ async def main(page: ft.Page):
             status.value = "初期データを準備しています"
             page.update()
             await asyncio.sleep(0)
-            await migrate.ensure_schema(ctx.db)
+            from genpin.schema import seed_zurashi
+            kyou = seed_zurashi.kyou_jst()   # サンプルの日付を今日に合わせてずらす（DESIGN_NOTES 211）
+            await migrate.ensure_schema(ctx.db, kyou=kyou)
             seeded = True
+            log("seed-zurashi", {"kyou": kyou.isoformat(), "shuu": await migrate.zurashi_shuusuu(ctx.db)})
         else:
             up = await migrate.upgrade(ctx.db)   # 前の版で作った DB に後から足した列を足す
             if up:

@@ -20,18 +20,31 @@
 - 月次締め：法人A・B とも 2026-10 まで締めた（10月は取引が無い）。11月は試算（12月になれば締められる）
 製造日・使用期限・出荷前検査（DESIGN_NOTES 169〜）
 - 有効日数のある品目：光沢剤（旧仕様）180日・添加剤／光沢剤 365日・製品111X 730日。光沢剤（旧仕様）の JP1-0004790455 は
-  製造日 2026-05-20・期限 2026-11-20 で受け入れた期限切れの例（アラート「使用期限切れ」に出る）
+  製造日 2026-05-20・期限 2026-11-20 で受け入れた期限切れの例（アラート「使用期限切れ」に出る）。同じ品目の JP1-0004790456 は
+  期限＝基準日の10日後（2026-12-07）の期限間近の例（アラート「使用期限間近」に出る。DESIGN_NOTES 214）
+日付（DESIGN_NOTES 211〜）
+- 履歴は 2026-11-16〜11-27、基準日（サンプルの「今日」）は KIJUN_BI＝2026-11-27。マスタは MASTER_NICHIJI に固定の時刻で登録する。
+  ブラウザで入れるときは seed.sql の日付を今日に合わせて整数の週だけずらす（schema/seed_zurashi.py）
 - 出荷前検査の要る品目：タイの製品 TH-7310 A。顧客へ出した TH1-0007100003 は出荷前に最終検査（合格）を記録した
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from genpin.db.base import Database, insert, one, set_clock, update
 
 SEED = "SEED"
 JST = timezone(timedelta(hours=9))
 ICT = timezone(timedelta(hours=7))
+
+# 基準日：サンプルが想定している「今日」（法人A の暦日。最後の履歴＝11/27 9:30 の出荷準備・連携の送信の日。テストの多くも
+# この日の昼〜翌朝に時計を固定する）。ブラウザで最初に入れるときは、seed.sql の日付を「今日 − 基準日」の整数の週だけ
+# 後ろへずらす（schema/seed_zurashi.py。DESIGN_NOTES 211〜）
+KIJUN_BI = date(2026, 11, 27)
+# 履歴の最初の日（最初の受払＝部材の受入。月次締めの付け替えの基準：締めた月＝この日の月の前月。DESIGN_NOTES 213）
+RIREKI_SAISHO_BI = date(2026, 11, 16)
+# マスタの登録日時（固定。seed.sql を同じ元から同じ中身で作るため。履歴より前）
+MASTER_NICHIJI = datetime(2026, 11, 1, 7, 0, tzinfo=JST)
 
 
 def jst(day: int, hh: int, mm: int = 0) -> datetime:
@@ -307,9 +320,11 @@ async def _masters(db: Database) -> _Ids:
         while d < datetime(2027, 1, 1):
             rows.append((I[hj], I["k:" + k], d.date().isoformat(), 0 if d.weekday() >= 5 else 1))
             d += timedelta(days=1)
-    vals = ", ".join(f"({h}, {k}, DATE '{dd}', {f}, '{SEED}', '{SEED}', '{SEED}', '{SEED}')" for h, k, dd, f in rows)
-    await db.execute("INSERT INTO M_KYOTEN_CALENDAR (houjin_id, kyoten_id, hizuke, kadoubi_flg, tourokusha, touroku_shori, "
-                     "koushinsha, koushin_shori) VALUES " + vals)
+    t = MASTER_NICHIJI.astimezone(timezone.utc).isoformat()   # 登録日時も固定（DB の now() にしない）
+    vals = ", ".join(f"({h}, {k}, DATE '{dd}', {f}, '{SEED}', '{t}', '{SEED}', '{SEED}', '{t}', '{SEED}')"
+                     for h, k, dd, f in rows)
+    await db.execute("INSERT INTO M_KYOTEN_CALENDAR (houjin_id, kyoten_id, hizuke, kadoubi_flg, tourokusha, touroku_nichiji, "
+                     "touroku_shori, koushinsha, koushin_nichiji, koushin_shori) VALUES " + vals)
     # アラートルール
     await ins("M_ALERT_RULE", {"houjin_id": I["A"], "alert_rule_cd": "AL-TAIRYUU", "taishou_kbn": "STAGNATION",
                                "jouken": '{"hikaku": "HYOUJUN_LT"}', "tsuuchisaki": "leader-jp1", "yuukou_flg": 1})
@@ -352,8 +367,9 @@ CHINRITSU = [
     ("JP1", "PL2", "2026-04-01", "4200"), ("JP2", "KK1", "2026-04-01", "3000"), ("KSHA", "LD1", "2026-04-01", "3300"),
     ("TH1", "AS1", "2026-04-01", "220"),
 ]
-# 月次締め：(法人, 締めた利用者, 締めた日時)。どちらも 2026-10 を締めた
-SHIME = [("A", "suzuki", jst(2, 10)), ("B", "admin", ict(2, 10))]
+# 月次締め：(法人, 締めた利用者, 締めた日時)。どちらも 2026-10 を、履歴の最初の日（11/16）の朝、最初の受払より前に締めた。
+# 日付をずらすと締めた月は「ずらした後の最初の受払の月の前月」に付け替わり、締めた日時はその月の初日より後になる（DESIGN_NOTES 213）
+SHIME = [("A", "suzuki", jst(16, 7)), ("B", "admin", ict(16, 7))]
 # ロール「原価」と権限、原価の担当（法人A）
 GENKA_ROLE = ("GENKA", "原価")
 GENKA_KENGEN = [("GENKA", "APPROVE"), ("ZAIKO", "READ"), ("TRACE", "READ")]
@@ -729,6 +745,12 @@ async def _history(db: Database, I: _Ids) -> None:
         old = no == "JP1-0004790455"
         await recv(no, item, qty, jst(16, 9), lotno=sl, tanka="2650" if old else None,
                    seizou_bi="2026-05-20" if old else None, kigen="2026-11-20" if old else None)
+    # 使用期限間近の例：光沢剤（旧仕様）をもう1ロット。期限＝基準日の10日後（基準日の時点で「期限間近」〈既定 30 日以内〉。
+    # 日付をずらしても、最初に開いた日から 4〜10 日先になる。工程では使わない品目なので、ほかのサンプル・テストに触れない。
+    # DESIGN_NOTES 214）
+    kigen = KIJUN_BI + timedelta(days=10)
+    await recv("JP1-0004790456", "i:A:PL-MAT-12:", 3, jst(16, 9), lotno="KZ-2606-113",
+               seizou_bi=(kigen - timedelta(days=YUUKOU_NISSUU[("A", "PL-MAT-12", "")])).isoformat(), kigen=kigen.isoformat())
     await recv("TH1-0007100001", "i:B:TH-PIN-01:", 5000, ict(16, 9), kyoten="TH1", sup="T-THSUP")
     await at(jst(16, 10))
     await kj.horyuu(db, "yamada", "JP1-0004790470", "INVEST", "成分の確認")
@@ -1104,7 +1126,10 @@ async def _demo_juchu(db: Database, I: _Ids, at) -> None:
 async def load_seed(db: Database) -> None:
     """サンプルデータを投入する（スキーマ適用直後の空の DB に対して1回）。"""
     try:
+        set_clock(MASTER_NICHIJI)   # マスタの登録日時を固定する（同じ元から同じ seed.sql を作る）
         I = await _masters(db)
         await _history(db, I)
+        # 監査ログの行の登録日時は DB の now()（流した時刻）になるので、発生日時（業務の時刻）にそろえる
+        await db.execute("UPDATE T_KANSA_LOG SET touroku_nichiji = hassei_nichiji, koushin_nichiji = hassei_nichiji")
     finally:
         set_clock(None)
