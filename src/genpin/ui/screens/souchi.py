@@ -261,7 +261,8 @@ class Souchi:
             return []
         cur = self.d["souchi"]["kadou_joutai_kbn"]
         return [C.button(t, (lambda j=j: self.henkou_dialog(j)), kind="primary" if j == "RUN" else ("text" if j == "RETIRED" else "outline"),
-                         icon=ic, height=T.BTN_H, width=180 if j != "RETIRED" else 150, key=f"btn_{j.lower()}")
+                         icon=ic, height=T.BTN_H, width=180 if j != "RETIRED" else 150, key=f"btn_{j.lower()}",
+                         destructive=j == "RETIRED")
                 for j, t, ic in HENKOU if j != cur]
 
     def attrs(self) -> list[tuple[str, str]]:
