@@ -353,6 +353,14 @@ M_BOP_STEP_KYOTEN      M_BOP_SHIYOU_KASHO     M_BOP_SENI
 M_KOUTEI_GROUP_STEP*   M_BOP_HINMOKU_WARIATE  M_HINMOKU*
 ```
 
+### dm_er_m7 かんばん設定（master）
+
+マスタ（かんばん）。拠点×対象品目ごとに、枚数・収容数・発行数量を持つ。製品BOPの版は持たず、発行の時点で対象品目の承認済の版を選ぶ。仕掛・在庫の枚数はロットから毎回数え、表に持たない。
+
+```grid
+M_KYOTEN*  M_KANBAN  M_HINMOKU*
+```
+
 ### dm_er_m5 原価のマスタ（master）
 
 マスタ（原価）。仕入単価は取引先×品目×単位、賃率は拠点×作業区ごとに有効開始日で持つ。どちらも法人の機能通貨。
@@ -406,12 +414,15 @@ T_LOT_HORYUU          T_FUTEKIGOU                T_KENSA_KEKKA_MEISAI
 
 ### dm_er_e4 製造指示（exec）
 
-実行（製造指示）。何を（製品BOPの版と発行する品目）・どこで（製造拠点）・いつまでに・いくつ作るか。現品票の発行でロットが指示を指し、工程の産出・分割・統合（同じ指示どうし）・引継ぎで受け継ぐ。進み具合は紐づいたロットから毎回数え、表に持たない。受注明細は任意（受注から作ったとき）。
+実行（製造指示）。何を（製品BOPの版と発行する品目）・どこで（製造拠点）・いつまでに・いくつ作るか。現品票の発行でロットが指示を指し、工程の産出・分割・統合（同じ指示どうし）で受け継ぐ。引継ぎでは前の指示から外れ、引継ぎ先の指示を選べば付け替える。指示に充てた数量（着手分）は製造指示充当に残し、仕掛・在庫の内訳はロットから毎回数える。受注明細は任意（受注から作ったとき）。
 
 ```grid
-M_SEIHIN_BOP*  T_SEIZOU_SHIJI  T_JUCHU_MEISAI*
-M_HINMOKU*     T_LOT*          M_KYOTEN*
+M_SEIHIN_BOP*  T_SEIZOU_SHIJI         T_JUCHU_MEISAI*
+M_HINMOKU*     T_SEIZOU_SHIJI_JUUTOU  M_KYOTEN*
+.              T_LOT*                 .
 ```
+
+- 線を引かない T_LOT.MAE_SEIZOU_SHIJI_ID
 
 - 線を引かない T_LOT.HINMOKU_ID
 - 線を引かない T_LOT.SEIHIN_BOP_ID

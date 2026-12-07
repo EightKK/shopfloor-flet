@@ -291,7 +291,8 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
       NOUKI_OKURE 納期遅れ（納期を過ぎて残数のある受注の行）／HIKIATE_FUSOKU 引当不足（条件 {"nissuu": N}：納期まで N 日以内
       〈過ぎたものも〉で引当待ちのある行。既定 3）／HIKIATE_KAIJO 引当の自動解除（自動で外れた引当があり、まだ引当待ちのある行）。
       受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定／SEIZOU_OKURE 製造指示の遅れ（未完了の製造指示のうち、
-      納期遅れ・遅れ見込み・発行遅れのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166）
+      納期遅れ・遅れ見込み・着手遅れのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166・184）／
+      KANBAN_KIRE かんばんの在庫切れ（在庫の枚数が 0 のかんばん。kanban.ichiran と同じ数え方。DESIGN_NOTES 189）
     戻り値: [{'alert_rule_cd','taishou_kbn','taishou_mei','tsuuchisaki','houjin_cd','kensuu','items': [文字列]}]
     """
     from . import zaiko
@@ -343,11 +344,18 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
                         items.append(f"{j['juchu_no']}-{e['detail']['gyou_no']}　{j['saki_mei']}　{e['message']}")
         elif kbn == "SEIZOU_OKURE":
             from . import seizou_shiji
-            mei = {"SEIZOU_NOUKI_OKURE": "納期遅れ", "SEIZOU_OKURE_MIKOMI": "遅れ見込み", "SEIZOU_HAKKOU_OKURE": "発行遅れ"}
+            mei = {"SEIZOU_NOUKI_OKURE": "納期遅れ", "SEIZOU_OKURE_MIKOMI": "遅れ見込み", "SEIZOU_HAKKOU_OKURE": "着手遅れ"}
             for x in await seizou_shiji.ichiran(db, houjin_cd=r["houjin_cd"], joutai_kbn="OPEN", keikoku_nomi=True, limit=None):
                 hin = f"{x['itm_cd']} {x['sub1']}" if x["sub1"] else x["itm_cd"]
                 items.append(f"{x['seizou_shiji_no']}　{hin}　納期 {x['nouki_bi']}　"
                              + "・".join(dict.fromkeys(mei.get(e["code"], e["code"]) for e in x["keikoku"])))
+        elif kbn == "KANBAN_KIRE":
+            from . import kanban
+            for x in await kanban.ichiran(db, houjin_cd=r["houjin_cd"]):
+                if x["zaiko_kire"]:
+                    hin = f"{x['itm_cd']} {x['sub1']}" if x["sub1"] else x["itm_cd"]
+                    items.append(f"{hin}　{x['kyoten_cd']}　仕掛 {x['shikakari_maisuu']}／枚数 {x['maisuu']}　"
+                                 f"補充待ち {x['hojuu_machi']}")
         elif kbn == "INTEG_ERROR":
             for m in await db.query("SELECT message_id, saisou_kaisuu FROM T_RENKEI_SOUSHIN WHERE joutai_kbn = 'FAILED' "
                                     "AND houjin_id = $1 AND sakujo_flg = 0 ORDER BY message_id", [r["houjin_id"]]):

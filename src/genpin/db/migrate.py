@@ -140,6 +140,31 @@ async def _seed_seizou_shiji(db: Database) -> None:
     await seed_seizou_shiji_master(db)
 
 
+async def _juutou_ikou(db: Database) -> None:
+    """製造指示充当の表を足した DB に、今の紐づけから発行の充当を作り、引継ぎで受け継いだ指示を外す（DESIGN_NOTES 182）。"""
+    from genpin.services.seizou_shiji import juutou_ikou
+    await juutou_ikou(db)
+
+
+async def _seed_kanban(db: Database) -> None:
+    """かんばんの表を足した DB に、機能「かんばん」の権限（班長・作業者のロールがあれば）とアラート条件を入れる。"""
+    from genpin.schema.seed import seed_kanban_master
+    await seed_kanban_master(db)
+
+
+def _shinchoku_mei() -> str:
+    """製造指示の進み具合（SEIZOU_SHINCHOKU）の表示名を codes.py に合わせる SQL（DESIGN_NOTES 184）。"""
+    from genpin.schema.codes import CODES
+
+    def q(x: str) -> str:
+        return "'" + x.replace("'", "''") + "'"
+    return "".join(f"UPDATE M_CODE SET HYOUJI_MEI_JA = {q(ja)}, HYOUJI_MEI_EN = {q(en)} WHERE CODE_SHUBETSU = 'SEIZOU_SHINCHOKU' "
+                   f"AND CODE = {q(c)} AND SAKUJO_FLG = 0;\n" for c, ja, en in CODES["SEIZOU_SHINCHOKU"])
+
+
+_SHINCHOKU_MEI = _shinchoku_mei()
+
+
 async def _shime_lot(db: Database) -> None:
     """月次締めロットの表を足した DB に、締めてある月ごとの起点（ロットの状態）を作る（DESIGN_NOTES 147）。"""
     from genpin.services.genka_keisan import shime_lot_saisakusei
@@ -275,6 +300,13 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
     ("t_seizou_shiji", "seizou_shiji_id", schema_ddl("T_SEIZOU_SHIJI")
      + code_sql("T_SEIZOU_SHIJI.JOUTAI_KBN", "YUUSENDO_KBN", "SEIZOU_SHINCHOKU"), _seed_seizou_shiji),
     ("t_lot", "seizou_shiji_id", column_ddl("T_LOT", "SEIZOU_SHIJI_ID")),
+    # 引継ぎで指示から外れる・製造指示充当（DESIGN_NOTES 181・182）。充当は今の紐づけから作り、前の版で引継ぎにより
+    # 指示を受け継いだロットは指示から外す。進み具合の表示名「未発行・一部発行」を「未着手・一部着手」に変える（184）
+    ("t_lot", "mae_seizou_shiji_id", column_ddl("T_LOT", "MAE_SEIZOU_SHIJI_ID")),
+    ("t_seizou_shiji_juutou", "seizou_shiji_juutou_id", schema_ddl("T_SEIZOU_SHIJI_JUUTOU")
+     + code_sql("T_SEIZOU_SHIJI_JUUTOU.JUUTOU_KBN") + _SHINCHOKU_MEI, _juutou_ikou),
+    # かんばん（DESIGN_NOTES 185〜）。権限・アラート条件のサンプルを入れる（設定そのものは入れない）
+    ("m_kanban", "kanban_id", schema_ddl("M_KANBAN"), _seed_kanban),
 ]
 
 
@@ -293,6 +325,8 @@ WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = 'JISHOU_KBN' AN
     ("ck_m_alert_rule_1", "HIKIATE_KAIJO", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
     # アラートの対象「製造指示の遅れ」（DESIGN_NOTES 166）
     ("ck_m_alert_rule_1", "SEIZOU_OKURE", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
+    # アラートの対象「かんばんの在庫切れ」（DESIGN_NOTES 189）
+    ("ck_m_alert_rule_1", "KANBAN_KIRE", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
 ]
 
 

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from genpin.db.base import fixed_clock, parse_ts, to_local, utcnow, D
-from genpin.services import koutei_jisseki as kj, zaiko
+from genpin.services import kanban, koutei_jisseki as kj, zaiko
 from genpin.services._common import LOT_SELECT, get_kyoten, step_info
 from conftest import jst
 
@@ -60,6 +60,7 @@ async def ref_sagyou_list(db, kyoten_cd, koutei_cds=None):
                                        "AND l.genzai_koutei_group_step_id IS NOT NULL ORDER BY l.genpinhyo_no",
                           [k["kyoten_id"]])
     now = utcnow()
+    kire = await kanban.kire_bop_ids(db, k["kyoten_id"])   # かんばんの在庫切れ（DESIGN_NOTES 189。並びの比較のために足した）
     dekiru, chuu = [], []
     for lot in lots:
         si = await step_info(db, lot["genzai_bop_shiyou_kasho_id"], lot["genzai_koutei_group_step_id"])
@@ -75,7 +76,7 @@ async def ref_sagyou_list(db, kyoten_cd, koutei_cds=None):
                # 製造指示の納期・優先度（DESIGN_NOTES 166。並びの比較のために足した）
                "seizou_shiji_no": lot["seizou_shiji_no"],
                "nouki_bi": str(lot["seizou_nouki_bi"])[:10] if lot["seizou_nouki_bi"] else None,
-               "yuusendo_kbn": lot["seizou_yuusendo_kbn"]}
+               "yuusendo_kbn": lot["seizou_yuusendo_kbn"], "zaiko_kire": lot["seihin_bop_id"] in kire}
         row["nouki_okure"] = bool(row["nouki_bi"] and row["nouki_bi"] < to_local(now, k.get("timezone")).date().isoformat())
         if lot["koutei_joutai_kbn"] == "WAIT":
             if lot["horyuu_flg"] or lot["hinshitsu_joutai_kbn"] == "FAIL":
@@ -180,4 +181,4 @@ async def test_query_count_does_not_grow_with_lots(db):
     finally:
         db.query = orig
     assert len(r["chakushu_dekiru"]) + len(r["sagyouchuu"]) > 5
-    assert len(calls) <= 7, len(calls)
+    assert len(calls) <= 8, len(calls)   # かんばんの在庫切れの照会1回を足した（DESIGN_NOTES 189）

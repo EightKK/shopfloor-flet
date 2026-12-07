@@ -188,11 +188,14 @@ MESSAGES: dict[str, dict] = {
                           "level": "WARN"},
     # ---- 製造指示（services/seizou_shiji.py。DESIGN_NOTES 161〜） ----
     "SEIZOU_SHIJI_JOUTAI": {"text": "製造指示 {seizou_shiji_no} は{joutai}のため、この操作はできません。"},
-    "SEIZOU_SHIJI_CHOUKA": {"text": "製造指示 {seizou_shiji_no} の発行の残りは {nokori} {tani} です（指定 {suuryou}）。"
+    "SEIZOU_SHIJI_CHOUKA": {"text": "製造指示 {seizou_shiji_no} の残り（指示数量 − 着手分）は {nokori} {tani} です（指定 {suuryou}）。"
                                     "数量を減らすか、指示数量を変えてください。"},
     "SEIZOU_SHIJI_FUICCHI": {"text": "製造指示 {seizou_shiji_no} と{koumoku}が違います（指示：{shiji}、指定：{shitei}）。"},
-    "SEIZOU_SUURYOU_KAGEN": {"text": "指示数量を {suuryou} にできません。発行済の {hakkou} より少なくできません。"},
-    "SEIZOU_TORIKESHI_FUKA": {"text": "製造指示 {seizou_shiji_no} は現品票を発行済のため取り消せません。残りを止めるときは打切りにしてください。"},
+    "SEIZOU_SUURYOU_KAGEN": {"text": "指示数量を {suuryou} にできません。着手分（発行・引継ぎ）の {chakushu} より少なくできません。"},
+    "SEIZOU_TORIKESHI_FUKA": {"text": "製造指示 {seizou_shiji_no} はロットを充てた（発行・引継ぎ）ため取り消せません。残りを止めるときは打切りにしてください。"},
+    # 引継ぎで製造指示を選ぶ（DESIGN_NOTES 183）
+    "SEIZOU_HIKITSUGI_CHOUKA": {"text": "製造指示 {seizou_shiji_no} の残り（指示数量 − 着手分）は {nokori} {tani} で、{genpinhyo_no} の "
+                                        "{suuryou} {tani} を充てると作りすぎになります。ロットを分割するか、指示数量を変えてください。"},
     "SEIZOU_RIYUU_NASHI": {"text": "打切りの理由を入れてください。"},
     "SEIZOU_HIZUKE_FUSEI": {"text": "日付が正しくありません（{hizuke}）。年-月-日で入れてください。"},
     "SEIZOU_KYOTEN_FUSEI": {"text": "拠点 {kyoten_cd} は製品BOPの法人の拠点ではないため、製造拠点にできません。"},
@@ -201,8 +204,18 @@ MESSAGES: dict[str, dict] = {
     "SEIZOU_NOUKI_OKURE": {"text": "納期 {nouki_bi} を過ぎています（未完了 {zan}）。", "level": "WARN"},
     "SEIZOU_OKURE_MIKOMI": {"text": "{genpinhyo_no} は残りの工程の標準LTで {mikomi_bi} に終わる見込みで、納期 {nouki_bi} に遅れます。",
                             "level": "WARN"},
-    "SEIZOU_HAKKOU_OKURE": {"text": "着手期限 {kigen_bi}（納期 {nouki_bi} − 標準LT {lt} 日）を過ぎて、未発行が {mi_hakkou} 残っています。",
+    "SEIZOU_HAKKOU_OKURE": {"text": "着手期限 {kigen_bi}（納期 {nouki_bi} − 標準LT {lt} 日）を過ぎて、未着手が {mi_chakushu} 残っています。",
                             "level": "WARN"},
+    # ---- かんばん（services/kanban.py。DESIGN_NOTES 185〜） ----
+    "KANBAN_HOJUU_NASHI": {"text": "{hin}（{kyoten_cd}）のかんばんに補充待ちがありません（枚数 {maisuu}、仕掛 {shikakari}、在庫 {zaiko}）。"},
+    "KANBAN_FUICCHI": {"text": "{hin}（{kyoten_cd}）のかんばんと{koumoku}が違います（設定：{settei}、指定：{shitei}）。"},
+    "KANBAN_SHIJI_DOUJI": {"text": "かんばんと製造指示は同時に指定できません。どちらか一方で発行してください。"},
+    "KANBAN_BOP_NASHI": {"text": "{itm_cd} に今日使える承認済の製品BOP がありません。製品BOP を承認してください。"},
+    "KANBAN_HAKKOU_HINMOKU": {"text": "{itm_cd} の製品BOP（版{han}）の最初のステップの品目から、発行する品目が決まりません。発行する品目を選んでください。"},
+    "KANBAN_JUUFUKU": {"text": "拠点 {kyoten_cd} の {itm_cd} のかんばんはもう登録されています。登録済の設定を変えてください。"},
+    "KANBAN_KYOTEN_FUSEI": {"text": "拠点 {kyoten_cd} は品目の法人の自社拠点ではないため、かんばんを置けません。"},
+    "KANBAN_MAISUU_FUSEI": {"text": "枚数が正しくありません（{maisuu}）。1以上の整数を入れてください。"},
+    "KANBAN_HAKKOU_SUURYOU_NASHI": {"text": "発行する品目が対象品目と違うため、発行数量を入れてください。"},
     # ---- 原価：単価・賃率・月次締め（services/genka.py） ----
     "TANKA_FUSEI": {"text": "単価が正しくありません（{tanka}）。0以上の数を入れてください。"},
     "TANKA_SHIME_ZUMI": {"text": "受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。"},

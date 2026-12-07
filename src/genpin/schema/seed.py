@@ -311,6 +311,7 @@ async def _masters(db: Database) -> _Ids:
     await seed_genka(db)
     await seed_juchu_master(db)
     await seed_seizou_shiji_master(db)
+    await seed_kanban_master(db)
     return I
 
 
@@ -477,6 +478,38 @@ async def seed_seizou_shiji_master(db: Database, user: str = SEED) -> int:
         await insert(db, "M_ROLE_KENGEN", {"role_id": r["role_id"], "kinou_cd": "SEIZOU_SHIJI", "kengen_kbn": kg}, user, SEED)
         n += 1
     for hj, cd, kbn, jouken, saki in SEIZOU_ALERT:
+        h = await one(db, "SELECT houjin_id FROM M_HOUJIN WHERE houjin_cd = $1 AND sakujo_flg = 0", [hj])
+        if not h or await one(db, "SELECT 1 AS x FROM M_ALERT_RULE WHERE alert_rule_cd = $1 AND sakujo_flg = 0", [cd]):
+            continue
+        await insert(db, "M_ALERT_RULE", {"houjin_id": h["houjin_id"], "alert_rule_cd": cd, "taishou_kbn": kbn,
+                                          "jouken": jouken, "tsuuchisaki": saki, "yuukou_flg": 1}, user, SEED)
+        n += 1
+    return n
+
+
+# かんばん（DESIGN_NOTES 185〜）。機能 KANBAN の権限：(ロール, 強さ)。班長が設定、作業者は参照（DESIGN_NOTES 190）
+KANBAN_KENGEN = [("LEADER", "WRITE"), ("OPERATOR", "READ")]
+# かんばんのアラート条件：(法人, ルールコード, 対象, 条件, 通知先)
+KANBAN_ALERT = [("A", "AL-KANBAN", "KANBAN_KIRE", "{}", "leader-jp1")]
+# かんばんの設定（DESIGN_NOTES 191）：(拠点, 対象品目, 枚数, 収容数, 発行数量, 発行する品目, 備考)
+KANBAN = [("JP1", "i:A:MID-111:", 5, 100, 100, None, "プレス後の置き場"),
+          ("JP1", "i:A:LF-PC:", 2, 5000, 1, "i:A:LF-HOOP:", "打抜き後の置き場。フープ1本で約5000個"),
+          ("JP1", "i:A:FG-111Y:", 1, 120, 120, "i:A:MID-111:", None)]
+
+
+async def seed_kanban_master(db: Database, user: str = SEED) -> int:
+    """かんばんの権限（M_ROLE_KENGEN）とアラート条件を入れる。コードで引き、無いもの・登録済みのものは飛ばす。
+    サンプルの投入と、かんばんの表が無かった版の DB を移行するとき（migrate.UPGRADES）に使う。かんばんの設定は入れない
+    （サンプルは _demo_kanban で入れる）。入れた行数を返す。"""
+    n = 0
+    for role_cd, kg in KANBAN_KENGEN:
+        r = await one(db, "SELECT role_id FROM M_ROLE WHERE role_cd = $1 AND sakujo_flg = 0", [role_cd])
+        if not r or await one(db, "SELECT 1 AS x FROM M_ROLE_KENGEN WHERE role_id = $1 AND kinou_cd = 'KANBAN' "
+                                  "AND sakujo_flg = 0", [r["role_id"]]):
+            continue
+        await insert(db, "M_ROLE_KENGEN", {"role_id": r["role_id"], "kinou_cd": "KANBAN", "kengen_kbn": kg}, user, SEED)
+        n += 1
+    for hj, cd, kbn, jouken, saki in KANBAN_ALERT:
         h = await one(db, "SELECT houjin_id FROM M_HOUJIN WHERE houjin_cd = $1 AND sakujo_flg = 0", [hj])
         if not h or await one(db, "SELECT 1 AS x FROM M_ALERT_RULE WHERE alert_rule_cd = $1 AND sakujo_flg = 0", [cd]):
             continue
@@ -761,6 +794,7 @@ async def _history(db: Database, I: _Ids) -> None:
     await at(jst(27, 8))
     await genpinhyo.hakkou(db, "nakamura", seihin_bop_id=I["bop:LF-PC:v1"], hinmoku_id=I["i:A:LF-HOOP:"], suuryou=3,
                            kyoten_cd="JP1", genpinhyo_no="JP1-0004790901")
+    await _demo_kanban(db, I, at)
     # 画面設計の通しの例に合わせ、次に採番する番号を JP1-0004821803 にしておく（1804〜1806 が選別の産出になる）
     await _set_tsugi(db, I, "JP1", 4821803)
 
@@ -774,6 +808,7 @@ async def _demo_hikitsugi(db: Database, I: _Ids, at, step, MO: dict) -> None:
     - 4790913：A を終えて 111Y に引き継ぎ、溶接・梱包まで終えた（溶接で 111Y の現品票ができる）
     - 4790914：発行しただけ（プレスの開始待ち）
     4790911 は製造指示 A（200）で発行する（A を終えて在庫になるので指示は完了。DESIGN_NOTES 168）。
+    4790912 は引継ぎで製造指示 G（111X 150）を選ぶ（引継ぎの着手分の例。DESIGN_NOTES 191）。
     """
     from genpin.services import genpinhyo, koutei_jisseki as kj
     mae = (await one(db, "SELECT tsugi_no FROM M_SAIBAN_HANI WHERE saiban_hani_id = $1", [I["sh:JP1"]]))["tsugi_no"]
@@ -795,8 +830,20 @@ async def _demo_hikitsugi(db: Database, I: _Ids, at, step, MO: dict) -> None:
             y = next(x["genpinhyo_no"] for x in r["lots"] if x["shutsuryoku_kbn"] == "GOOD")
             await step(y, "JP1", "S1003", jst(23, 17, 30), jst(23, 18, 30), ryouhin=118, sagyouku="SM1")
     await at(jst(25, 9))
-    await kj.hikitsugi(db, "nakamura", "JP1-0004790912", I["bop:FG-111X:v1"])
+    await kj.hikitsugi(db, "nakamura", "JP1-0004790912", I["bop:FG-111X:v1"], seizou_shiji_no=MO["G"])
     await _set_tsugi(db, I, "JP1", mae)
+
+
+async def _demo_kanban(db: Database, I: _Ids, at) -> None:
+    """かんばんのサンプル（DESIGN_NOTES 191）。JP1 の中間品・製品に3枚の設定を入れる（数え方は毎回ロットから）。
+      中間品111（5枚・100個）：仕掛 4790914、在庫 4790911（200）＝2枚 → 補充待ち 2／
+      リードフレーム個片（2枚・5000個。フープ1本で発行）：仕掛 4790901、在庫なし → 在庫切れ・補充待ち 1／
+      製品111Y（1枚・120個。中間品111を120個で発行）：在庫 118 ＝1枚 → 満杯"""
+    from genpin.services import kanban
+    await at(jst(27, 8, 10))
+    for kyoten, item, mai, shuuyou, hq, hh, bikou in KANBAN:
+        await kanban.touroku(db, "nakamura", kyoten_cd=kyoten, hinmoku_id=I[item], maisuu=mai, shuuyou_suu=shuuyou,
+                             hakkou_suuryou=hq, hakkou_hinmoku_id=I[hh] if hh else None, bikou=bikou)
 
 
 async def _demo_seizou_shiji(db: Database, I: _Ids, at) -> dict[str, str]:
@@ -805,7 +852,8 @@ async def _demo_seizou_shiji(db: Database, I: _Ids, at) -> dict[str, str]:
       B SEMI-2040 v2（500。急ぎ。1802 を発行＝仕掛中）／
       C SEMI-2040 v2（1000。1808・1814 を発行＝一部発行）／
       D FG-7310-A v3（360。11/26 納期。1817 を発行＝納期遅れ）／
-      E SEMI-2040 v2（300。急ぎ。12/3 納期で未発行＝発行遅れ）
+      E SEMI-2040 v2（300。急ぎ。12/3 納期で未発行＝着手遅れ）／
+      G 製品111X（150。中間品111 を引き継いで充てる。4790912 を引継ぎで充当＝着手済。DESIGN_NOTES 191）
     受注 J7 から作る指示（F）は _demo_seizou_juchu で作る。"""
     from genpin.services import seizou_shiji
     await at(jst(22, 9))
@@ -815,7 +863,8 @@ async def _demo_seizou_shiji(db: Database, I: _Ids, at) -> dict[str, str]:
             ("B", "bop:SEMI-2040:v2", "i:A:SEMI-2030:", 500, "2026-12-25", "HIGH", "PO-26-11-0120"),
             ("C", "bop:SEMI-2040:v2", "i:A:SEMI-2030:", 1000, "2027-01-15", "NORMAL", None),
             ("D", "bop:FG-7310-A:v3", "i:A:SEMI-2030:", 360, "2026-11-26", "NORMAL", None),
-            ("E", "bop:SEMI-2040:v2", "i:A:SEMI-2030:", 300, "2026-12-03", "HIGH", None)]:
+            ("E", "bop:SEMI-2040:v2", "i:A:SEMI-2030:", 300, "2026-12-03", "HIGH", None),
+            ("G", "bop:FG-111X:v1", "i:A:MID-111:", 150, "2026-12-10", "NORMAL", None)]:
         r = await seizou_shiji.touroku(db, "nakamura", seihin_bop_id=I[bop], hinmoku_id=I[item], suuryou=qty, nouki_bi=nouki,
                                        kyoten_cd="JP1", yuusendo=yuusendo, gaibu_shiji_no=gaibu)
         out[key] = r["seizou_shiji_no"]

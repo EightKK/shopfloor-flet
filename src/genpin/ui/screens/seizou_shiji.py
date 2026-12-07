@@ -1,10 +1,12 @@
 """製造指示（Web 画面）：製造指示の一覧・登録・詳細（変更・打切り・取消、紐づいたロットと工程別の仕掛）（DESIGN_NOTES 161〜）。
 
 一覧：優先度（急ぎ→通常→低）、納期の早い順。絞り込みは製造拠点・状態（既定は未完了）・警告のみ。行を押すと詳細（標準・SmartHR風・
-  SmartCraft風は全幅のページ、SAP Fiori風は一覧と詳細の2列）。進み具合・警告（納期遅れ・遅れ見込み・発行遅れ）はロットから毎回数える。
+  SmartCraft風は全幅のページ、SAP Fiori風は一覧と詳細の2列）。進み具合・警告（納期遅れ・遅れ見込み・着手遅れ）はロットから毎回数える。
+  着手＝発行と引継ぎで充てた数量（製造指示充当。DESIGN_NOTES 182・184）。
 登録：製品BOP・発行する品目・製造拠点・数量・納期・優先度。受注の画面の「製造指示を作る」から開くと（juchu・gyou）受注明細に紐づけ、
   品目・数量（不足の目安）・納期を初期値に入れる。
-詳細の「現品票を発行」で現品票発行の画面をこの指示を選んだ状態で開く（shiji）。
+詳細の「現品票を発行」で現品票発行の画面をこの指示を選んだ状態で開く（shiji）。詳細の「引き継げる在庫」の「引き継ぐ」で、
+  工程実績入力をそのロットとこの指示を選んだ状態で開く（no・shiji。DESIGN_NOTES 183）。
 参照は製造指示の参照（kengen.SEIZOU_SHIJI_SANSHOU）。登録・変更・打切り・取消は製造指示の登録（SEIZOU_SHIJI_TOUROKU）のときだけ出す。
 """
 from __future__ import annotations
@@ -29,7 +31,7 @@ FIORI_SURFACE = True   # SAP Fiori風では自分で面を持つ（C.fiori_page�
 KENGEN = kengen.SEIZOU_SHIJI_SANSHOU
 
 JOUTAI = [("OPEN", "未完了"), ("DONE", "完了"), ("CLOSED", "打切り"), ("CANCELLED", "取消")]
-KEIKOKU_MEI = {"SEIZOU_NOUKI_OKURE": "納期遅れ", "SEIZOU_OKURE_MIKOMI": "遅れ見込み", "SEIZOU_HAKKOU_OKURE": "発行遅れ"}
+KEIKOKU_MEI = {"SEIZOU_NOUKI_OKURE": "納期遅れ", "SEIZOU_OKURE_MIKOMI": "遅れ見込み", "SEIZOU_HAKKOU_OKURE": "着手遅れ"}
 SHINCHOKU_KIND = {"KANRYOU": "ok", "MI_HAKKOU": "neutral", "UCHIKIRI": "neutral", "TORIKESHI": "neutral"}
 YUUSENDO = [("HIGH", "急ぎ"), ("NORMAL", "通常"), ("LOW", "低")]
 BUTSURI = {"WIP": "仕掛中", "TRANSIT": "輸送中", "STOCK": "在庫"}
@@ -63,6 +65,18 @@ def keikoku_badges(keikoku: list) -> list[ft.Control]:
 
 def shinchoku_badge(code: str) -> ft.Control:
     return C.badge(label("SEIZOU_SHINCHOKU", code), SHINCHOKU_KIND.get(code, "primary"))
+
+
+def lot_badges(x: dict) -> list[ft.Control]:
+    """ロットの充て方の小札：発行・引継ぎ（この指示に充てた）、引継ぎ済（次の製品へ引き継いで指示から外れた）。"""
+    out = []
+    if x.get("juutou_kbn") == "HAKKOU":
+        out.append(C.badge("発行", "primary"))
+    elif x.get("juutou_kbn") == "HIKITSUGI":
+        out.append(C.badge("引継ぎ", "primary"))
+    if not x.get("genzai", True):
+        out.append(C.badge("引継ぎ済", "neutral"))
+    return out
 
 
 def yuusendo_badge(kbn: str | None) -> list[ft.Control]:
@@ -187,6 +201,9 @@ class SeizouShiji:
     def to_hakkou(self):
         self.ctx.navigate("/genpinhyo-hakkou", shiji=self.sel)
 
+    def to_hikitsugi(self, genpinhyo_no: str):
+        self.ctx.navigate("/koutei-jisseki", no=genpinhyo_no, shiji=self.sel)
+
     def to_juchu(self):
         self.ctx.navigate("/juchu", no=self.d["juchu_no"])
 
@@ -254,7 +271,8 @@ class SeizouShiji:
             return (r, f"{d['seizou_shiji_no']} を直しました")
 
         self._dialog("製造指示を直す", [
-            C.txt(f"{d['seizou_shiji_no']}　{_hin(d)}　発行済 {C.fmt_qty(d['hakkou_suu'])} {d['tani']}", T.FS_SUB, color=T.SUB),
+            C.txt(f"{d['seizou_shiji_no']}　{_hin(d)}　発行・引継ぎ {C.fmt_qty(d['chakushu_suu'])} {d['tani']}", T.FS_SUB,
+                  color=T.SUB),
             ft.Row([C.label_value("指示数量", ft.Row([C.text_input(v["q"], hint="数量", width=150, keyboard=ft.KeyboardType.NUMBER,
                                                                    key="hk_suuryou", on_change=lambda s: v.__setitem__("q", s)),
                                                       C.txt(d["tani"], T.FS_SUB, color=T.SUB)], spacing=6, tight=True)),
@@ -275,7 +293,7 @@ class SeizouShiji:
             return (r, f"{d['seizou_shiji_no']} を打ち切りました")
 
         self._dialog("打切り", [
-            C.txt(f"未発行 {C.fmt_qty(d['mi_hakkou_suu'])} {d['tani']} を発行しないで終えます。紐づいたロットはそのまま作れます。",
+            C.txt(f"未着手 {C.fmt_qty(d['mi_chakushu_suu'])} {d['tani']} に着手しないで終えます。紐づいたロットはそのまま作れます。",
                   T.FS_BODY),
             C.label_value("理由", C.text_input("", hint="例：受注の取消", width=480, key="uk_riyuu",
                                              on_change=lambda s: v.__setitem__("r", s)))], "打ち切る", run)
@@ -421,7 +439,8 @@ class SeizouShiji:
         if compact:
             cols = [("製造指示・品目", 1), ("納期", 100)]
         else:
-            cols = [("製造指示・品目", 5), ("納期", 104), ("発行 / 指示", 150, "right"), ("", 1), ("進み具合", 104), ("警告", 3)]
+            cols = [("製造指示・品目", 5), ("納期", 104), ("発行・引継ぎ / 指示", 170, "right"), ("", 1), ("進み具合", 104),
+                    ("警告", 3)]
         t = C.SelTable(cols, self.open, key="sl")
         rows = []
         for r in self.rows:
@@ -436,9 +455,9 @@ class SeizouShiji:
             nouki = C.txt(r["nouki_bi"], T.FS_SUB, bold=okure, color=T.ORANGE if okure else T.TEXT)
             row: list = [ft.Column(first, spacing=2, tight=True), nouki]
             if not compact:
-                row += [ft.Column([C.txt(f"{C.fmt_qty(r['hakkou_suu'])} / {C.fmt_qty(r['shiji_suuryou'])} {r['tani']}", T.FS_SUB,
+                row += [ft.Column([C.txt(f"{C.fmt_qty(r['chakushu_suu'])} / {C.fmt_qty(r['shiji_suuryou'])} {r['tani']}", T.FS_SUB,
                                          bold=True),
-                                   C.txt(f"未発行 {C.fmt_qty(r['mi_hakkou_suu'])}" if r["mi_hakkou_suu"] > 0 else
+                                   C.txt(f"未着手 {C.fmt_qty(r['mi_chakushu_suu'])}" if r["mi_chakushu_suu"] > 0 else
                                          f"仕掛 {r['mikanryou_lot_suu']} ロット", T.FS_SMALL, color=T.SUB)],
                                   spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.END),
                         "", shinchoku_badge(r["shinchoku"]),
@@ -461,7 +480,7 @@ class SeizouShiji:
     def header_actions(self) -> list[ft.Control]:
         d = self.d
         acts: list[ft.Control] = []
-        if d["joutai_kbn"] == "OPEN" and d["mi_hakkou_suu"] > 0 and self.can("/genpinhyo-hakkou"):
+        if d["joutai_kbn"] == "OPEN" and d["mi_chakushu_suu"] > 0 and self.can("/genpinhyo-hakkou"):
             acts.append(C.primary_button("現品票を発行", self.to_hakkou, icon=ft.Icons.QR_CODE_2, height=T.BTN_H, width=220,
                                          key="btn_to_hakkou"))
         if not self.touroku or d["hozon_joutai_kbn"] in ("CLOSED", "CANCELLED"):
@@ -478,8 +497,9 @@ class SeizouShiji:
         a = [("製品BOP", f"{_hin(d, 'bop_')} 版{d['bop_han']}"), ("発行する品目", f"{_hin(d)}　{d['hinmoku_mei']}"),
              ("製造拠点", f"{d['kyoten_cd']} {d['kyoten_mei']}"), ("納期", d["nouki_bi"]),
              ("指示数量", f"{C.fmt_qty(d['shiji_suuryou'])} {d['tani']}"),
-             ("発行済", f"{C.fmt_qty(d['hakkou_suu'])} {d['tani']}"),
-             ("未発行", f"{C.fmt_qty(d['mi_hakkou_suu'])} {d['tani']}"),
+             ("発行・引継ぎ", f"{C.fmt_qty(d['chakushu_suu'])} {d['tani']}"
+                         + (f"（引継ぎ {C.fmt_qty(d['hikitsugi_suu'])}）" if d["hikitsugi_suu"] > 0 else "")),
+             ("未着手", f"{C.fmt_qty(d['mi_chakushu_suu'])} {d['tani']}"),
              ("優先度", label("YUUSENDO_KBN", d["yuusendo_kbn"]))]
         if d["chakushu_kigen"]:
             a.append(("着手期限", d["chakushu_kigen"]))
@@ -520,8 +540,8 @@ class SeizouShiji:
         rows = []
         for x in self.d["lots"]:
             no = ft.Row([C.txt(x["genpinhyo_no"], T.FS_SUB, bold=True, no_wrap=True,
-                               color=T.TEXT if x["suuryou"] > 0 else T.FAINT)]
-                        + ([C.badge("発行", "primary")] if x["hakkou"] else []), spacing=6, tight=True)
+                               color=T.TEXT if x["suuryou"] > 0 and x["genzai"] else T.FAINT)]
+                        + lot_badges(x), spacing=6, tight=True)
             st = BUTSURI.get(x["butsuri_joutai_kbn"], x["butsuri_joutai_kbn"]) if x["suuryou"] > 0 else "数量なし"
             if x["horyuu_flg"]:
                 st += "・保留"
@@ -537,12 +557,37 @@ class SeizouShiji:
                 rows.append([no, C.txt(_hin(x), T.FS_SUB, max_lines=1), q, "",
                              C.txt(st, T.FS_SUB, color=T.PRIMARY_DARK if x["mikanryou"] else T.TEXT, bold=x["mikanryou"]),
                              C.txt(kou, T.FS_SUB, max_lines=1)])
-        t.set_rows(rows, empty_text="紐づいたロットはありません（現品票の発行で紐づきます）")
+        t.set_rows(rows, empty_text="紐づいたロットはありません（現品票の発行・引継ぎで紐づきます）")
+        return t.control
+
+    def hikitsugi_ok(self) -> bool:
+        d = self.d
+        return bool(d["hikitsugi_lots"]) and d["joutai_kbn"] == "OPEN" and self.can("/koutei-jisseki")
+
+    def hikitsugi_table(self) -> ft.Control:
+        """引き継げる在庫：この指示の残りに充てられる、次の製品が未定の中間品の在庫。「引き継ぐ」で工程実績入力へ。"""
+        t = C.Table([("現品票・品目", 5), ("数量", 3, "right"), ("", 1), ("", 150)], scroll=False)
+        rows = []
+        for x in self.d["hikitsugi_lots"]:
+            ok = x["tariru"] and not x["erabenai"]
+            st = "保留" if x["horyuu_flg"] else ("不合格" if x["hinshitsu_joutai_kbn"] == "FAIL" else
+                                                ("" if x["tariru"] else "未着手を超える"))
+            rows.append([ft.Column([C.txt(x["genpinhyo_no"], T.FS_SUB, bold=True, no_wrap=True),
+                                    C.txt(f"{_hin(x)}　{x['hinmoku_mei']}", T.FS_SMALL, color=T.SUB, max_lines=1)],
+                                   spacing=0, tight=True),
+                         ft.Column([C.txt(f"{C.fmt_qty(x['suuryou'])} {x['tani']}", T.FS_SUB)]
+                                   + ([C.txt(st, T.FS_SMALL, color=T.ORANGE)] if st else []),
+                                   spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.END), "",
+                         C.button("引き継ぐ", (lambda no=x["genpinhyo_no"]: self.to_hikitsugi(no)), kind="primary" if ok else "outline",
+                                  width=140, height=44, disabled=not ok, key=f"btn_hikitsugi_{x['genpinhyo_no']}")])
+        t.set_rows(rows, empty_text="引き継げる在庫はありません")
         return t.control
 
     def next_hint(self) -> ft.Control:
         d = self.d
-        if d["joutai_kbn"] == "OPEN" and d["mi_hakkou_suu"] > 0:
+        if d["joutai_kbn"] == "OPEN" and d["mi_chakushu_suu"] > 0 and self.hikitsugi_ok():
+            return C.next_step("在庫の中間品を「引き継ぐ」か、「現品票を発行」で残りに充てます")
+        if d["joutai_kbn"] == "OPEN" and d["mi_chakushu_suu"] > 0:
             return C.next_step("「現品票を発行」で残りの数量の現品票を発行します")
         if d["joutai_kbn"] == "OPEN":
             return C.next_step("工程の実績が進むと、仕掛がなくなったところで完了になります")
@@ -562,8 +607,10 @@ class SeizouShiji:
             ctrls.append(ft.Row([C.button(f"受注 {d['juchu_no']} を開く", self.to_juchu, kind="text", icon=ft.Icons.RECEIPT_LONG_OUTLINED,
                                           key="btn_to_juchu")]))
         ctrls += self.keikoku_panel() + self.status() + [self.next_hint()]
-        ctrls += [C.section_title("進み具合", size=T.FS_H2 - 2), C.txt(_uchiwake(d), T.FS_SUB),
-                  C.section_title("工程別の仕掛", size=T.FS_H2 - 2), self.koutei_table(),
+        ctrls += [C.section_title("進み具合", size=T.FS_H2 - 2), C.txt(_uchiwake(d), T.FS_SUB)]
+        if self.hikitsugi_ok():
+            ctrls += [C.section_title(f"引き継げる在庫（{len(d['hikitsugi_lots'])}）", size=T.FS_H2 - 2), self.hikitsugi_table()]
+        ctrls += [C.section_title("工程別の仕掛", size=T.FS_H2 - 2), self.koutei_table(),
                   C.section_title(f"ロット（{len(d['lots'])}）", size=T.FS_H2 - 2), self.lot_table(), ft.Container(height=8)]
         return ft.Column(ctrls, spacing=12, scroll=ft.ScrollMode.AUTO, expand=True)
 
@@ -643,6 +690,8 @@ class SeizouShiji:
         sections = [C.obj_section("進み具合", [C.txt(_uchiwake(d), T.FS_SUB)]),
                     C.obj_section("工程別の仕掛", self.koutei_table(), count=len(d["koutei_betsu"])),
                     C.obj_section("ロット", self.lot_table(), count=len(d["lots"]))]
+        if self.hikitsugi_ok():
+            sections.insert(1, C.obj_section("引き継げる在庫", self.hikitsugi_table(), count=len(d["hikitsugi_lots"])))
         if d["juchu_no"] and self.can("/juchu"):
             sections.insert(0, ft.Row([C.button(f"受注 {d['juchu_no']} を開く", self.to_juchu, kind="text",
                                                 icon=ft.Icons.RECEIPT_LONG_OUTLINED, key="btn_to_juchu")]))

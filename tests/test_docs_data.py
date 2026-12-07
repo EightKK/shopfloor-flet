@@ -10,7 +10,7 @@ TBL = {t["phys"]: t for t in tables.TABLES}
 
 def test_table_count_matches_schema():
     sql = (ROOT / "src/genpin/schema/schema.sql").read_text(encoding="utf-8")
-    assert tables.TABLE_COUNT == len(re.findall(r"^CREATE TABLE ", sql, re.M)) == 72
+    assert tables.TABLE_COUNT == len(re.findall(r"^CREATE TABLE ", sql, re.M)) == 74   # 製造指示充当・かんばん設定を足した（DESIGN_NOTES 182・186）
     assert tables.VIEW_COUNT == len(re.findall(r"^CREATE VIEW ", sql, re.M)) == 2
 
 

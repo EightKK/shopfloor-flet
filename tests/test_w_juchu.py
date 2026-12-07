@@ -464,6 +464,12 @@ async def test_upgrade_adds_juchu(db):
     before = (await db.query(sql, [arr]), await db.query(ck, [arr]), await db.query(ix, [arr]))
     codes = await db.query("SELECT code_shubetsu, code FROM M_CODE WHERE code_shubetsu LIKE '%JUCHU%' "
                            "OR code_shubetsu = 'M_ALERT_RULE.TAISHOU_KBN' ORDER BY 1, 2")
+    # 製造指示の無い版には、後から足した製造指示充当・引継ぎ前の製造指示・かんばんも無い（DESIGN_NOTES 182・186）
+    await db.exec_script("""DROP TABLE T_SEIZOU_SHIJI_JUUTOU; DROP TABLE M_KANBAN; ALTER TABLE T_LOT DROP COLUMN MAE_SEIZOU_SHIJI_ID;
+                            DELETE FROM M_ALERT_RULE WHERE taishou_kbn = 'KANBAN_KIRE';
+                            DELETE FROM M_ROLE_KENGEN WHERE kinou_cd = 'KANBAN';
+                            DELETE FROM M_CODE WHERE code_shubetsu = 'T_SEIZOU_SHIJI_JUUTOU.JUUTOU_KBN'
+                               OR (code_shubetsu = 'M_ALERT_RULE.TAISHOU_KBN' AND code = 'KANBAN_KIRE');""")
     # 受注の表が無い版には製造指示（受注明細を参照する）も無い
     await db.exec_script("""ALTER TABLE T_LOT DROP COLUMN SEIZOU_SHIJI_ID; DROP TABLE T_SEIZOU_SHIJI;
                             DELETE FROM M_ALERT_RULE WHERE taishou_kbn = 'SEIZOU_OKURE';

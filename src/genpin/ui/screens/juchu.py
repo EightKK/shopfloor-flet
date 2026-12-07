@@ -856,14 +856,14 @@ class Juchu:
         ctrls: list[ft.Control] = [ft.Row([C.txt("製造指示", T.FS_SUB, color=T.SUB, bold=True, expand=True), *acts],
                                           vertical_alignment=ft.CrossAxisAlignment.CENTER)]
         if shiji:
-            t = C.Table([("製造指示", 4), ("進み具合", 104), ("発行 / 指示", 3, "right"), ("", 8), ("納期", 100)],
+            t = C.Table([("製造指示", 4), ("進み具合", 104), ("発行・引継ぎ / 指示", 4, "right"), ("", 8), ("納期", 100)],
                         on_row_click=(lambda no: self.ctx.navigate("/seizou-shiji", no=no)) if can_open else None,
                         scroll=False)
             t.set_rows([[C.txt(s["seizou_shiji_no"], T.FS_SUB, bold=True, no_wrap=True),
                          C.badge(label("SEIZOU_SHINCHOKU", s["shinchoku"]),
                                  {"KANRYOU": "ok", "MI_HAKKOU": "neutral", "UCHIKIRI": "neutral", "TORIKESHI": "neutral"}
                                  .get(s["shinchoku"], "primary")),
-                         C.txt(f"{C.fmt_qty(s['hakkou_suu'])} / {C.fmt_qty(s['shiji_suuryou'])} {s['tani']}", T.FS_SUB), "",
+                         C.txt(f"{C.fmt_qty(s['chakushu_suu'])} / {C.fmt_qty(s['shiji_suuryou'])} {s['tani']}", T.FS_SUB), "",
                          C.txt(s["nouki_bi"], T.FS_SUB)] for s in shiji], [s["seizou_shiji_no"] for s in shiji])
             ctrls.append(t.control)
         return ctrls

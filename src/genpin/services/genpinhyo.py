@@ -26,7 +26,7 @@ async def saiban(db: Database, user: str, kyoten_cd: str) -> dict:
 
 async def hakkou(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int, suuryou, kyoten_cd: str | None = None,
                  gaibu_shiji_no: str | None = None, genpinhyo_no: str | None = None, youto: str = "NORMAL",
-                 seizou_shiji_no: str | None = None) -> dict:
+                 seizou_shiji_no: str | None = None, kanban_id: int | None = None) -> dict:
     """現品票を発行して仕掛を始める（仕掛開始）。
 
     引数:
@@ -37,19 +37,25 @@ async def hakkou(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int
         gaibu_shiji_no… 外部指示番号（参照のみ。検証・集計に使わない）
         genpinhyo_no  … 事前印刷のラベル番号を使うとき（拠点の範囲内で未使用であること）
         youto         … 用途 NORMAL/SAMPLE/EVAL
-        seizou_shiji_no … 製造指示（任意）。未完了で、製品BOP・品目・発行拠点が指示と同じで、発行済＋この数量が指示数量以下で
-                          あること。ロットを指示に紐づけ、指示の完了を見直す（DESIGN_NOTES 162・164）
+        seizou_shiji_no … 製造指示（任意）。未完了で、製品BOP・品目・発行拠点が指示と同じで、着手分＋この数量が指示数量以下で
+                          あること（着手分＝発行・引継ぎ）。ロットを指示に紐づけ、充当（発行）を記録し、指示の完了を見直す
+                          （DESIGN_NOTES 162・164・182）
+        kanban_id     … かんばん（任意。製造指示と同時には指定できない）。製品BOP（今日使う版）・品目・発行拠点・数量が設定どおりで、
+                          同じトランザクションで数え直した補充待ちが 1 以上であること（DESIGN_NOTES 188）
     記録: T_LOT（仕掛中・未判定・最初のステップの待ち。製造指示）、T_GENPINHYO_HAKKOU_RIREKI（仕掛開始）、
-          T_LOT_UKEHARAI（産出＋、発生元＝現品票発行）、T_LOT_KOUTEI_RIREKI（到着）
+          T_LOT_UKEHARAI（産出＋、発生元＝現品票発行）、T_LOT_KOUTEI_RIREKI（到着）、T_SEIZOU_SHIJI_JUUTOU（製造指示のとき）
     戻り値: {'lot': lot_summary, 'genpinhyo_no', 'koutei': {'step_no','koutei_mei','jisshi_kyoten_cd','jisshi_kyoten_mei'},
-             'genpinhyo_hakkou_rireki_id', 'seizou_shiji_no'}
+             'genpinhyo_hakkou_rireki_id', 'seizou_shiji_no', 'kanban_id'}
     例外: BOP_MI_SHOUNIN, BOP_HINMOKU_CHIGAI, SAIBAN_HANI_NASHI, GENPINHYO_NO_FUSEI,
-          SEIZOU_SHIJI_JOUTAI, SEIZOU_SHIJI_FUICCHI, SEIZOU_SHIJI_CHOUKA（製造指示を指定したとき）
+          SEIZOU_SHIJI_JOUTAI, SEIZOU_SHIJI_FUICCHI, SEIZOU_SHIJI_CHOUKA（製造指示を指定したとき）、
+          KANBAN_SHIJI_DOUJI, KANBAN_FUICCHI, KANBAN_HOJUU_NASHI, KANBAN_BOP_NASHI, KANBAN_HAKKOU_HINMOKU（かんばんを指定したとき）
     """
-    from . import seizou_shiji   # 循環 import を避ける
+    from . import kanban, seizou_shiji   # 循環 import を避ける
     q = D(suuryou)
     if q <= 0:
         raise GyoumuError("SUURYOU_FUSEI", suuryou=suuryou)
+    if seizou_shiji_no and kanban_id:
+        raise GyoumuError("KANBAN_SHIJI_DOUJI")
     async with db.transaction():
         bop = await one(db, """SELECT b.*, i.itm_cd FROM M_SEIHIN_BOP b JOIN M_HINMOKU i ON i.hinmoku_id = b.hinmoku_id
                                 WHERE b.seihin_bop_id = $1 AND b.sakujo_flg = 0""", [seihin_bop_id])
@@ -72,6 +78,9 @@ async def hakkou(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int
         if seizou_shiji_no:
             shiji = await seizou_shiji.hakkou_kenshou(db, seizou_shiji_no, seihin_bop_id=seihin_bop_id, hinmoku_id=hinmoku_id,
                                                       kyoten_id=k["kyoten_id"], suuryou=q)
+        if kanban_id:
+            await kanban.hakkou_kenshou(db, kanban_id, seihin_bop_id=seihin_bop_id, hinmoku_id=hinmoku_id,
+                                        kyoten_id=k["kyoten_id"], suuryou=q)
         now = utcnow()
         lot = await create_lot(db, user, SHORI_HAKKOU, houjin_id=bop["houjin_id"], hinmoku_id=hinmoku_id, suuryou=q,
                                tani=item["kijun_tani"], kyoten=k, hakkou_kbn="START", butsuri="WIP",
@@ -84,8 +93,10 @@ async def hakkou(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int
         await add_rireki(db, user, SHORI_HAKKOU, lot=lot, usage_id=usage, step_id=step, jishou="ARRIVE",
                          kyoten_id=k["kyoten_id"], now=now)
         if shiji:
+            await seizou_shiji.juutou(db, user, SHORI_HAKKOU, shiji=shiji, lot=lot, kbn="HAKKOU", suuryou=q, now=now)
             await seizou_shiji.joutai_minaoshi(db, user, seizou_shiji_ids=[shiji["seizou_shiji_id"]])
     return {"lot": lot_summary(lot), "genpinhyo_no": lot["genpinhyo_no"], "seizou_shiji_no": seizou_shiji_no or None,
+            "kanban_id": int(kanban_id) if kanban_id else None,
             "genpinhyo_hakkou_rireki_id": lot["genpinhyo_hakkou_rireki_id"],
             "koutei": {"step_no": si["step_no"], "koutei_mei": si["koutei_mei"],
                        "jisshi_kyoten_cd": si["jisshi_kyoten_cd"], "jisshi_kyoten_mei": si["jisshi_kyoten_mei"]}}

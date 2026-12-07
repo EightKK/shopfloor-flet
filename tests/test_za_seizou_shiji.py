@@ -1,5 +1,6 @@
 """(za) 製造指示：登録・変更・取消・打切り、現品票発行の上限と確かめ、ロットの受け継ぎ、進み具合、完了の自動の付け外し、
-3つの警告（納期遅れ・遅れ見込み・発行遅れ）、作業リストの並び、アラート、受注から作る、移行（DESIGN_NOTES 161〜168）。"""
+3つの警告（納期遅れ・遅れ見込み・着手遅れ）、作業リストの並び、アラート、受注から作る、移行（DESIGN_NOTES 161〜168）。
+着手分（発行・引継ぎ）への読み替え（DESIGN_NOTES 184）に合わせて、未発行は mi_chakushu_suu で見る。"""
 from datetime import date
 from decimal import Decimal as D
 
@@ -12,6 +13,7 @@ from conftest import assert_balances, jst, lot
 
 A, B, C, DD, E = (f"MO-JP1-261122-000{i}" for i in range(1, 6))
 F = "MO-JP1-261126-0001"
+G = "MO-JP1-261122-0006"   # 製品111X。4790912 を引継ぎで充てた（DESIGN_NOTES 191）
 J7 = "SO-JP1-261126-0003"
 
 
@@ -53,23 +55,23 @@ async def test_seed_seizou_shiji(db):
     set_clock(jst(27, 12))
     by = {r["seizou_shiji_no"]: r for r in await ss.ichiran(db, joutai_kbn=None)}
     assert {k: v["shinchoku"] for k, v in by.items()} == {
-        A: "KANRYOU", B: "SHIKAKARI", C: "ICHIBU", DD: "SHIKAKARI", E: "MI_HAKKOU", F: "MI_HAKKOU"}
+        A: "KANRYOU", B: "SHIKAKARI", C: "ICHIBU", DD: "SHIKAKARI", E: "MI_HAKKOU", F: "MI_HAKKOU", G: "SHIKAKARI"}
     assert {k: _codes(v) for k, v in by.items()} == {
-        A: [], B: [], C: [], DD: ["SEIZOU_NOUKI_OKURE"], E: ["SEIZOU_HAKKOU_OKURE"], F: []}
+        A: [], B: [], C: [], DD: ["SEIZOU_NOUKI_OKURE"], E: ["SEIZOU_HAKKOU_OKURE"], F: [], G: []}
     c = by[C]
-    assert (c["hakkou_suu"], c["mi_hakkou_suu"], c["mikanryou_lot_suu"]) == (D(770), D(230), 2)
+    assert (c["hakkou_suu"], c["mi_chakushu_suu"], c["mikanryou_lot_suu"]) == (D(770), D(230), 2)
     assert c["uchiwake"]["SHIKAKARI"] == {"lot_suu": 2, "suuryou": [{"suuryou": D(770), "tani": "個"}]}
-    assert by[A]["uchiwake"]["ZAIKO"]["lot_suu"] == 1 and by[A]["mi_hakkou_suu"] == 0
+    assert by[A]["uchiwake"]["ZAIKO"]["lot_suu"] == 1 and by[A]["mi_chakushu_suu"] == 0
     assert (by[F]["juchu_no"], by[F]["gyou_no"]) == (J7, 1)
     assert (by[B]["yuusendo_kbn"], by[B]["gaibu_shiji_no"]) == ("HIGH", "PO-26-11-0120")
     # 既定は未完了だけ。並びは優先度 → 納期 → 番号
-    assert [r["seizou_shiji_no"] for r in await ss.ichiran(db)] == [E, B, DD, F, C]
+    assert [r["seizou_shiji_no"] for r in await ss.ichiran(db)] == [E, B, DD, G, F, C]
     assert [r["seizou_shiji_no"] for r in await ss.ichiran(db, joutai_kbn="DONE")] == [A]
     assert [r["seizou_shiji_no"] for r in await ss.ichiran(db, keikoku_nomi=True)] == [E, DD]
     assert [r["seizou_shiji_no"] for r in await ss.hakkou_kouho(db, "JP1")] == [E, F, C]
     assert await ss.hakkou_kouho(db, "JP2") == []
-    assert await ss.mi_hakkou_kensuu(db, houjin_cd="A") == 3
-    assert await ss.mi_hakkou_kensuu(db, houjin_cd="B") == 0
+    assert await ss.mi_chakushu_kensuu(db, houjin_cd="A") == 3
+    assert await ss.mi_chakushu_kensuu(db, houjin_cd="B") == 0
     d = await ss.shousai(db, C)
     assert [(x["genpinhyo_no"], x["suuryou"], x["step_no"], x["hakkou"], x["mikanryou"]) for x in d["lots"]] == [
         ("JP1-0004821808", D(450), 20, True, True), ("JP1-0004821814", D(320), 10, True, True)]
@@ -123,7 +125,7 @@ async def test_touroku_henkou_torikeshi_uchikiri(db):
         await ss.torikeshi(db, "takahashi", C)
     assert e.value.code == "SEIZOU_TORIKESHI_FUKA"
     r = await ss.torikeshi(db, "takahashi", no, riyuu="重複")
-    assert (r["joutai_kbn"], r["shinchoku"], r["kanryou_riyuu"], r["mi_hakkou_suu"], r["keikoku"]) == \
+    assert (r["joutai_kbn"], r["shinchoku"], r["kanryou_riyuu"], r["mi_chakushu_suu"], r["keikoku"]) == \
         ("CANCELLED", "TORIKESHI", "重複", 0, [])
     for f in (ss.torikeshi(db, "takahashi", no), ss.henkou(db, "takahashi", no, suuryou=1),
               ss.uchikiri(db, "takahashi", no, riyuu="x")):
@@ -177,11 +179,11 @@ async def test_hakkou_jougen_to_kenshou(db):
     r1 = await _issue(db, E, 200)
     assert r1["genpinhyo_no"] == "JP1-0004821803" and await _shiji_of(db, "JP1-0004821803") == E
     s = await ss.shousai(db, E)
-    assert (s["shinchoku"], s["hakkou_suu"], s["mi_hakkou_suu"], s["mikanryou_lot_suu"]) == ("ICHIBU", D(200), D(100), 1)
+    assert (s["shinchoku"], s["hakkou_suu"], s["mi_chakushu_suu"], s["mikanryou_lot_suu"]) == ("ICHIBU", D(200), D(100), 1)
     await ng("SEIZOU_SHIJI_CHOUKA", E, 101)
     await _issue(db, E, 100)
     s = await ss.shousai(db, E)
-    assert (s["shinchoku"], s["mi_hakkou_suu"], s["joutai_kbn"]) == ("SHIKAKARI", 0, "OPEN")
+    assert (s["shinchoku"], s["mi_chakushu_suu"], s["joutai_kbn"]) == ("SHIKAKARI", 0, "OPEN")
     assert E not in [x["seizou_shiji_no"] for x in await ss.hakkou_kouho(db, "JP1")]
     await ng("SEIZOU_SHIJI_CHOUKA", E, 1)
     # 指示なしの発行は今までどおり
@@ -240,7 +242,7 @@ async def test_kanryou_jidou_to_modoshi(db):
     set_clock(jst(27, 12))
     assert await _hozon(db, A) == "DONE"
     r = await ss.henkou(db, "takahashi", A, suuryou=250)
-    assert (r["joutai_kbn"], r["shinchoku"], r["mi_hakkou_suu"]) == ("OPEN", "ICHIBU", D(50))
+    assert (r["joutai_kbn"], r["shinchoku"], r["mi_chakushu_suu"]) == ("OPEN", "ICHIBU", D(50))
     assert await _hozon(db, A) == "OPEN"
     r = await ss.henkou(db, "takahashi", A, suuryou=200)
     assert (r["joutai_kbn"], await _hozon(db, A)) == ("DONE", "DONE")
@@ -274,7 +276,7 @@ async def test_keikoku(db):
     by = {r["seizou_shiji_no"]: r for r in await ss.ichiran(db)}
     e = by[E]["keikoku"][0]
     assert (e["code"], e["level"], e["detail"]["seizou_shiji_no"]) == ("SEIZOU_HAKKOU_OKURE", "WARN", E)
-    assert e["detail"]["kigen_bi"] == "2026-11-26" and "300" in e["detail"]["mi_hakkou"]
+    assert e["detail"]["kigen_bi"] == "2026-11-26" and "300" in e["detail"]["mi_chakushu"]
     o = by[DD]["keikoku"][0]
     assert (o["code"], o["detail"]["nouki_bi"], o["detail"]["seizou_shiji_no"]) == ("SEIZOU_NOUKI_OKURE", "2026-11-26", DD)
     # 遅れ見込み：仕掛の仕上がり見込みが納期の後
@@ -311,14 +313,17 @@ async def test_sagyou_list_jun(db):
         return [x["genpinhyo_no"][-4:] for x in (await kj.sagyou_list(db, "JP1"))["chakushu_dekiru"]]
 
     s = (await kj.sagyou_list(db, "JP1"))["chakushu_dekiru"]
-    assert [(x["genpinhyo_no"][-4:], x["seizou_shiji_no"], x["nouki_bi"], x["yuusendo_kbn"], x["nouki_okure"]) for x in s[:3]] == [
-        ("1802", B, "2026-12-25", "HIGH", False), ("1817", DD, "2026-11-26", "NORMAL", True),
-        ("1808", C, "2027-01-15", "NORMAL", False)]
+    # 0901（リードフレーム個片のかんばんが在庫切れ）は急ぎと同じ順位で、納期なしなので急ぎの指示の後（DESIGN_NOTES 189）
+    assert [(x["genpinhyo_no"][-4:], x["seizou_shiji_no"], x["nouki_bi"], x["yuusendo_kbn"], x["nouki_okure"], x["zaiko_kire"])
+            for x in s[:5]] == [
+        ("1802", B, "2026-12-25", "HIGH", False, False), ("0901", None, None, None, False, True),
+        ("1817", DD, "2026-11-26", "NORMAL", True, False), ("0912", G, "2026-12-10", "NORMAL", False, False),
+        ("1808", C, "2027-01-15", "NORMAL", False, False)]
     base = await jun()
-    assert base[:4] == ["1802", "1817", "1808", "1814"] and base[4:] == sorted(base[4:])
+    assert base[:6] == ["1802", "0901", "1817", "0912", "1808", "1814"] and base[6:] == sorted(base[6:])
     await ss.henkou(db, "takahashi", C, yuusendo="HIGH")
     await ss.henkou(db, "takahashi", DD, yuusendo="LOW")
-    assert await jun() == ["1802", "1808", "1814"] + base[4:] + ["1817"]
+    assert await jun() == ["1802", "1808", "1814", "0901", "0912"] + base[6:] + ["1817"]
     assert kj.sagyou_jun({"yuusendo_kbn": None, "nouki_bi": None, "genpinhyo_no": "X"}) == (1, "9999-12-31", "X")
 
 
@@ -330,7 +335,7 @@ async def test_alert_seizou_okure(db):
 
     a = await al()
     assert (a["alert_rule_cd"], a["taishou_mei"], a["kensuu"]) == ("AL-SEIZOU", "製造指示の遅れ", 2)
-    assert a["items"] == [f"{E}　SEMI-2030　納期 2026-12-03　発行遅れ", f"{DD}　SEMI-2030　納期 2026-11-26　納期遅れ"]
+    assert a["items"] == [f"{E}　SEMI-2030　納期 2026-12-03　着手遅れ", f"{DD}　SEMI-2030　納期 2026-11-26　納期遅れ"]
     await ss.uchikiri(db, "takahashi", DD, riyuu="客先の数量変更")
     await ss.henkou(db, "takahashi", E, nouki_bi="2027-03-31")
     assert (await al())["kensuu"] == 0
@@ -389,6 +394,12 @@ async def test_upgrade_adds_seizou_shiji(db):
     before = [await db.query(q) for q in (sql, ck, ix, cd, kg)]
     assert all(before)
     rules = await db.query("SELECT alert_rule_cd, taishou_kbn, tsuuchisaki FROM M_ALERT_RULE WHERE taishou_kbn = 'SEIZOU_OKURE'")
+    # 製造指示の無い版には、後から足した製造指示充当・引継ぎ前の製造指示・かんばんも無い（DESIGN_NOTES 182・186）
+    await db.exec_script("""DROP TABLE T_SEIZOU_SHIJI_JUUTOU; DROP TABLE M_KANBAN; ALTER TABLE T_LOT DROP COLUMN MAE_SEIZOU_SHIJI_ID;
+                            DELETE FROM M_ALERT_RULE WHERE taishou_kbn = 'KANBAN_KIRE';
+                            DELETE FROM M_ROLE_KENGEN WHERE kinou_cd = 'KANBAN';
+                            DELETE FROM M_CODE WHERE code_shubetsu = 'T_SEIZOU_SHIJI_JUUTOU.JUUTOU_KBN'
+                               OR (code_shubetsu = 'M_ALERT_RULE.TAISHOU_KBN' AND code = 'KANBAN_KIRE');""")
     await db.exec_script("""ALTER TABLE T_LOT DROP COLUMN SEIZOU_SHIJI_ID; DROP TABLE T_SEIZOU_SHIJI;
                             DELETE FROM M_ROLE_KENGEN WHERE kinou_cd = 'SEIZOU_SHIJI';
                             DELETE FROM M_ALERT_RULE WHERE taishou_kbn = 'SEIZOU_OKURE';

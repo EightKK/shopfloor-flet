@@ -8,7 +8,8 @@ from conftest import jst
 
 async def test_kengen(db):
     t = await kengen.riyousha_kengen(db, "takahashi")
-    assert t["roles"] == ["OPERATOR"] and t["kengen"] == {"KOUTEI_JISSEKI": "WRITE", "TRACE": "READ", "SEIZOU_SHIJI": "READ"}
+    assert t["roles"] == ["OPERATOR"] and t["kengen"] == {"KOUTEI_JISSEKI": "WRITE", "TRACE": "READ", "SEIZOU_SHIJI": "READ",
+                                                                "KANBAN": "READ"}
     assert kengen.kengen_ari(t, [("KOUTEI_JISSEKI", "WRITE")]) and kengen.kengen_ari(t, [("TRACE", "READ")])
     assert not kengen.kengen_ari(t, [("GENPINHYO", "WRITE")]) and kengen.kengen_ari(t, None)
     n = await kengen.riyousha_kengen(db, "nakamura")          # 作業者＋班長：強い方

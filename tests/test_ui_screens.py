@@ -34,6 +34,10 @@ CASES = [
     # 製造指示（一覧・詳細・受注から作る）と、指示を選んだ状態の現品票発行
     ("/seizou-shiji", {}), ("/seizou-shiji", {"no": "MO-JP1-261122-0003"}), ("/seizou-shiji", {"no": "MO-JP1-261126-0001"}),
     ("/seizou-shiji", {"juchu": "SO-JP1-261126-0003", "gyou": "1"}), ("/genpinhyo-hakkou", {"shiji": "MO-JP1-261122-0005"}),
+    # 引継ぎで指示を選ぶ（引き継げる在庫のある指示・指示を選んだ状態の工程実績入力）とかんばん（一覧・詳細・発行）
+    ("/seizou-shiji", {"no": "MO-JP1-261122-0006"}), ("/koutei-jisseki", {"no": "JP1-0004790911", "shiji": "MO-JP1-261122-0006"}),
+    ("/kanban", {}), ("/kanban", {"no": "1"}), ("/kanban", {"no": "2"}), ("/kanban", {"kyoten": ""}),
+    ("/genpinhyo-hakkou", {"kanban": "1"}),
 ]
 
 

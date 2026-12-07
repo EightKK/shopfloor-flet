@@ -341,15 +341,17 @@ async def sagyou_list(db: Database, kyoten_cd: str, koutei_cds: list[str] | None
     引数: kyoten_cd＝端末の拠点、koutei_cds＝この作業区で扱う工程コード（省略時は拠点の全工程）
     着手できる: 所在＝この拠点、仕掛中、工程状態＝待ち、保留なし、不合格でない、現在ステップの実施拠点＝この拠点、
               法人間移動のステップ（INTERCO）でない（法人間の出荷で終える）
-    並び: 製造指示の優先度（急ぎ → 通常と指示なし → 低）、納期の早い順（納期なしは後）、現品票番号（DESIGN_NOTES 166）
+    並び: 製造指示の優先度（急ぎ → 通常と指示なし → 低）、納期の早い順（納期なしは後）、現品票番号（DESIGN_NOTES 166）。
+          在庫切れのかんばんの対象品目を作るロットは急ぎと同じ順位にする（DESIGN_NOTES 189）
     戻り値: {'chakushu_dekiru': [行], 'sagyouchuu': [行]}
       行 = {'lot_id','genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani','step_no','koutei_cd','koutei_mei',
             'joutai'（'開始待ち'/'リワーク'/'作業中'/'中断'）,'machi_fun'（現在ステップに着いてからの分）,
             'hyoujun_chouka': bool（使用箇所に入ってからの稼働日数が標準LTを超えた）, 'koutei_jisseki_id'（作業中のみ）,
             'seizou_shiji_no','nouki_bi'（製造指示の納期 'YYYY-MM-DD'。指示なしは None）,'yuusendo_kbn'（指示なしは None）,
-            'nouki_okure': bool（拠点の今日が納期の後）}
+            'nouki_okure': bool（拠点の今日が納期の後）,'zaiko_kire': bool（この拠点の在庫切れのかんばんの対象品目を作るロット）}
     """
-    from .zaiko import tairyuu_info_many  # 循環 import を避ける
+    from .kanban import kire_bop_ids  # 循環 import を避ける
+    from .zaiko import tairyuu_info_many
     from ._common import step_info_many
     k = await get_kyoten(db, kyoten_cd)
     lots = await db.query(LOT_SELECT + " AND l.shozai_kyoten_id = $1 AND l.butsuri_joutai_kbn = 'WIP' "
@@ -371,6 +373,7 @@ async def sagyou_list(db: Database, kyoten_cd: str, koutei_cds: list[str] | None
             continue
         targets.append((lot, si))
     infos = await tairyuu_info_many(db, targets, now)
+    kire = await kire_bop_ids(db, k["kyoten_id"])
     run_ids = [lot["lot_id"] for lot, _ in targets if lot["koutei_joutai_kbn"] == "RUN"]
     active = {}
     if run_ids:
@@ -385,7 +388,7 @@ async def sagyou_list(db: Database, kyoten_cd: str, koutei_cds: list[str] | None
                "machi_fun": info["machi_fun"], "hyoujun_chouka": info["chouka"], "koutei_jisseki_id": None,
                "seizou_shiji_no": lot["seizou_shiji_no"],
                "nouki_bi": str(lot["seizou_nouki_bi"])[:10] if lot["seizou_nouki_bi"] else None,
-               "yuusendo_kbn": lot["seizou_yuusendo_kbn"]}
+               "yuusendo_kbn": lot["seizou_yuusendo_kbn"], "zaiko_kire": lot["seihin_bop_id"] in kire}
         row["nouki_okure"] = bool(row["nouki_bi"] and row["nouki_bi"] < kyou)
         if lot["koutei_joutai_kbn"] == "WAIT":
             if lot["horyuu_flg"] or lot["hinshitsu_joutai_kbn"] == "FAIL":
@@ -406,9 +409,9 @@ async def sagyou_list(db: Database, kyoten_cd: str, koutei_cds: list[str] | None
 
 
 def sagyou_jun(row: dict) -> tuple:
-    """作業リストの並びのキー：優先度（急ぎ 0／通常・指示なし 1／低 2）、納期（なしは後）、現品票番号。"""
-    return ({"HIGH": 0, "LOW": 2}.get(row.get("yuusendo_kbn") or "", 1), row.get("nouki_bi") or "9999-12-31",
-            row["genpinhyo_no"])
+    """作業リストの並びのキー：優先度（急ぎ・かんばんの在庫切れ 0／通常・指示なし 1／低 2）、納期（なしは後）、現品票番号。"""
+    jun = 0 if row.get("zaiko_kire") else {"HIGH": 0, "LOW": 2}.get(row.get("yuusendo_kbn") or "", 1)
+    return (jun, row.get("nouki_bi") or "9999-12-31", row["genpinhyo_no"])
 
 
 # ---------------------------------------------------------------------------
@@ -1317,10 +1320,11 @@ def _hikitsugi_joutai(lot: dict, rireki: list[dict]) -> tuple[str | None, dict |
     return None, None
 
 
-async def _hikitsugi_info_many(db: Database, lots: list[dict]) -> dict:
+async def _hikitsugi_info_many(db: Database, lots: list[dict], *, shiji: bool = True) -> dict:
     """ロットごとの引継ぎの情報 {lot_id: {'joutai','moto','moto_seihin_bop_id','kouho'}}（joutai が None のロットは入れない）。
     照会はロット数によらずまとめて行う。候補＝ロットの所有法人の承認済の製品BOP のうち、最初のステップの投入品目に
-    ロットの品目があるもの。引き継ぐ元の製品BOP と同じ対象品目の製品BOP（同じ製品の別の版）は除く。"""
+    ロットの品目があるもの。引き継ぐ元の製品BOP と同じ対象品目の製品BOP（同じ製品の別の版）は除く。
+    shiji＝候補ごとに選べる製造指示（_shiji_kouho）を添える（DESIGN_NOTES 183）。"""
     rireki = await _hikitsugi_rireki(db, [lt["lot_id"] for lt in lots])
     st = {}
     for lt in lots:
@@ -1355,7 +1359,39 @@ async def _hikitsugi_info_many(db: Database, lots: list[dict]) -> dict:
                           "idou_hitsuyou": si["jisshi_kyoten_id"] != lt["shozai_kyoten_id"],
                           "genzai": j == "SUMI" and c["seihin_bop_id"] == lt["seihin_bop_id"]})
         out[lid] = {"joutai": j, "moto": moto, "moto_seihin_bop_id": mb.get("seihin_bop_id"), "kouho": kouho}
+    if shiji:
+        await _shiji_kouho(db, st, out)
     return out
+
+
+async def _shiji_kouho(db: Database, st: dict, out: dict) -> None:
+    """引継ぎの候補（out の 'kouho'）ごとに、選べる製造指示を添える：製品BOP が候補と同じ、指示の品目・単位がロットと同じ、
+    製造拠点がロットの所在拠点と同じ未完了の指示（優先度→納期→番号）。'shiji_kitei'＝最初に選んでおく指示（残りが足りる先頭。
+    引き継いだ直後のロットは今の指示）。引き継いだ直後のロットの今の指示は、そのロットの分を残りに戻して数える（DESIGN_NOTES 183）。
+      'shiji': [{'seizou_shiji_no','nouki_bi','yuusendo_kbn','shiji_suuryou','chakushu_suu','nokori','tani','tariru','genzai'}]"""
+    bops = {c["seihin_bop_id"] for v in out.values() for c in v["kouho"]}
+    kyotens = {st[lid][0]["shozai_kyoten_id"] for lid in out}
+    rows = await seizou_shiji.hikitsugi_shiji(db, bops, kyotens) if bops else []
+    for lid, v in out.items():
+        lt = st[lid][0]
+        q = D(lt["genzai_suuryou"])
+        for c in v["kouho"]:
+            cands = []
+            for r in rows:
+                if (r["seihin_bop_id"], r["hinmoku_id"], r["kyoten_id"], r["tani"]) != \
+                        (c["seihin_bop_id"], lt["hinmoku_id"], lt["shozai_kyoten_id"], lt["tani"]):
+                    continue
+                genzai = bool(c["genzai"] and lt.get("seizou_shiji_id") == r["seizou_shiji_id"])
+                modosu = q if genzai else Decimal(0)
+                cands.append({"seizou_shiji_no": r["seizou_shiji_no"], "nouki_bi": r["nouki_bi"],
+                              "yuusendo_kbn": r["yuusendo_kbn"], "shiji_suuryou": r["shiji_suuryou"],
+                              "chakushu_suu": r["chakushu_suu"] - modosu, "nokori": r["nokori"] + modosu,
+                              "tani": r["tani"], "tariru": q <= r["nokori"] + modosu, "genzai": genzai})
+            c["shiji"] = cands
+            if c["genzai"]:
+                c["shiji_kitei"] = next((x["seizou_shiji_no"] for x in cands if x["genzai"]), None)
+            else:
+                c["shiji_kitei"] = next((x["seizou_shiji_no"] for x in cands if x["tariru"]), None)
 
 
 async def _hikitsugi_errors(db: Database, lot: dict) -> list[dict]:
@@ -1386,22 +1422,33 @@ async def hikitsugi_kouho(db: Database, genpinhyo_no: str) -> dict:
              'kouho': [{'seihin_bop_id','han','itm_cd','sub1','hinmoku_mei','hinmoku_kbn'（次の製品）,
                         'bop_shiyou_kasho_id','koutei_group_step_id','step_no','koutei_cd','koutei_mei','koutei_group_mei',
                         'step_shubetsu_kbn','jisshi_kyoten_id','jisshi_kyoten_cd','jisshi_kyoten_mei'（最初の工程）,
-                        'idou_hitsuyou'（実施拠点が今の所在と違う）,'genzai'（いま引き継いでいる製品）}],
+                        'idou_hitsuyou'（実施拠点が今の所在と違う）,'genzai'（いま引き継いでいる製品）,
+                        'shiji': [{'seizou_shiji_no','nouki_bi','yuusendo_kbn','shiji_suuryou','chakushu_suu','nokori','tani',
+                                   'tariru'（ロットの数量 ≤ 残り）,'genzai'（いま充てている指示）}]（選べる製造指示。優先度→納期）,
+                        'shiji_kitei'（最初に選んでおく指示の番号。無ければ None）}],
+             'seizou_shiji_no'（ロットのいまの製造指示）,
              'errors': [GyoumuError.to_dict()]（不合格・保留中＝候補は出すが選べない）, 'torikeshi_dekiru': bool}
     """
     lot = await get_lot(db, genpinhyo_no)
     v = await _hikitsugi_view(db, lot) or {"joutai": None, "kouho": [], "errors": [], "torikeshi_dekiru": False}
-    return {"lot": lot_summary(lot), **v}
+    return {"lot": lot_summary(lot), "seizou_shiji_no": lot["seizou_shiji_no"], **v}
 
 
-async def hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: int) -> dict:
+async def hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: int, *,
+                    seizou_shiji_no: str | None = None) -> dict:
     """ロットを次の製品BOP に引き継ぐ（選び直しも同じ）。同じロット・同じ現品票番号のまま、製品BOP を付け替えて
     その最初のステップの待ちにする。
 
-    記録: T_LOT（製品BOP・現在の使用箇所・ステップ、工程状態＝待ち、物理状態＝仕掛中）、
-          T_LOT_KOUTEI_RIREKI（事象＝引継ぎ：引き継ぐ元の位置、続けて 到着：次の製品の最初のステップ）
-    戻り値: {'lot': lot_summary, 'hikitsugi': 選んだ候補（hikitsugi_kouho の 'kouho' の1つ）}
-    例外: HIKITSUGI_FUKA（対象外）、HIKITSUGI_SAKI_FUMEI（候補に無い）、FUGOUKAKU、HORYUU_CHUU、HIKIATE_ZUMI（受注の引当がある）
+    製造指示（DESIGN_NOTES 181・183）：ロットは前の指示から外れる（前の指示は T_LOT.MAE_SEIZOU_SHIJI_ID に残し、取消で戻す）。
+    seizou_shiji_no を指定すると、ロットをその指示に付け替え、ロットの数量を指示の着手分に数える（製造指示充当＝引継ぎ）。
+    指示は候補の 'shiji' にあるもの（未完了・製品BOP・品目・製造拠点＝所在拠点・単位が同じ）で、着手分＋ロットの数量が
+    指示数量以下であること。None は指示なしで引き継ぐ。引き継いだ直後のロットを同じ製品で呼ぶと指示だけを選び直す。
+    記録: T_LOT（製品BOP・現在の使用箇所・ステップ、工程状態＝待ち、物理状態＝仕掛中、製造指示・引継ぎ前の製造指示）、
+          T_LOT_KOUTEI_RIREKI（事象＝引継ぎ：引き継ぐ元の位置、続けて 到着：次の製品の最初のステップ）、
+          T_SEIZOU_SHIJI_JUUTOU（引継ぎ。選び直しでは前の行を論理削除）
+    戻り値: {'lot': lot_summary, 'hikitsugi': 選んだ候補（hikitsugi_kouho の 'kouho' の1つ）, 'seizou_shiji_no'}
+    例外: HIKITSUGI_FUKA（対象外）、HIKITSUGI_SAKI_FUMEI（候補に無い）、FUGOUKAKU、HORYUU_CHUU、HIKIATE_ZUMI（受注の引当がある）、
+          SEIZOU_SHIJI_JOUTAI、SEIZOU_SHIJI_FUICCHI、SEIZOU_HIKITSUGI_CHOUKA（製造指示を指定したとき）
     """
     async with db.transaction():
         lot = await get_lot(db, genpinhyo_no)
@@ -1416,27 +1463,48 @@ async def hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: i
         c = next((x for x in info["kouho"] if x["seihin_bop_id"] == int(seihin_bop_id)), None)
         if not c:
             raise GyoumuError("HIKITSUGI_SAKI_FUMEI")
-        if c["genzai"]:
-            return {"lot": lot_summary(lot), "hikitsugi": c}
+        seizou_shiji_no = seizou_shiji_no or None
+        if c["genzai"] and seizou_shiji_no == lot["seizou_shiji_no"]:
+            return {"lot": lot_summary(lot), "hikitsugi": c, "seizou_shiji_no": seizou_shiji_no}
         now = utcnow()
-        moto = info["moto"]
-        await add_rireki(db, user, S_HIKITSUGI, lot=lot, usage_id=moto["bop_shiyou_kasho_id"],
-                         step_id=moto["koutei_group_step_id"], jishou="HIKITSUGI", kyoten_id=lot["shozai_kyoten_id"], now=now)
-        await update(db, "T_LOT", lot["lot_id"], {
-            "seihin_bop_id": c["seihin_bop_id"], "genzai_bop_shiyou_kasho_id": c["bop_shiyou_kasho_id"],
-            "genzai_koutei_group_step_id": c["koutei_group_step_id"], "koutei_joutai_kbn": "WAIT",
-            "butsuri_joutai_kbn": "WIP"}, user, S_HIKITSUGI)
-        await add_rireki(db, user, S_HIKITSUGI, lot=lot, usage_id=c["bop_shiyou_kasho_id"],
-                         step_id=c["koutei_group_step_id"], jishou="ARRIVE", kyoten_id=lot["shozai_kyoten_id"], now=now)
-        await seizou_shiji.joutai_minaoshi(db, user, lot_ids=[lot["lot_id"]])   # 製造指示は受け継ぐ（DESIGN_NOTES 162）
+        ima = lot["seizou_shiji_id"]
+        if info["joutai"] == "SUMI":
+            # 選び直し：今の引継ぎの充当を外す（前の指示＝MAE_SEIZOU_SHIJI_ID はそのまま）
+            await seizou_shiji.juutou_torikeshi(db, user, S_HIKITSUGI, lot_id=lot["lot_id"], seizou_shiji_id=ima)
+            mae = lot["mae_seizou_shiji_id"]
+        else:
+            mae = ima   # 前の製品BOP の指示（中間品の指示）から外す
+        shiji = None
+        if seizou_shiji_no:
+            shiji = await seizou_shiji.hikitsugi_kenshou(db, seizou_shiji_no, lot=lot, seihin_bop_id=c["seihin_bop_id"])
+        vals = {"seizou_shiji_id": shiji["seizou_shiji_id"] if shiji else None, "mae_seizou_shiji_id": mae}
+        if not c["genzai"]:
+            moto = info["moto"]
+            await add_rireki(db, user, S_HIKITSUGI, lot=lot, usage_id=moto["bop_shiyou_kasho_id"],
+                             step_id=moto["koutei_group_step_id"], jishou="HIKITSUGI", kyoten_id=lot["shozai_kyoten_id"],
+                             now=now)
+            vals.update({"seihin_bop_id": c["seihin_bop_id"], "genzai_bop_shiyou_kasho_id": c["bop_shiyou_kasho_id"],
+                         "genzai_koutei_group_step_id": c["koutei_group_step_id"], "koutei_joutai_kbn": "WAIT",
+                         "butsuri_joutai_kbn": "WIP"})
+        await update(db, "T_LOT", lot["lot_id"], vals, user, S_HIKITSUGI)
+        if not c["genzai"]:
+            await add_rireki(db, user, S_HIKITSUGI, lot=lot, usage_id=c["bop_shiyou_kasho_id"],
+                             step_id=c["koutei_group_step_id"], jishou="ARRIVE", kyoten_id=lot["shozai_kyoten_id"], now=now)
+        if shiji:
+            await seizou_shiji.juutou(db, user, S_HIKITSUGI, shiji=shiji, lot=lot, kbn="HIKITSUGI",
+                                      suuryou=lot["genzai_suuryou"], now=now)
+        # 外した指示・付けた指示の完了を見直す（中間品の指示は在庫になった時点で完了のまま。DESIGN_NOTES 181）
+        await seizou_shiji.joutai_minaoshi(db, user, seizou_shiji_ids=[ima, mae, shiji["seizou_shiji_id"] if shiji else None])
         lot = await get_lot(db, lot_id=lot["lot_id"])
-    return {"lot": lot_summary(lot), "hikitsugi": {**c, "genzai": True}}
+    return {"lot": lot_summary(lot), "hikitsugi": {**c, "genzai": True}, "seizou_shiji_no": lot["seizou_shiji_no"]}
 
 
 async def hikitsugi_torikeshi(db: Database, user: str, genpinhyo_no: str) -> dict:
     """引き継いだ直後のロットを、次の製品が未定の状態（引き継ぐ元の製品BOP の最後のステップを終えた在庫）に戻す。
+    製造指示は引継ぎ前の指示に戻し、引継ぎで充てた分（製造指示充当）を取り消す（DESIGN_NOTES 183）。
 
-    記録: T_LOT（元の製品BOP・使用箇所・ステップ、工程状態＝完了、物理状態＝在庫）、T_LOT_KOUTEI_RIREKI（取消による戻り）
+    記録: T_LOT（元の製品BOP・使用箇所・ステップ、工程状態＝完了、物理状態＝在庫、製造指示）、T_LOT_KOUTEI_RIREKI（取消による戻り）、
+          T_SEIZOU_SHIJI_JUUTOU（論理削除）
     戻り値: {'lot': lot_summary}
     例外: HIKITSUGI_TORIKESHI_FUKA（着手・移動の後など、引き継いだ直後でない）
     """
@@ -1446,13 +1514,16 @@ async def hikitsugi_torikeshi(db: Database, user: str, genpinhyo_no: str) -> dic
         if not info or info["joutai"] != "SUMI" or info["moto_seihin_bop_id"] is None:
             raise GyoumuError("HIKITSUGI_TORIKESHI_FUKA", genpinhyo_no=genpinhyo_no)
         moto = info["moto"]
+        await seizou_shiji.juutou_torikeshi(db, user, S_HIKITSUGI_TORIKESHI, lot_id=lot["lot_id"],
+                                            seizou_shiji_id=lot["seizou_shiji_id"])
         await update(db, "T_LOT", lot["lot_id"], {
             "seihin_bop_id": info["moto_seihin_bop_id"], "genzai_bop_shiyou_kasho_id": moto["bop_shiyou_kasho_id"],
             "genzai_koutei_group_step_id": moto["koutei_group_step_id"], "koutei_joutai_kbn": "DONE",
-            "butsuri_joutai_kbn": "STOCK"}, user, S_HIKITSUGI_TORIKESHI)
+            "butsuri_joutai_kbn": "STOCK", "seizou_shiji_id": lot["mae_seizou_shiji_id"], "mae_seizou_shiji_id": None},
+            user, S_HIKITSUGI_TORIKESHI)
         await add_rireki(db, user, S_HIKITSUGI_TORIKESHI, lot=lot, usage_id=moto["bop_shiyou_kasho_id"],
                          step_id=moto["koutei_group_step_id"], jishou="CANCEL", kyoten_id=lot["shozai_kyoten_id"])
-        await seizou_shiji.joutai_minaoshi(db, user, lot_ids=[lot["lot_id"]])
+        await seizou_shiji.joutai_minaoshi(db, user, seizou_shiji_ids=[lot["seizou_shiji_id"], lot["mae_seizou_shiji_id"]])
         lot = await get_lot(db, lot_id=lot["lot_id"])
     return {"lot": lot_summary(lot)}
 

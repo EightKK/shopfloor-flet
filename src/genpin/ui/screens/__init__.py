@@ -11,6 +11,7 @@
 SCREEN_MODULES = [
     "home",
     "seizou_shiji",
+    "kanban",
     "genpinhyo_hakkou",
     "koutei_jisseki",
     "bunkatsu_tougou",
@@ -35,7 +36,7 @@ GROUPS = ["実行", "在庫・系譜", "販売", "マスタ", "設計", "設定"
 # SmartCraft風（theme.LAYOUT == "smartcraft"）の引き出しメニューとホームの段階。業務を「指示 → 実績 → 進捗 → 分析」の順に並べる
 # （docs/ui-patterns/styles/S6_smartcraft.md）。(段階の名前, ひとこと, ルートの並び)。どの段階にも無い画面は「その他」に出す。
 STAGES = [
-    ("指示", "受注を受け、ロットを起こし、作り方を決める", ["/juchu", "/seizou-shiji", "/genpinhyo-hakkou", "/kousei", "/master", "/master-hoshu"]),
+    ("指示", "受注を受け、ロットを起こし、作り方を決める", ["/juchu", "/seizou-shiji", "/kanban", "/genpinhyo-hakkou", "/kousei", "/master", "/master-hoshu"]),
     ("実績", "現場で作業・品質・移動を記録する", ["/koutei-jisseki", "/bunkatsu-tougou", "/hinshitsu", "/idou", "/souko"]),
     ("進捗", "どこに何がどれだけあるかを見る", ["/zaiko"]),
     ("分析", "ロットの来歴と行き先を辿る", ["/trace"]),
