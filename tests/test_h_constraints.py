@@ -29,7 +29,7 @@ async def test_ichii_to_ronri_sakujo(db):
     with pytest.raises(DatabaseError) as e:
         await insert(db, "T_LOT", {"genpinhyo_no": "JP1-0004821802", "shoyuu_houjin_id": a, "lot_no": "X-1",
                                    "hinmoku_id": l["hinmoku_id"], "tani": "個", "shozai_kyoten_id": l["shozai_kyoten_id"],
-                                   "seizou_bi": "2026-11-17"},
+                                   "seizou_bi": "2026-11-17", "butsuri_joutai_kbn": "STOCK"},   # 工程の外の在庫（DESIGN_NOTES 227）
                      "admin", "TEST")
     assert e.value.is_unique_violation
 

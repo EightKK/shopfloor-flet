@@ -12,6 +12,7 @@ from genpin.db.base import D, Database, insert, one, update, utcnow
 from ._common import (LOT_SELECT, add_rireki, add_ukeharai, buzai_shiyou_chuu, create_lot, get_kyoten, get_lot, hikitsugi,
                       int_array, lot_summary, next_doc_no, seizou_kigen_matome, step_info)
 from .errors import GyoumuError
+from ._lot_joutai import lot_koushin
 from . import _hikiate as H
 from . import _torikeshi as T
 from . import seizou_shiji
@@ -81,7 +82,7 @@ async def bunkatsu_core(db: Database, user: str, shori: str, lot: dict, kiridash
                        hinmoku_id=lot["hinmoku_id"], kyoten_id=lot["shozai_kyoten_id"], kbn="INPUT", suuryou=-total,
                        src_kbn="LOT_HENKAN", src_id=h["lot_henkan_id"], now=now)
     nokori = D(lot["genzai_suuryou"]) - total
-    await update(db, "T_LOT", lot["lot_id"], {"genzai_suuryou": nokori}, user, shori)
+    await lot_koushin(db, user, shori, lot["lot_id"], {"genzai_suuryou": nokori})
     kj = koutei_joutai if koutei_joutai is not None else (
         "WAIT" if lot["koutei_joutai_kbn"] == "RUN" else lot["koutei_joutai_kbn"])
     news = []
@@ -212,8 +213,7 @@ async def tougou(db: Database, user: str, genpinhyo_nos: list[str], kyoten_cd: s
             await add_ukeharai(db, user, SHORI_TOUGOU, lot_id=lt["lot_id"], houjin_id=lt["shoyuu_houjin_id"],
                                hinmoku_id=lt["hinmoku_id"], kyoten_id=lt["shozai_kyoten_id"], kbn="INPUT", suuryou=-q,
                                src_kbn="LOT_HENKAN", src_id=h["lot_henkan_id"], now=now)
-            await update(db, "T_LOT", lt["lot_id"], {"genzai_suuryou": 0, "butsuri_joutai_kbn": "CONSUMED"},
-                         user, SHORI_TOUGOU)
+            await lot_koushin(db, user, SHORI_TOUGOU, lt["lot_id"], {"genzai_suuryou": 0, "butsuri_joutai_kbn": "CONSUMED"})
         seizou, kigen = seizou_kigen_matome(lots)   # 製造日は最も古いもの、期限は最も早いもの（DESIGN_NOTES 170）
         nl = await create_lot(db, user, SHORI_TOUGOU, houjin_id=base["shoyuu_houjin_id"], hinmoku_id=base["hinmoku_id"],
                               suuryou=total, tani=base["tani"], kyoten=kyoten, hakkou_kbn="OUTPUT",
@@ -411,7 +411,7 @@ async def henkan_torikeshi(db: Database, user: str, lot_henkan_no: str, *, riyuu
                 vals["sakujo_flg"] = 1
             elif sb == "MERGE" and ul["butsuri_joutai_kbn"] == "CONSUMED":   # 統合の入力は統合の前の物理状態（＝出力と同じ）へ
                 vals["butsuri_joutai_kbn"] = out_butsuri
-            await update(db, "T_LOT", u["lot_id"], vals, user, SHORI_TORIKESHI)
+            await lot_koushin(db, user, SHORI_TORIKESHI, u["lot_id"], vals)
         await update(db, "T_LOT_HENKAN", hid, {"joutai_kbn": "CANCELLED"}, user, SHORI_TORIKESHI)
         await T.mukou_katazuke(db, user, SHORI_TORIKESHI, sorted(mukou), now)
         all_ids = [i["lot_id"] for i in ins] + out_ids

@@ -10,9 +10,10 @@ import pytest_asyncio
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from genpin.db.base import set_clock  # noqa: E402
+from genpin.db.base import DatabaseError, set_clock  # noqa: E402
 from genpin.db.migrate import apply_schema  # noqa: E402
 from genpin.db.node_bridge import NodeBridgeDatabase  # noqa: E402
+from genpin.services import _lot_joutai  # noqa: E402
 
 JST = timezone(timedelta(hours=9))
 
@@ -36,6 +37,13 @@ async def db(bridge):
     set_clock(None)
     yield bridge
     set_clock(None)
+    # どのテストも、終わったときにロットの状態の組み合わせが崩れていないこと（DESIGN_NOTES 227）。
+    # スキーマを作り直したテストなどで T_LOT が読めなければ点検しない
+    try:
+        bad = await _lot_joutai.tenken(bridge)
+    except DatabaseError:
+        bad = []
+    assert bad == [], bad
 
 
 async def lot(db, no):
@@ -59,7 +67,7 @@ async def seed_haibun_torikeshi(db):
 
 
 async def assert_balances(db):
-    """全ロットで 受払の累計＝現在数量（論理削除していない受払）。"""
+    """全ロットで 受払の累計＝現在数量（論理削除していない受払）。保留フラグと保留の一致、ロットの状態の組み合わせも確かめる。"""
     bad = await db.query("""SELECT l.genpinhyo_no, l.genzai_suuryou, COALESCE(s.s, 0) AS s FROM T_LOT l
                               LEFT JOIN (SELECT lot_id, sum(zougen_suuryou) AS s FROM T_LOT_UKEHARAI WHERE sakujo_flg = 0
                                          GROUP BY lot_id) s ON s.lot_id = l.lot_id
@@ -69,6 +77,9 @@ async def assert_balances(db):
     bad = await db.query("""SELECT l.genpinhyo_no FROM T_LOT l WHERE l.sakujo_flg = 0 AND l.horyuu_flg <>
                               (CASE WHEN EXISTS (SELECT 1 FROM T_LOT_HORYUU h WHERE h.lot_id = l.lot_id AND h.sakujo_flg = 0
                                                  AND h.kaijo_nichiji IS NULL) THEN 1 ELSE 0 END)""")
+    assert bad == [], bad
+    # ロットの状態の組み合わせ（docs/DATA_MODEL.md の T_LOT「状態の組み合わせ」。DESIGN_NOTES 227）
+    bad = await _lot_joutai.tenken(db)
     assert bad == [], bad
 
 

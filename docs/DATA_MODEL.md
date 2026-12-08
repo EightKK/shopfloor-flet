@@ -80,6 +80,7 @@
 | 取消は下流から順に | 出力ロットが下流の確定済み変換で使われている変換は取り消せない。下流の変換から順に取り消す。 | 取消時の検査 |
 | ロット対応は出荷と受入の両側が揃う | T_LOT_TAIOU は出荷明細と受入の両方を持つ。出荷側ロットは出荷済、受入側ロットはその受入で作ったロットであること。 | NOT NULL＋登録時の検査 |
 | ロットは常に1か所・1ステップに全量 | 所在拠点・現在ステップはロットに1つだけ持つ。一部だけ動かす・処理するときは先に分割する。 | 列の構造＋業務ルール |
+| ロットの状態の組み合わせ | 消費済・出荷済・廃棄は数量0、仕掛中は工程の中、使用箇所とステップ・戻り先と復帰先はそろって持つ、着手中は仕掛中か在庫、など（T_LOT の「状態の組み合わせ」）。物理状態は決まった向きにだけ動き、消費済・出荷済から戻すのは取消だけ。 | CHECK＋書き込みの入口の検査 |
 | 保留フラグと保留の一致 | 解除されていない保留が1件以上あるとき、そしてそのときだけ HORYUU_FLG＝真。 | 1トランザクション |
 | 不良の理由別の数と不良数の一致 | 工程実績不良の FURYOU_SUU の合計は、工程実績の FURYOU_SUU と一致すること。 | 完了登録時の検査 |
 | 採番範囲が重ならない | 拠点に割り当てる現品票番号の範囲は全社で重複しない。 | 排他制約（範囲型） |
@@ -504,6 +505,32 @@
 - SEIZOU_BI 製造日
 - SHIYOU_KIGEN_BI 使用期限（任意）
 - FK MAE_SEIZOU_SHIJI_ID 引継ぎ前の製造指示（任意。引継ぎの取消で戻す）
+
+状態の組み合わせ（DESIGN_NOTES 227）：ロットの状態は物理状態・工程状態・品質状態・保留・今の数量・現在の使用箇所とステップ・戻り先と復帰先の組み合わせで表す。下の「行として成り立つ条件」は T_LOT の CHECK 制約にし（`tools/gen_ddl.py` が `services/_lot_joutai.JOUKEN` から作る）、「物理状態の遷移」は services の書き込みの入口（`_lot_joutai.lot_touroku`・`lot_koushin`）で確かめる。保留・品質状態・用途は組み合わせを縛らない。数量0でも物理状態は変えない（棚卸で0になった在庫は在庫のまま。DESIGN_NOTES 56）。在庫のまま着手できる（物理状態＝在庫・工程状態＝着手中。DESIGN_NOTES 205）。出荷済・消費済でも工程の位置（使用箇所・ステップ・工程状態）は残す。
+
+| 条件 | 行として成り立つ条件 | CHECK |
+|---|---|---|
+| OWARI_SUURYOU | 消費済・出荷済・廃棄のロットは数量0 | `BUTSURI_JOUTAI_KBN NOT IN ('CONSUMED', 'SHIPPED', 'SCRAPPED') OR GENZAI_SUURYOU = 0` |
+| SHIKAKE_STEP | 仕掛中のロットは現在のステップを持つ | `BUTSURI_JOUTAI_KBN <> 'WIP' OR GENZAI_KOUTEI_GROUP_STEP_ID IS NOT NULL` |
+| SHIYOU_KASHO_STEP | 現在の使用箇所とステップは両方あるか両方無い | `(GENZAI_BOP_SHIYOU_KASHO_ID IS NULL) = (GENZAI_KOUTEI_GROUP_STEP_ID IS NULL)` |
+| KOUTEI_JOUTAI_STEP | 工程状態は現在のステップがあるときだけ持つ | `(GENZAI_KOUTEI_GROUP_STEP_ID IS NULL) = (KOUTEI_JOUTAI_KBN IS NULL)` |
+| SHIYOU_KASHO_BOP | 現在の使用箇所があれば製品BOP（版）を持つ | `GENZAI_BOP_SHIYOU_KASHO_ID IS NULL OR SEIHIN_BOP_ID IS NOT NULL` |
+| CHAKUSHU_BUTSURI | 着手中のロットは仕掛中か在庫 | `KOUTEI_JOUTAI_KBN IS DISTINCT FROM 'RUN' OR BUTSURI_JOUTAI_KBN IN ('WIP', 'STOCK')` |
+| REWORK_RYOUHOU | 戻り先と復帰先は両方あるか両方無い | `(MODORISAKI_KOUTEI_GROUP_STEP_ID IS NULL) = (FUKKISAKI_KOUTEI_GROUP_STEP_ID IS NULL)` |
+| REWORK_STEP | リワーク中（戻り先あり）のロットは現在のステップを持つ | `MODORISAKI_KOUTEI_GROUP_STEP_ID IS NULL OR GENZAI_KOUTEI_GROUP_STEP_ID IS NOT NULL` |
+
+| 物理状態（前） | 動ける先（同じ状態のままはいつでもよい） | 備考 |
+|---|---|---|
+| （新しいロット） | 仕掛中・在庫 |  |
+| 仕掛中（WIP） | 在庫・輸送中・消費済・出荷済・廃棄 |  |
+| 在庫（STOCK） | 仕掛中・輸送中・消費済・出荷済・廃棄 |  |
+| 輸送中（TRANSIT） | 仕掛中・在庫 |  |
+| 消費済（CONSUMED） | 仕掛中・在庫 | 取消の処理だけ |
+| 出荷済（SHIPPED） | 仕掛中・在庫 | 取消の処理だけ |
+| 廃棄（SCRAPPED） | （動かない） |  |
+| 予約（RESERVED） | （動かない） | 使っていない区分値（作れない） |
+
+論理削除したロット（SAKUJO_FLG＝1）は有効に戻さない。
 
 ### T_LOT_HENKAN ロット変換
 

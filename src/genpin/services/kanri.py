@@ -1,4 +1,4 @@
-"""管理：監査ログの照会、拠点カレンダー、連携（送信キューと再送・受信の一覧）、アラートの判定。
+"""管理：監査ログの照会、拠点カレンダー、連携（送信キューと再送・受信の一覧）、アラートの判定、ロットの状態の点検。
 
 - 監査ログ：DB のトリガー（db/migrate.ensure_kansa）が全表の登録・変更・論理削除を T_KANSA_LOG に書く。ここは照会だけ。
 - 連携：本番では会計・販売管理・購買へ送る（概要設計「データ提供」）。試作に外部システムは無いので、送信は模擬
@@ -17,6 +17,7 @@ from genpin.db.base import D, Database, insert, norm, one, parse_ts, to_local, u
 from genpin.schema.codes import label
 from ._common import get_kyoten
 from .errors import GyoumuError
+from . import _lot_joutai
 from . import genka
 
 S_CAL = "KANRI.CALENDAR"
@@ -24,6 +25,18 @@ S_RENKEI = "KANRI.RENKEI"
 
 ATESAKI = {"ACCOUNTING": "会計", "SALES": "販売管理", "PURCHASING": "購買"}
 _TEISHI: set[str] = set()   # 止めている宛先（模擬の障害。ブラウザのセッションの間だけ）
+
+
+# ---------------------------------------------------------------------------
+# ロットの状態の点検（DESIGN_NOTES 227）
+# ---------------------------------------------------------------------------
+async def lot_joutai_tenken(db: Database) -> list[dict]:
+    """全ロット（論理削除したものも）が、許される状態の組み合わせ（docs/DATA_MODEL.md の T_LOT「状態の組み合わせ」）を
+    満たすかを点検する。新しい DB では CHECK 制約で守るので空になる。前の版の DB で、移行で確かめられなかった行が見つかる。
+
+    戻り値: [{'lot_id','genpinhyo_no','sakujo_flg','ihan': [違反した条件の説明]}]（空＝違反なし）
+    """
+    return await _lot_joutai.tenken(db)
 
 
 # ---------------------------------------------------------------------------

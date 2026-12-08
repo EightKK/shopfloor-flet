@@ -140,6 +140,7 @@ PGlite は BIGINT・NUMERIC・日付・日時を JS の値にしないよう par
 - UI 非依存・async・標準ライブラリだけ。第1引数は `db`、登録・更新する関数は第2引数に `user`（利用者コード＝M_USER.LOGIN_ID）。
 - TOUROKU_SHORI／KOUSHIN_SHORI にはサービス関数の識別子（例 `KOUTEI_JISSEKI.KAISHI`）を **サービス側が** 入れる。画面は利用者コードを渡すだけ。
 - 複数表を更新する関数は内部で1トランザクション。失敗したら何も残らない。
+- T_LOT を書くのは `_lot_joutai.lot_touroku`（`_common.create_lot` から）と `lot_koushin(db, user, shori, lot_id, vals)` だけ。書く前に、許される状態の組み合わせと物理状態の遷移（[DATA_MODEL.md](DATA_MODEL.md) の T_LOT「状態の組み合わせ」）を確かめ、外れれば `LOT_JOUTAI_FUSEI` で取引ごと止める。行の条件は CHECK 制約でも守る（DESIGN_NOTES 227）。
 - 業務例外は `errors.GyoumuError`（`code`・`message`・`msg_no`・`level`＝`ERROR`/`WARN`・`detail`）。文言は `errors.MESSAGES` に集約し、工程実績入力画面 第3版 06章の文言と No に合わせる。
 - `_common.py`・`_hikiate.py` と先頭が `_` の関数は services 内部用。公開関数の docstring から [SERVICE_API.md](SERVICE_API.md) を生成する。
 

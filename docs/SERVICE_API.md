@@ -59,6 +59,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | HIKITSUGI_TORIKESHI_FUKA |  | ERROR | ロット {genpinhyo_no} は次の製品の工程に着手したか移動したため、次の製品を未定に戻せません。 |
 | KANRYOU_TORIKESHI_SHOCHI_ZUMI |  | ERROR | ロット {genpinhyo_no} は不適合 {futekigou_no} で処置（{shochi}）が決まっているため、この完了を取り消せません（処置は取り消せません）。 |
 | BUZAI_MODOSHI_FUKA |  | ERROR | 部材 {genpinhyo_no} は{riyuu}ため、この完了で使った数量を戻せません。後の取引から順に取り消してください。 |
+| LOT_JOUTAI_FUSEI |  | ERROR | ロット {genpinhyo_no} の状態の組み合わせが正しくありません（{riyuu}）。この操作は記録していません。ロットの状態を確かめ、直らなければシステム管理者に連絡してください。 |
 | HIKITSUGI_ZUMI |  | ERROR | ロット {genpinhyo_no} は次の製品に引き継いでいます。先に次の製品を未定に戻してください。 |
 | SAIBAN_HANI_NASHI |  | ERROR | 拠点 {kyoten_cd} に使える現品票番号の範囲がありません。システム管理者に範囲の割り当てを頼んでください。 |
 | GENPINHYO_NO_FUSEI |  | ERROR | 現品票番号 {genpinhyo_no} はこの拠点の番号範囲に無いか、すでに使われています。 |
@@ -2423,7 +2424,7 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
 
 ## kanri.py
 
-管理：監査ログの照会、拠点カレンダー、連携（送信キューと再送・受信の一覧）、アラートの判定。
+管理：監査ログの照会、拠点カレンダー、連携（送信キューと再送・受信の一覧）、アラートの判定、ロットの状態の点検。
 
 - 監査ログ：DB のトリガー（db/migrate.ensure_kansa）が全表の登録・変更・論理削除を T_KANSA_LOG に書く。ここは照会だけ。
 - 連携：本番では会計・販売管理・購買へ送る（概要設計「データ提供」）。試作に外部システムは無いので、送信は模擬
@@ -2471,6 +2472,15 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
 ```text
 監査ログ（新しい順）。戻り値: [{'kansa_log_id','hassei_nichiji','login_id','hyouji_mei','sousa','taishou_table',
 'taishou_id','henkou_naiyou'（JSON の文字列）}]
+```
+
+### `kanri.lot_joutai_tenken(db: Database) -> list[dict]`
+
+```text
+全ロット（論理削除したものも）が、許される状態の組み合わせ（docs/DATA_MODEL.md の T_LOT「状態の組み合わせ」）を
+満たすかを点検する。新しい DB では CHECK 制約で守るので空になる。前の版の DB で、移行で確かめられなかった行が見つかる。
+
+戻り値: [{'lot_id','genpinhyo_no','sakujo_flg','ihan': [違反した条件の説明]}]（空＝違反なし）
 ```
 
 ### `kanri.renkei_ichiran(db: Database, *, joutai: str | None = None, atesaki: str | None = None, limit: int = 200) -> dict`

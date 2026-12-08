@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).parent))
 from genpin.schema import codes as C  # noqa: E402
+from genpin.services._lot_joutai import JOUKEN as LOT_JOUKEN  # noqa: E402
 import design_doc  # noqa: E402
 
 COMMON_COLUMNS = [
@@ -169,7 +170,8 @@ NULLABLE_UK = {("T_KOUTEI_JISSEKI", "TANMATSU_TORIHIKI_ID")}
 # 追加の CHECK 制約
 EXTRA_CHECKS = {
     "M_KOUTEI_GROUP_STEP": ["(STEP_SHUBETSU_KBN = 'SUBCON') = (SHIKYUU_KEITAI_KBN IS NOT NULL)"],
-    "T_LOT": ["GENZAI_SUURYOU >= 0"],
+    # ロットの状態の組み合わせ（行として成り立つ条件）は services/_lot_joutai.JOUKEN から作る（DESIGN_NOTES 227）
+    "T_LOT": ["GENZAI_SUURYOU >= 0"] + [sql for _k, _s, sql, _f in LOT_JOUKEN],
     "T_LOT_HENKAN_NYUURYOKU": ["TOUNYUU_SUURYOU >= 0"],
     "T_LOT_HENKAN_SHUTSURYOKU": ["SANSHUTSU_SUURYOU >= 0"],
     "T_KOUTEI_JISSEKI_FURYOU": ["FURYOU_SUU >= 0"],
