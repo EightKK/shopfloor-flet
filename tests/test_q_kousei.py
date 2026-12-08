@@ -152,9 +152,13 @@ async def test_shiyou_kasho_tsuika_to_sakujo(db):
     # 作成中の製品BOP を丸ごと消す
     await kousei.sakujo(db, "admin", "M_SEIHIN_BOP", v3["seihin_bop_id"])
     assert not [x for x in await kousei.kousei_ichiran(db) if x["seihin_bop_id"] == v3["seihin_bop_id"]]
-    # 作業標準を手順ごと消す（最新の版）
+    # 作業標準：承認済の版は消せない。新しい版（作成中）は手順ごと消せる（DESIGN_NOTES 220）
     hy = fg["shiyou_kasho"][0]["steps"][1]["sagyou_hyoujun"][0]
-    d = await kousei.sakujo(db, "admin", "M_SAGYOU_HYOUJUN", hy["sagyou_hyoujun_id"])
+    with pytest.raises(GyoumuError) as e:
+        await kousei.sakujo(db, "admin", "M_SAGYOU_HYOUJUN", hy["sagyou_hyoujun_id"])
+    assert e.value.code == "HOSHU_HAN_KOTEI"
+    n = await hoshu.han_shinki(db, "admin", "M_SAGYOU_HYOUJUN", hy["sagyou_hyoujun_id"])
+    d = await kousei.sakujo(db, "admin", "M_SAGYOU_HYOUJUN", n["id"])
     assert d["ko"] == len(hy["tejun"])
 
 

@@ -3,9 +3,9 @@ schema.sql と設計の全テーブル定義から生成。列の日本語名・
 
 - 対象の表は GROUPS（M_CODE は codes.py が正本なので除く）。主キーと共通7列は入力しない。
 - 参照（外部キー）の列は参照先の表の選択肢（hoshu_sentakushi）、区分の列はコード値、数値は Decimal、日付は YYYY-MM-DD。
-- 版のある定義（製品BOP・工程グループ）は「作成中」だけ変更でき、子の表（使用箇所・品目割当・遷移、ステップ・遷移）も
-  親の版が作成中のときだけ変更できる。新しい版は han_shinki（子ごとコピー）、承認は han_shounin（同じ対象の承認済を廃止に）。
-  検査規格は検査結果に使われた版を変更できない（新しい版を作る）。作業標準は最新の版だけ変更できる（旧版は新しい版がある版）。
+- 版のある定義（製品BOP・工程グループ・検査規格・作業標準）は「作成中」だけ変更でき、子の表（使用箇所・品目割当・遷移、
+  ステップ・遷移、検査項目、手順）も親の版が作成中のときだけ変更できる。新しい版は han_shinki（子ごとコピー。作成中）、
+  承認は han_shounin（同じ対象の承認済を廃止に）。使われるのは承認済の版（承認したその場で切り替わる。DESIGN_NOTES 220・221）。
 - 削除は論理削除。ほかの表（取引を含む）から参照されていれば断る（HOSHU_SANSHOU_ARI）。
 - 一括取込（torikomi）は見出し＝列の日本語名か物理名。一意キーが一致する行は変更、無ければ登録。1行でも失敗したら全部戻す。
 判断は docs/DESIGN_NOTES.md の「マスタの保守」。
@@ -20,6 +20,7 @@ from genpin.db.base import D, Database, DatabaseError, insert, one, pk_column, u
 from genpin.docs_data.tables import TABLES as _TABLES
 from genpin.schema.codes import label
 from . import genka, souchi
+from ._common import int_array, kyoten_kyou
 from .errors import GyoumuError
 from .torikomi import write_csv
 
@@ -47,7 +48,9 @@ KIHON_KENGEN = [("MASTER", "WRITE")]
 _T = {t["phys"]: t for t in _TABLES if t.get("kind") == "table"}
 _COMMON = {"TOUROKUSHA", "TOUROKU_NICHIJI", "TOUROKU_SHORI", "KOUSHINSHA", "KOUSHIN_NICHIJI", "KOUSHIN_SHORI", "SAKUJO_FLG"}
 HAN_TABLES = ("M_SEIHIN_BOP", "M_KOUTEI_GROUP", "M_KENSA_KIKAKU", "M_SAGYOU_HYOUJUN")   # 版を持つ親
-SHOUNIN_TABLES = ("M_SEIHIN_BOP", "M_KOUTEI_GROUP")                                     # 版に状態（作成中・承認済・廃止）がある親
+SHOUNIN_TABLES = HAN_TABLES          # 版に状態（作成中・承認済・廃止）がある親（4つとも。DESIGN_NOTES 220）
+TEKIYOU_TABLES = ("M_SEIHIN_BOP", "M_KOUTEI_GROUP")   # 適用開始日（有効になった日の記録）を持つ親（DESIGN_NOTES 221）
+JOUTAI_MEI = {"DRAFT": "作成中", "APPROVED": "承認済", "OBSOLETE": "廃止"}
 EIKYOU_TABLES = ("M_HINMOKU", "M_KOUTEI")                            # 影響確認（逆展開）ができる表
 
 # 参照先の選択肢の表示（表ごとに読みやすい形。無い表は「コード 名称［法人］」の汎用）
@@ -68,11 +71,11 @@ _LABEL_SQL = {
                                 FROM M_KOUTEI_GROUP_STEP s JOIN M_KOUTEI_GROUP g ON g.koutei_group_id = s.koutei_group_id
                                 JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id WHERE s.sakujo_flg = 0""",
     "M_KENSA_KIKAKU": """SELECT s.kensa_kikaku_id AS value, i.itm_cd || CASE WHEN i.sub1 <> '' THEN ' ' || i.sub1 ELSE '' END
-                               || ' ' || p.koutei_mei || ' 版' || s.han AS label, NULL AS cd
+                               || ' ' || p.koutei_mei || ' 版' || s.han || '（' || s.joutai_kbn || '）' AS label, NULL AS cd
                           FROM M_KENSA_KIKAKU s JOIN M_HINMOKU i ON i.hinmoku_id = s.hinmoku_id
                           JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id WHERE s.sakujo_flg = 0""",
     "M_SAGYOU_HYOUJUN": """SELECT s.sagyou_hyoujun_id AS value, i.itm_cd || CASE WHEN i.sub1 <> '' THEN ' ' || i.sub1 ELSE '' END
-                                 || ' ' || p.koutei_mei || ' 版' || s.han AS label, NULL AS cd
+                                 || ' ' || p.koutei_mei || ' 版' || s.han || '（' || s.joutai_kbn || '）' AS label, NULL AS cd
                             FROM M_SAGYOU_HYOUJUN s JOIN M_HINMOKU i ON i.hinmoku_id = s.hinmoku_id
                             JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id WHERE s.sakujo_flg = 0""",
     "M_HINMOKU": """SELECT x.hinmoku_id AS value, x.itm_cd || CASE WHEN x.sub1 <> '' THEN ' ' || x.sub1 ELSE '' END || ' '
@@ -299,28 +302,14 @@ async def _han_oya(db: Database, table: str, vals: dict, row: dict | None) -> tu
 
 
 async def _han_kenshou(db: Database, table: str, vals: dict, row: dict | None):
-    """版の親が変更できる状態か（作成中、検査規格は未使用、作業標準は最新の版）。"""
+    """版の親が変更できる状態（作成中）か。4つの表とも同じ（DESIGN_NOTES 59・220）。"""
     oya = await _han_oya(db, table, vals, row)
     if not oya:
         return
     t, oid = oya
-    if t == "M_KENSA_KIKAKU":
-        used = await one(db, "SELECT count(*)::int AS n FROM T_KENSA_KEKKA WHERE kensa_kikaku_id = $1 AND sakujo_flg = 0",
-                         [oid])
-        if used and used["n"]:
-            raise GyoumuError("HOSHU_HAN_SHIYOU_ZUMI", taishou=_T[t]["jp"], kensuu=used["n"])
-        return
-    if t == "M_SAGYOU_HYOUJUN":
-        newer = await one(db, """SELECT count(*)::int AS n FROM M_SAGYOU_HYOUJUN s JOIN M_SAGYOU_HYOUJUN o
-                                   ON o.hinmoku_id = s.hinmoku_id AND o.koutei_id = s.koutei_id AND o.han > s.han
-                                  AND o.sakujo_flg = 0 WHERE s.sagyou_hyoujun_id = $1""", [oid])
-        if newer and newer["n"]:
-            raise GyoumuError("HOSHU_HAN_KOTEI", taishou=_T[t]["jp"], joutai="旧版")
-        return
     p = await one(db, f"SELECT joutai_kbn FROM {t} WHERE {pk_column(t)} = $1", [oid])
     if p and p["joutai_kbn"] != "DRAFT":
-        raise GyoumuError("HOSHU_HAN_KOTEI", taishou=_T[t]["jp"],
-                          joutai={"APPROVED": "承認済", "OBSOLETE": "廃止"}.get(p["joutai_kbn"], p["joutai_kbn"]))
+        raise GyoumuError("HOSHU_HAN_KOTEI", taishou=_T[t]["jp"], joutai=JOUTAI_MEI.get(p["joutai_kbn"], p["joutai_kbn"]))
 
 
 async def _genka_kenshou(db: Database, table: str, meta: dict, v: dict) -> None:
@@ -371,7 +360,7 @@ async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int 
         k = k.lower()
         if k in cols:
             vals[k] = _conv(cols[k], v)
-    if table in ("M_SEIHIN_BOP", "M_KOUTEI_GROUP"):   # 状態は承認（han_shounin）でだけ変える
+    if table in SHOUNIN_TABLES:                       # 状態は承認（han_shounin）でだけ変える
         vals["joutai_kbn"] = row["joutai_kbn"] if row else "DRAFT"
     if table == "M_SOUCHI" and row is not None:       # 稼働状態は設備の画面でだけ変える（履歴と食い違わせない。DESIGN_NOTES 180）
         if vals.get("kadou_joutai_kbn") not in (None, row["kadou_joutai_kbn"]):
@@ -406,10 +395,10 @@ async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int 
 async def hoshu_hozon(db: Database, user: str, table: str, values: dict, row_id: int | None = None) -> dict:
     """1行を登録（row_id なし）または変更する。値は {列名（小文字）: 値}（画面の文字列でよい。型は列に合わせて変換）。
 
-    製品BOP・工程グループの状態は登録時に作成中、変更では変えない（承認は han_shounin）。
+    製品BOP・工程グループ・検査規格・作業標準の状態は登録時に作成中、変更では変えない（承認は han_shounin）。
     戻り値: hoshu_ichigyou と同じ形（保存後の行）
     例外: HOSHU_HISSU、HOSHU_ATAI_FUSEI、HOSHU_JUUFUKU（一意キーの重複）、HOSHU_SANSHOU_NASHI、HOSHU_KASANARI（採番範囲の重なり）、
-          HOSHU_CHECK、HOSHU_HAN_KOTEI（承認済・廃止の版）、HOSHU_HAN_SHIYOU_ZUMI（使われた検査規格）
+          HOSHU_CHECK、HOSHU_HAN_KOTEI（承認済・廃止の版とその子）
     """
     async with db.transaction():
         rid = await _hozon(db, user, table, values, row_id, S_HOZON)
@@ -467,7 +456,7 @@ async def han_shinki(db: Database, user: str, table: str, row_id: int) -> dict:
     """新しい版を作る（今の版を子ごとコピーし、版＝同じ対象の最大＋1、状態＝作成中）。
 
     製品BOP：使用箇所・実施拠点の上書き・品目割当・遷移ルール。工程グループ：ステップ・グループ内遷移。検査規格：検査項目。
-    作業標準：手順（状態は持たないので、作った版がすぐ最新の版として使われる）。
+    作業標準：手順。作った版は承認するまで使われない（検査規格・作業標準も同じ。DESIGN_NOTES 220）。
     戻り値: {'id': 新しい版の ID, 'han'}
     """
     if table not in HAN_TABLES:
@@ -485,8 +474,7 @@ async def han_shinki(db: Database, user: str, table: str, row_id: int) -> dict:
         m = await one(db, f"SELECT max(han) AS m FROM {table} WHERE {key_sql}", key)
         han = int(m["m"] or 0) + 1
         base["han"] = han
-        if "joutai_kbn" in base:
-            base["joutai_kbn"] = "DRAFT"
+        base["joutai_kbn"] = "DRAFT"
         new_id = await insert(db, table, {k: v for k, v in base.items() if v is not None}, user, S_HAN)
 
         async def copy(child: str, fk: str, old: int, new: int, remap: dict | None = None) -> dict:
@@ -521,38 +509,65 @@ async def han_shinki(db: Database, user: str, table: str, row_id: int) -> dict:
 
 
 async def han_shounin(db: Database, user: str, table: str, row_id: int) -> dict:
-    """作成中の版を承認する（製品BOP・工程グループ）。同じ対象の承認済の版は廃止にする。
+    """作成中の版を承認する（製品BOP・工程グループ・検査規格・作業標準）。同じ対象（製品BOP は品目、工程グループは法人＋
+    コード、検査規格・作業標準は品目×工程）の承認済の版は廃止にする。承認したその場で有効な版が切り替わる（DESIGN_NOTES 220・221）。
 
-    検証: 製品BOPは使用箇所が1つ以上、工程グループはステップが1つ以上。
-    戻り値: {'id','haishi': [廃止にした版の ID]}
-    例外: HOSHU_HAN_KOTEI（作成中でない）、HOSHU_HAN_MIKANSEI
+    検証: 製品BOPは使用箇所が1つ以上で、使う工程グループに作成中の版が無いこと。工程グループはステップ、検査規格は検査項目が
+    1つ以上。製品BOP・工程グループは適用開始日が法人の今日（法人の基準タイムゾーンの暦日）以前であること（空なら今日を入れる）。
+    戻り値: {'id','haishi': [廃止にした版の ID],
+             'kyuuhan_shiji': [廃止にした製品BOP の版で登録した未完了の製造指示の番号]（製品BOP のとき。旧版のまま作り切れる。
+             DESIGN_NOTES 219）}
+    例外: HOSHU_HAN_KOTEI（作成中でない）、HOSHU_HAN_MIKANSEI、HOSHU_HAN_TEKIYOU_MIRAI、HOSHU_HAN_GROUP_SAKUSEI_CHUU
     """
     if table not in SHOUNIN_TABLES:
         raise GyoumuError("HOSHU_TAISHOU_GAI", table=table)
+    pk = pk_column(table)
     async with db.transaction():
         r = await hoshu_ichigyou(db, table, row_id)
         if r["joutai_kbn"] != "DRAFT":
-            raise GyoumuError("HOSHU_HAN_KOTEI", taishou=_T[table]["jp"],
-                              joutai={"APPROVED": "承認済", "OBSOLETE": "廃止"}.get(r["joutai_kbn"], r["joutai_kbn"]))
+            raise GyoumuError("HOSHU_HAN_KOTEI", taishou=_T[table]["jp"], joutai=JOUTAI_MEI.get(r["joutai_kbn"], r["joutai_kbn"]))
         if table == "M_SEIHIN_BOP":
-            n = await one(db, "SELECT count(*)::int AS n FROM M_BOP_SHIYOU_KASHO WHERE seihin_bop_id = $1 AND sakujo_flg = 0",
-                          [row_id])
+            ko, key_sql, key = ("M_BOP_SHIYOU_KASHO", "seihin_bop_id", "使用箇所"), "hinmoku_id = $1", [r["hinmoku_id"]]
+        elif table == "M_KOUTEI_GROUP":
+            ko, key_sql, key = (("M_KOUTEI_GROUP_STEP", "koutei_group_id", "ステップ"),
+                                "houjin_id = $1 AND koutei_group_cd = $2", [r["houjin_id"], r["koutei_group_cd"]])
+        else:                                                  # 検査規格・作業標準：品目×工程
+            ko = ("M_KENSA_KIKAKU_KOUMOKU", "kensa_kikaku_id", "検査項目") if table == "M_KENSA_KIKAKU" else None
+            key_sql, key = "hinmoku_id = $1 AND koutei_id = $2", [r["hinmoku_id"], r["koutei_id"]]
+        if ko:
+            n = await one(db, f"SELECT count(*)::int AS n FROM {ko[0]} WHERE {ko[1]} = $1 AND sakujo_flg = 0", [row_id])
             if not n["n"]:
-                raise GyoumuError("HOSHU_HAN_MIKANSEI", riyuu="使用箇所がありません")
-            others = await db.query("SELECT seihin_bop_id AS id FROM M_SEIHIN_BOP WHERE hinmoku_id = $1 AND joutai_kbn = 'APPROVED' "
-                                    "AND sakujo_flg = 0 AND seihin_bop_id <> $2", [r["hinmoku_id"], row_id])
-        else:
-            n = await one(db, "SELECT count(*)::int AS n FROM M_KOUTEI_GROUP_STEP WHERE koutei_group_id = $1 AND sakujo_flg = 0",
-                          [row_id])
-            if not n["n"]:
-                raise GyoumuError("HOSHU_HAN_MIKANSEI", riyuu="ステップがありません")
-            others = await db.query("SELECT koutei_group_id AS id FROM M_KOUTEI_GROUP WHERE houjin_id = $1 AND koutei_group_cd = $2 "
-                                    "AND joutai_kbn = 'APPROVED' AND sakujo_flg = 0 AND koutei_group_id <> $3",
-                                    [r["houjin_id"], r["koutei_group_cd"], row_id])
+                raise GyoumuError("HOSHU_HAN_MIKANSEI", riyuu=f"{ko[2]}がありません")
+        vals: dict = {"joutai_kbn": "APPROVED"}
+        if table in TEKIYOU_TABLES:
+            h = await one(db, "SELECT kijun_timezone FROM M_HOUJIN WHERE houjin_id = $1", [r["houjin_id"]])
+            kyou = kyoten_kyou(h["kijun_timezone"] if h else None)
+            bi = str(r["tekiyou_kaishi_bi"])[:10] if r["tekiyou_kaishi_bi"] else None
+            if bi is None:
+                vals["tekiyou_kaishi_bi"] = kyou          # 有効になった日の記録（DESIGN_NOTES 221）
+            elif bi > kyou:
+                raise GyoumuError("HOSHU_HAN_TEKIYOU_MIRAI", taishou=_T[table]["jp"], han=r["han"], tekiyou_kaishi_bi=bi,
+                                  kyou=kyou)
+        if table == "M_SEIHIN_BOP":
+            gs = await db.query("""SELECT DISTINCT g.koutei_group_cd, g.han FROM M_BOP_SHIYOU_KASHO u
+                                     JOIN M_KOUTEI_GROUP g ON g.koutei_group_id = u.koutei_group_id
+                                    WHERE u.seihin_bop_id = $1 AND u.sakujo_flg = 0 AND g.joutai_kbn = 'DRAFT'
+                                    ORDER BY g.koutei_group_cd, g.han""", [row_id])
+            if gs:
+                i = await one(db, "SELECT itm_cd FROM M_HINMOKU WHERE hinmoku_id = $1", [r["hinmoku_id"]])
+                raise GyoumuError("HOSHU_HAN_GROUP_SAKUSEI_CHUU", itm_cd=i["itm_cd"] if i else r["hinmoku_id"], han=r["han"],
+                                  groups="、".join(f"{g['koutei_group_cd']} 版{g['han']}" for g in gs))
+        others = await db.query(f"SELECT {pk} AS id FROM {table} WHERE {key_sql} AND joutai_kbn = 'APPROVED' "
+                                f"AND sakujo_flg = 0 AND {pk} <> ${len(key) + 1}", key + [row_id])
         for o in others:
             await update(db, table, o["id"], {"joutai_kbn": "OBSOLETE"}, user, S_HAN)
-        await update(db, table, row_id, {"joutai_kbn": "APPROVED"}, user, S_HAN)
-    return {"id": row_id, "haishi": [o["id"] for o in others]}
+        await update(db, table, row_id, vals, user, S_HAN)
+        kyuuhan = []
+        if table == "M_SEIHIN_BOP" and others:
+            kyuuhan = [x["seizou_shiji_no"] for x in await db.query(
+                """SELECT seizou_shiji_no FROM T_SEIZOU_SHIJI WHERE seihin_bop_id = ANY($1::bigint[]) AND joutai_kbn = 'OPEN'
+                     AND sakujo_flg = 0 ORDER BY seizou_shiji_no""", [int_array({o["id"] for o in others})])]
+    return {"id": row_id, "haishi": [o["id"] for o in others], "kyuuhan_shiji": kyuuhan}
 
 
 # ---------------------------------------------------------------------------

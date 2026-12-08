@@ -152,8 +152,11 @@ MESSAGES: dict[str, dict] = {
     "HOSHU_CHECK": {"text": "{taishou}を保存できません（{riyuu}）。"},
     "HOSHU_SANSHOU_ARI": {"text": "この{taishou}は使われているため削除できません（{sanshou}）。"},
     "HOSHU_HAN_KOTEI": {"text": "{taishou}の版が{joutai}のため変更できません。「新しい版」を作って変更してください。"},
-    "HOSHU_HAN_SHIYOU_ZUMI": {"text": "この{taishou}の版は検査結果（{kensuu}件）に使われているため変更できません。新しい版を作ってください。"},
     "HOSHU_HAN_MIKANSEI": {"text": "承認できません（{riyuu}）。"},
+    "HOSHU_HAN_TEKIYOU_MIRAI": {"text": "{taishou}の版{han}は適用開始日 {tekiyou_kaishi_bi} が今日（{kyou}）より先のため、まだ承認できません。"
+                                        "適用開始日が来てから承認するか、適用開始日を今日以前に直してください。"},
+    "HOSHU_HAN_GROUP_SAKUSEI_CHUU": {"text": "製品BOP {itm_cd} 版{han} は作成中の工程グループ（{groups}）を使っているため承認できません。"
+                                             "先に工程グループを承認してください。"},
     "HOSHU_TORIKOMI_ERR": {"text": "取込めませんでした（{kensuu}件のエラー。何も登録していません）：{ichiran}"},
     "TORIKOMI_FILE_FUSEI": {"text": "ファイルを読めません：{riyuu}"},
     # ---- 倉庫：出荷の配分・ピッキング、棚卸（services/souko.py） ----
@@ -197,6 +200,9 @@ MESSAGES: dict[str, dict] = {
     "SEIZOU_SHIJI_CHOUKA": {"text": "製造指示 {seizou_shiji_no} の残り（指示数量 − 着手分）は {nokori} {tani} です（指定 {suuryou}）。"
                                     "数量を減らすか、指示数量を変えてください。"},
     "SEIZOU_SHIJI_FUICCHI": {"text": "製造指示 {seizou_shiji_no} と{koumoku}が違います（指示：{shiji}、指定：{shitei}）。"},
+    "SEIZOU_HAN_HENKOU_FUKA": {"text": "製造指示 {seizou_shiji_no} は着手済み（{chakushu} {tani}）のため、製品BOP の版を変えられません。"},
+    "SEIZOU_HAN_FUSEI": {"text": "製品BOP 版{han}（{itm_cd}）は製造指示 {seizou_shiji_no} の製品 {shiji_itm_cd} の版ではありません。"
+                                 "同じ製品の承認済の版を選んでください。"},
     "SEIZOU_SUURYOU_KAGEN": {"text": "指示数量を {suuryou} にできません。着手分（発行・引継ぎ）の {chakushu} より少なくできません。"},
     "SEIZOU_TORIKESHI_FUKA": {"text": "製造指示 {seizou_shiji_no} はロットを充てた（発行・引継ぎ）ため取り消せません。残りを止めるときは打切りにしてください。"},
     # 引継ぎで製造指示を選ぶ（DESIGN_NOTES 188）

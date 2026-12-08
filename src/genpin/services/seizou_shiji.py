@@ -375,6 +375,8 @@ async def joutai_minaoshi(db: Database, user: str, *, lot_ids=(), seizou_shiji_i
 async def hakkou_kenshou(db: Database, seizou_shiji_no: str, *, seihin_bop_id: int, hinmoku_id: int, kyoten_id: int,
                          suuryou: Decimal) -> dict:
     """現品票の発行で指示を使えるか（genpinhyo.hakkou が呼ぶ）。未完了・製品BOP・品目・発行拠点が同じ・着手分＋今回 ≤ 指示数量。
+    指示の製品BOP の版が後の承認で廃止になっていても、その版のまま発行できる（登録済みの指示は登録したときの版で作り切る。
+    版の状態は genpinhyo.hakkou が確かめる。DESIGN_NOTES 219）。
     戻り値: 製造指示の行（seizou_shiji_id など）。例外: MASTER_NASHI, SEIZOU_SHIJI_JOUTAI, SEIZOU_SHIJI_FUICCHI, SEIZOU_SHIJI_CHOUKA"""
     r = (await _progress(db, [await _shiji(db, seizou_shiji_no)]))[0]
     if r["joutai_kbn"] != "OPEN":
@@ -403,7 +405,8 @@ async def hakkou_kenshou(db: Database, seizou_shiji_no: str, *, seihin_bop_id: i
 async def hikitsugi_kenshou(db: Database, seizou_shiji_no: str, *, lot: dict, seihin_bop_id: int) -> dict:
     """次の製品への引継ぎで指示を選べるか（koutei_jisseki.hikitsugi が呼ぶ。ロットの今の充当は外してから呼ぶ）。
     未完了・製品BOP が引継ぎ先と同じ・品目がロットの品目と同じ・製造拠点がロットの所在拠点と同じ・単位が同じ・
-    着手分＋ロットの数量 ≤ 指示数量（DESIGN_NOTES 188）。
+    着手分＋ロットの数量 ≤ 指示数量（DESIGN_NOTES 188）。指示の製品BOP の版が廃止になっていても、引継ぎ先がその版なら選べる
+    （発行と同じく、登録済みの指示は登録したときの版で作り切る。廃止の版への引継ぎは指示を指定したときだけ。DESIGN_NOTES 219）。
     戻り値: 製造指示の行。例外: MASTER_NASHI, SEIZOU_SHIJI_JOUTAI, SEIZOU_SHIJI_FUICCHI, SEIZOU_HIKITSUGI_CHOUKA"""
     r = (await _progress(db, [await _shiji(db, seizou_shiji_no)]))[0]
     if r["joutai_kbn"] != "OPEN":
@@ -552,16 +555,21 @@ async def touroku(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: in
 
 
 async def henkou(db: Database, user: str, seizou_shiji_no: str, *, suuryou=None, nouki_bi=None, yuusendo: str | None = None,
-                 bikou=_MISHITEI) -> dict:
-    """指示数量・納期・優先度・備考を変える（未完了・完了のとき。None は変えない。備考は None で空にする）。
+                 bikou=_MISHITEI, seihin_bop_id: int | None = None) -> dict:
+    """指示数量・納期・優先度・備考・製品BOP の版を変える（未完了・完了のとき。None は変えない。備考は None で空にする）。
     数量は着手分（発行・引継ぎ）より少なくできない。数量を変えたら完了を見直す。
-    戻り値: shousai と同じ形。例外: SEIZOU_SHIJI_JOUTAI, SEIZOU_SUURYOU_KAGEN, SUURYOU_FUSEI, SEIZOU_HIZUKE_FUSEI"""
+    製品BOP の版（seihin_bop_id）は未着手（着手分 0）の未完了の指示だけ、同じ製品の別の承認済の版へ付け替えられる。発行する品目が
+    新しい版の最初のステップの品目割当に無ければ止める（DESIGN_NOTES 219。候補は han_tsukekae_kouho）。
+    戻り値: shousai と同じ形。例外: SEIZOU_SHIJI_JOUTAI, SEIZOU_SUURYOU_KAGEN, SUURYOU_FUSEI, SEIZOU_HIZUKE_FUSEI,
+          SEIZOU_HAN_HENKOU_FUKA（着手済み）, SEIZOU_HAN_FUSEI（別の製品）, BOP_MI_SHOUNIN, BOP_HINMOKU_CHIGAI"""
     async with db.transaction():
         r = (await _progress(db, [await _shiji(db, seizou_shiji_no)]))[0]
         if r["hozon_joutai_kbn"] not in ("OPEN", "DONE"):
             raise GyoumuError("SEIZOU_SHIJI_JOUTAI", seizou_shiji_no=seizou_shiji_no,
                               joutai=label("T_SEIZOU_SHIJI.JOUTAI_KBN", r["hozon_joutai_kbn"]))
         vals: dict = {}
+        if seihin_bop_id is not None and int(seihin_bop_id) != r["seihin_bop_id"]:
+            vals["seihin_bop_id"] = await _han_tsukekae_kenshou(db, r, int(seihin_bop_id))
         if suuryou is not None:
             q = _suuryou(suuryou)
             if q < r["chakushu_suu"]:
@@ -577,6 +585,45 @@ async def henkou(db: Database, user: str, seizou_shiji_no: str, *, suuryou=None,
             await update(db, "T_SEIZOU_SHIJI", r["seizou_shiji_id"], vals, user, S_HENKOU)
             await joutai_minaoshi(db, user, seizou_shiji_ids=[r["seizou_shiji_id"]])
     return await shousai(db, seizou_shiji_no)
+
+
+async def _han_tsukekae_kenshou(db: Database, r: dict, seihin_bop_id: int) -> int:
+    """未着手の指示（_BASE_SQL の行＋進み具合）を製品BOP の別の版へ付け替えられるか（DESIGN_NOTES 219）。戻り値: seihin_bop_id"""
+    if r["chakushu_suu"] > 0 or r["hozon_joutai_kbn"] != "OPEN":
+        raise GyoumuError("SEIZOU_HAN_HENKOU_FUKA", seizou_shiji_no=r["seizou_shiji_no"], chakushu=norm(r["chakushu_suu"]),
+                          tani=r["tani"])
+    ima = await one(db, "SELECT hinmoku_id FROM M_SEIHIN_BOP WHERE seihin_bop_id = $1", [r["seihin_bop_id"]])
+    b = await one(db, """SELECT b.hinmoku_id, b.han, i.itm_cd FROM M_SEIHIN_BOP b JOIN M_HINMOKU i ON i.hinmoku_id = b.hinmoku_id
+                          WHERE b.seihin_bop_id = $1 AND b.sakujo_flg = 0""", [seihin_bop_id])
+    if not b:
+        raise GyoumuError("MASTER_NASHI", taishou="製品BOP", cd=seihin_bop_id)
+    if b["hinmoku_id"] != ima["hinmoku_id"]:
+        raise GyoumuError("SEIZOU_HAN_FUSEI", han=b["han"], itm_cd=b["itm_cd"], seizou_shiji_no=r["seizou_shiji_no"],
+                          shiji_itm_cd=r["bop_itm_cd"])
+    await _bop_hinmoku(db, seihin_bop_id, r["hinmoku_id"])   # 承認済・発行する品目が最初のステップにあるか
+    return seihin_bop_id
+
+
+async def han_tsukekae_kouho(db: Database, seizou_shiji_no: str) -> list[dict]:
+    """製造指示の製品BOP の版を付け替えられる先（henkou の seihin_bop_id。DESIGN_NOTES 219）：同じ製品の承認済の版のうち、
+    今の版でなく、発行する品目が最初のステップの品目割当にあるもの（割当が無ければ不問）。指示が未完了で未着手（着手分 0）の
+    ときだけ。戻り値: [{'seihin_bop_id','han','tekiyou_kaishi_bi'}]（版の新しい順。付け替えられなければ空）"""
+    r = (await _progress(db, [await _shiji(db, seizou_shiji_no)]))[0]
+    if r["chakushu_suu"] > 0 or r["hozon_joutai_kbn"] != "OPEN":
+        return []
+    rows = await db.query("""SELECT b.seihin_bop_id, b.han, b.tekiyou_kaishi_bi FROM M_SEIHIN_BOP b
+                              WHERE b.hinmoku_id = (SELECT hinmoku_id FROM M_SEIHIN_BOP WHERE seihin_bop_id = $1)
+                                AND b.joutai_kbn = 'APPROVED' AND b.sakujo_flg = 0 AND b.seihin_bop_id <> $1
+                              ORDER BY b.han DESC""", [r["seihin_bop_id"]])
+    out = []
+    for b in rows:
+        try:
+            await _bop_hinmoku(db, b["seihin_bop_id"], r["hinmoku_id"])
+        except GyoumuError:
+            continue
+        out.append({"seihin_bop_id": b["seihin_bop_id"], "han": b["han"],
+                    "tekiyou_kaishi_bi": str(b["tekiyou_kaishi_bi"])[:10] if b["tekiyou_kaishi_bi"] else None})
+    return out
 
 
 async def torikeshi(db: Database, user: str, seizou_shiji_no: str, *, riyuu: str | None = None) -> dict:

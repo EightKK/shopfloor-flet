@@ -4,8 +4,8 @@
   範囲外。納期は持たない（DESIGN_NOTES 190）。
 - 設定（M_KANBAN）＝拠点（作って置く拠点）×対象品目（作って置く品目＝製品BOP の対象品目）ごとの枚数・収容数（在庫1枚あたりの
   数量。対象品目の基準単位）・発行数量（1枚で現品票を発行する数量。発行する品目の基準単位）・発行する品目（最初のステップの
-  品目が複数のとき）。製品BOP の版は持たず、発行の時点で対象品目の承認済の版のうち、適用開始日が拠点の今日以前で最も新しい版
-  （同じ日なら版の大きい方）を使う。廃止は論理削除（DESIGN_NOTES 191）。
+  品目が複数のとき）。製品BOP の版は持たず、発行の時点で対象品目の承認済の版を使う（有効な版＝承認済の版。承認したその場で
+  切り替わり、適用開始日では選ばない。手での発行と同じ。DESIGN_NOTES 221）。廃止は論理削除（DESIGN_NOTES 191）。
 - 数え方（表に持たず毎回ロットから。DESIGN_NOTES 192）：
   仕掛の枚数＝その拠点にある、対象品目の製品BOP（どの版でも）で工程の残るロット（仕掛中・輸送中、工程状態が待ち・着手中、
   数量 > 0、不合格でない）のロット数。かんばんで発行したかは問わない。
@@ -82,21 +82,19 @@ def _suu(v, *, seisuu: bool = False):
 
 
 async def _bops(db: Database, rows: list[dict]) -> None:
-    """rows（_BASE_SQL の行）に発行に使う製品BOP と発行する品目を足す（版は拠点の今日に有効な承認済の最新）。
+    """rows（_BASE_SQL の行）に発行に使う製品BOP と発行する品目を足す（版は承認済の版。DESIGN_NOTES 221）。
     'bop': {'seihin_bop_id','han','tekiyou_kaishi_bi'} | None, 'hakkou_hinmoku': {'hinmoku_id','itm_cd','sub1','hinmoku_mei','tani'}
     | None, 'hinmoku_kouho': 最初のステップの品目（発行する品目の候補）, 'hakkou_dekinai': 発行できない理由（GyoumuError.to_dict）| None"""
-    from .seizou_shiji import kyou_of   # 循環 import を避ける
     if not rows:
         return
     bops = await db.query("""SELECT b.seihin_bop_id, b.hinmoku_id, b.han, b.tekiyou_kaishi_bi FROM M_SEIHIN_BOP b
                               WHERE b.hinmoku_id = ANY($1::bigint[]) AND b.joutai_kbn = 'APPROVED' AND b.sakujo_flg = 0
-                              ORDER BY b.tekiyou_kaishi_bi DESC, b.han DESC""", [int_array({r["hinmoku_id"] for r in rows})])
+                              ORDER BY b.han DESC""", [int_array({r["hinmoku_id"] for r in rows})])
     hin_cache: dict[int, list[dict]] = {}
     for r in rows:
-        kyou = kyou_of(r["timezone"]).isoformat()
-        b = next((x for x in bops if x["hinmoku_id"] == r["hinmoku_id"] and str(x["tekiyou_kaishi_bi"])[:10] <= kyou), None)
+        b = next((x for x in bops if x["hinmoku_id"] == r["hinmoku_id"]), None)
         r["bop"] = {"seihin_bop_id": b["seihin_bop_id"], "han": b["han"],
-                    "tekiyou_kaishi_bi": str(b["tekiyou_kaishi_bi"])[:10]} if b else None
+                    "tekiyou_kaishi_bi": str(b["tekiyou_kaishi_bi"])[:10] if b["tekiyou_kaishi_bi"] else None} if b else None
         r["hakkou_hinmoku"] = None
         r["hinmoku_kouho"] = []
         r["hakkou_dekinai"] = None
@@ -263,7 +261,7 @@ async def kire_bop_ids(db: Database, kyoten_id: int, kyou: str) -> set[int]:
 # ---------------------------------------------------------------------------
 async def hakkou_kenshou(db: Database, kanban_id: int, *, seihin_bop_id: int, hinmoku_id: int, kyoten_id: int,
                          suuryou: Decimal) -> dict:
-    """かんばんで現品票を発行できるか。製品BOP（今日使う版）・発行する品目・拠点・数量が設定どおりで、補充待ちが 1 以上。
+    """かんばんで現品票を発行できるか。製品BOP（承認済の版）・発行する品目・拠点・数量が設定どおりで、補充待ちが 1 以上。
     呼び出し側のトランザクションの中で数え直す（DESIGN_NOTES 193）。
     戻り値: ichiran の行と同じ形。例外: MASTER_NASHI, KANBAN_BOP_NASHI, KANBAN_HAKKOU_HINMOKU, KANBAN_FUICCHI, KANBAN_HOJUU_NASHI"""
     r = await _kanban(db, kanban_id)
@@ -400,7 +398,7 @@ async def taishou_kouho(db: Database, houjin_cd: str | None = None) -> list[dict
 
 
 async def hinmoku_kouho(db: Database, hinmoku_id: int, kyoten_cd: str) -> dict:
-    """設定の画面で、対象品目を選んだときの発行に使う製品BOP と発行する品目の候補（kyoten_cd の今日で版を選ぶ）。
+    """設定の画面で、対象品目を選んだときの発行に使う製品BOP（承認済の版）と発行する品目の候補。
     戻り値: {'bop': {'seihin_bop_id','han','tekiyou_kaishi_bi'}|None, 'hinmoku_kouho': [...], 'hakkou_dekinai'}"""
     k = await get_kyoten(db, kyoten_cd)
     item = await one(db, "SELECT * FROM M_HINMOKU WHERE hinmoku_id = $1 AND sakujo_flg = 0", [hinmoku_id])

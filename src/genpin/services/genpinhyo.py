@@ -30,7 +30,8 @@ async def hakkou(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int
     """現品票を発行して仕掛を始める（仕掛開始）。
 
     引数:
-        seihin_bop_id … 製品BOP（版）。承認済であること
+        seihin_bop_id … 製品BOP（版）。承認済であること。廃止の版は、その版で登録した未完了の製造指示を seizou_shiji_no に
+                        指定したときだけ使える（登録済みの指示は登録したときの版で作り切る。DESIGN_NOTES 219）
         hinmoku_id    … 品目。最初のステップの品目割当（投入または産出）にあること（割当が無ければ不問）
         suuryou       … 数量（基準単位。Decimal か文字列）
         kyoten_cd     … 発行拠点。省略時は最初のステップの実施拠点
@@ -61,7 +62,9 @@ async def hakkou(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int
                                 WHERE b.seihin_bop_id = $1 AND b.sakujo_flg = 0""", [seihin_bop_id])
         if not bop:
             raise GyoumuError("MASTER_NASHI", taishou="製品BOP", cd=seihin_bop_id)
-        if bop["joutai_kbn"] != "APPROVED":
+        if bop["joutai_kbn"] != "APPROVED" and not (bop["joutai_kbn"] == "OBSOLETE" and seizou_shiji_no and await one(
+                db, """SELECT 1 AS x FROM T_SEIZOU_SHIJI WHERE seizou_shiji_no = $1 AND seihin_bop_id = $2
+                        AND sakujo_flg = 0""", [seizou_shiji_no, seihin_bop_id])):
             raise GyoumuError("BOP_MI_SHOUNIN", itm_cd=bop["itm_cd"], han=bop["han"])
         item = await one(db, "SELECT * FROM M_HINMOKU WHERE hinmoku_id = $1 AND sakujo_flg = 0", [hinmoku_id])
         if not item or item["houjin_id"] != bop["houjin_id"]:

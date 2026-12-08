@@ -325,10 +325,10 @@ INSERT INTO M_BOP_SENI (bop_seni_id, seihin_bop_id, seni_moto_bop_shiyou_kasho_i
 (8, 2, 6, 7, NULL, 'NORMAL', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0);
 SELECT setval(pg_get_serial_sequence('m_bop_seni', 'bop_seni_id'), (SELECT max(bop_seni_id) FROM M_BOP_SENI));
 -- M_KENSA_KIKAKU（3行）
-INSERT INTO M_KENSA_KIKAKU (kensa_kikaku_id, houjin_id, hinmoku_id, koutei_id, han, nukitori_houshiki_kbn, tourokusha, touroku_nichiji, touroku_shori, koushinsha, koushin_nichiji, koushin_shori, sakujo_flg) VALUES
-(1, 1, 2, 5, 1, 'n=5 抜取', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(2, 1, 3, 4, 1, 'n=5 抜取', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(3, 2, 11, 10, 1, 'n=5 抜取', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0);
+INSERT INTO M_KENSA_KIKAKU (kensa_kikaku_id, houjin_id, hinmoku_id, koutei_id, han, joutai_kbn, nukitori_houshiki_kbn, tourokusha, touroku_nichiji, touroku_shori, koushinsha, koushin_nichiji, koushin_shori, sakujo_flg) VALUES
+(1, 1, 2, 5, 1, 'APPROVED', 'n=5 抜取', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(2, 1, 3, 4, 1, 'APPROVED', 'n=5 抜取', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(3, 2, 11, 10, 1, 'APPROVED', 'n=5 抜取', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0);
 SELECT setval(pg_get_serial_sequence('m_kensa_kikaku', 'kensa_kikaku_id'), (SELECT max(kensa_kikaku_id) FROM M_KENSA_KIKAKU));
 -- M_KENSA_KIKAKU_KOUMOKU（5行）
 INSERT INTO M_KENSA_KIKAKU_KOUMOKU (kensa_kikaku_koumoku_id, kensa_kikaku_id, koumoku_no, kensa_koumoku_mei, kagen, jougen, hantei_houshiki_kbn, tourokusha, touroku_nichiji, touroku_shori, koushinsha, koushin_nichiji, koushin_shori, sakujo_flg) VALUES
@@ -339,21 +339,21 @@ INSERT INTO M_KENSA_KIKAKU_KOUMOKU (kensa_kikaku_koumoku_id, kensa_kikaku_id, ko
 (5, 3, 2, '外観', NULL, NULL, 'VISUAL', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0);
 SELECT setval(pg_get_serial_sequence('m_kensa_kikaku_koumoku', 'kensa_kikaku_koumoku_id'), (SELECT max(kensa_kikaku_koumoku_id) FROM M_KENSA_KIKAKU_KOUMOKU));
 -- M_SAGYOU_HYOUJUN（14行）
-INSERT INTO M_SAGYOU_HYOUJUN (sagyou_hyoujun_id, houjin_id, hinmoku_id, koutei_id, han, hyoujun_jikan_fun, chuui_jikou, bunsho_sanshou, tourokusha, touroku_nichiji, touroku_shori, koushinsha, koushin_nichiji, koushin_shori, sakujo_flg) VALUES
-(1, 1, 1, 1, 1, 45.00, '金型を替えた直後は、初品の確認が済むまで量産に入らない', '\\fs01\standards\WS-SEMI-2030-SEIKEI-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(2, 1, 1, 2, 1, 25.00, '酸洗槽の濃度は始業時に記録する', '\\fs01\standards\WS-SEMI-2030-MAESHORI-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(3, 1, 1, 2, 2, 30.00, '酸洗槽の濃度は始業時に記録する。保護具（ゴーグル・手袋）を着ける', '\\fs01\standards\WS-SEMI-2030-MAESHORI-2', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(4, 1, 1, 3, 1, 90.00, '光沢剤は PL-MAT-20 を使う（旧仕様の PL-MAT-12 は使わない）', '\\fs01\standards\WS-SEMI-2030-MEKKI-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(5, 1, 2, 5, 1, 30.00, '限度見本は検査台の見本棚の最新のものを使う', '\\fs01\standards\WS-SEMI-2040-A-GAIKAN-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(6, 1, 3, 5, 1, 30.00, '限度見本は検査台の見本棚の最新のものを使う', '\\fs01\standards\WS-SEMI-2040-B-GAIKAN-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(7, 1, 3, 4, 1, 20.00, NULL, '\\fs01\standards\WS-SEMI-2040-B-MAKUATSU-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(8, 1, 2, 6, 1, 20.00, NULL, '\\fs01\standards\WS-SEMI-2040-A-KONPOU-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(9, 1, 3, 6, 1, 20.00, 'ランクBの箱には黄色のラベルを貼る', '\\fs01\standards\WS-SEMI-2040-B-KONPOU-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(10, 1, 2, 7, 1, 60.00, '支給品なので、加工数と不良数は返送のときに必ず書く', '\\fs01\standards\WS-SEMI-2040-A-LEAD-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(11, 1, 13, 12, 1, 40.00, '金型の刃先は 50 フープごとに点検する', '\\fs01\standards\WS-LF-HOOP-UCHINUKI-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(12, 2, 10, 9, 1, 50.00, 'リードピンは TH-PIN-01 を1個あたり2本使う', '\\fs01\standards\WS-TH-2040-A-KUMITATE-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(13, 2, 11, 10, 1, 25.00, NULL, '\\fs01\standards\WS-TH-7310-A-SAISHU-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
-(14, 2, 11, 11, 1, 20.00, NULL, '\\fs01\standards\WS-TH-7310-A-KONPOU-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0);
+INSERT INTO M_SAGYOU_HYOUJUN (sagyou_hyoujun_id, houjin_id, hinmoku_id, koutei_id, han, joutai_kbn, hyoujun_jikan_fun, chuui_jikou, bunsho_sanshou, tourokusha, touroku_nichiji, touroku_shori, koushinsha, koushin_nichiji, koushin_shori, sakujo_flg) VALUES
+(1, 1, 1, 1, 1, 'APPROVED', 45.00, '金型を替えた直後は、初品の確認が済むまで量産に入らない', '\\fs01\standards\WS-SEMI-2030-SEIKEI-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(2, 1, 1, 2, 1, 'OBSOLETE', 25.00, '酸洗槽の濃度は始業時に記録する', '\\fs01\standards\WS-SEMI-2030-MAESHORI-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(3, 1, 1, 2, 2, 'APPROVED', 30.00, '酸洗槽の濃度は始業時に記録する。保護具（ゴーグル・手袋）を着ける', '\\fs01\standards\WS-SEMI-2030-MAESHORI-2', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(4, 1, 1, 3, 1, 'APPROVED', 90.00, '光沢剤は PL-MAT-20 を使う（旧仕様の PL-MAT-12 は使わない）', '\\fs01\standards\WS-SEMI-2030-MEKKI-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(5, 1, 2, 5, 1, 'APPROVED', 30.00, '限度見本は検査台の見本棚の最新のものを使う', '\\fs01\standards\WS-SEMI-2040-A-GAIKAN-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(6, 1, 3, 5, 1, 'APPROVED', 30.00, '限度見本は検査台の見本棚の最新のものを使う', '\\fs01\standards\WS-SEMI-2040-B-GAIKAN-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(7, 1, 3, 4, 1, 'APPROVED', 20.00, NULL, '\\fs01\standards\WS-SEMI-2040-B-MAKUATSU-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(8, 1, 2, 6, 1, 'APPROVED', 20.00, NULL, '\\fs01\standards\WS-SEMI-2040-A-KONPOU-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(9, 1, 3, 6, 1, 'APPROVED', 20.00, 'ランクBの箱には黄色のラベルを貼る', '\\fs01\standards\WS-SEMI-2040-B-KONPOU-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(10, 1, 2, 7, 1, 'APPROVED', 60.00, '支給品なので、加工数と不良数は返送のときに必ず書く', '\\fs01\standards\WS-SEMI-2040-A-LEAD-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(11, 1, 13, 12, 1, 'APPROVED', 40.00, '金型の刃先は 50 フープごとに点検する', '\\fs01\standards\WS-LF-HOOP-UCHINUKI-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(12, 2, 10, 9, 1, 'APPROVED', 50.00, 'リードピンは TH-PIN-01 を1個あたり2本使う', '\\fs01\standards\WS-TH-2040-A-KUMITATE-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(13, 2, 11, 10, 1, 'APPROVED', 25.00, NULL, '\\fs01\standards\WS-TH-7310-A-SAISHU-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0),
+(14, 2, 11, 11, 1, 'APPROVED', 20.00, NULL, '\\fs01\standards\WS-TH-7310-A-KONPOU-1', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 'SEED', '2026-10-31T22:00:00.000000+00:00', 'SEED', 0);
 SELECT setval(pg_get_serial_sequence('m_sagyou_hyoujun', 'sagyou_hyoujun_id'), (SELECT max(sagyou_hyoujun_id) FROM M_SAGYOU_HYOUJUN));
 -- M_SAGYOU_HYOUJUN_TEJUN（38行）
 INSERT INTO M_SAGYOU_HYOUJUN_TEJUN (sagyou_hyoujun_tejun_id, sagyou_hyoujun_id, tejun_no, tejun_naiyou, kanri_point, tourokusha, touroku_nichiji, touroku_shori, koushinsha, koushin_nichiji, koushin_shori, sakujo_flg) VALUES

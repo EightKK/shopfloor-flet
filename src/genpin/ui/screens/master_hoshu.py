@@ -192,8 +192,7 @@ class Hoshu:
         rid = self.form["id"]
         r = await C.run_guarded(self.ctx, lambda: hoshu.han_shinki(self.db, self.u["user_cd"], self.table, rid))
         if r:
-            draft = "・作成中" if self.table in hoshu.SHOUNIN_TABLES else ""
-            self.ctx.notify(f"新しい版（版{r['han']}{draft}）を作りました")
+            self.ctx.notify(f"新しい版（版{r['han']}・作成中）を作りました")
             self.ctx.log("hoshu-han", {"table": self.table, "id": r["id"], "han": r["han"]})
             await self.reload()
             await self.pick_row(r["id"])
@@ -209,7 +208,9 @@ class Hoshu:
             r = await C.run_guarded(self.ctx, lambda: hoshu.han_shounin(self.db, self.u["user_cd"], self.table, rid),
                                     on_error=on_err)
             if r:
-                self.ctx.notify("承認しました" + (f"（前の版 {len(r['haishi'])} 件を廃止）" if r["haishi"] else ""))
+                kyuu = r.get("kyuuhan_shiji") or []   # 廃止した版の未完了の製造指示（旧版のまま作り切れる。DESIGN_NOTES 219）
+                self.ctx.notify("承認しました" + (f"（前の版 {len(r['haishi'])} 件を廃止）" if r["haishi"] else "")
+                                + (f"　旧版の未完了の製造指示 {len(kyuu)} 件" if kyuu else ""))
                 self.ctx.log("hoshu-shounin", {"table": self.table, "id": rid})
                 await self.reload()
                 await self.pick_row(rid)
@@ -406,7 +407,7 @@ class Hoshu:
         first_text = True
         for c in self.meta["columns"]:
             lab = c["jp"] + ("＊" if c["required"] else "")
-            if c["col"] == "joutai_kbn" and self.table in ("M_SEIHIN_BOP", "M_KOUTEI_GROUP"):
+            if c["col"] == "joutai_kbn" and self.table in hoshu.SHOUNIN_TABLES:
                 lab = c["jp"] + "（承認で変わる）"
                 ctl = C.badge(f["labels"].get(c["col"]) or "作成中", "primary", size=T.FS_BODY)
             elif c["col"] == "kadou_joutai_kbn" and self.table == "M_SOUCHI" and f["id"] is not None:
