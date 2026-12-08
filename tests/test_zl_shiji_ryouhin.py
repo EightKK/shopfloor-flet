@@ -283,3 +283,34 @@ async def test_gamen_ryouhin_nashi(db, theme):
         assert _texts(await m.build(ctx, {}))
     finally:
         T.apply("standard")
+
+
+async def test_kensa_fugoukaku_de_mikanryou_ni_modoru(db):
+    """完了した指示の完成品が検査で不合格になると、保存した状態も未完了に戻る（処置待ちの不良がある間は完了にしない）。
+    特別採用で不合格が消えれば完了に戻る（DESIGN_NOTES 218）。"""
+    from genpin.services import hoshu
+    set_clock(jst(27, 9))
+    hin = await _hin(db, "MID-111")
+    kt = (await db.query("SELECT koutei_id FROM M_KOUTEI WHERE koutei_cd = 'GAIKAN' AND houjin_id = 1"))[0]["koutei_id"]
+    k = await hoshu.hoshu_hozon(db, "admin", "M_KENSA_KIKAKU", {"houjin_id": 1, "hinmoku_id": hin, "koutei_id": kt, "han": 1})
+    await hoshu.hoshu_hozon(db, "admin", "M_KENSA_KIKAKU_KOUMOKU", {
+        "kensa_kikaku_id": k["id"], "koumoku_no": 1, "koumoku_mei": "外観", "hantei_houshiki_kbn": "VISUAL"})
+    await hoshu.han_shounin(db, "admin", "M_KENSA_KIKAKU", k["id"])
+    no, g = await _shiji(db, ("MID-111", 1), "MID-111", 20)
+    set_clock(jst(27, 9, 30))
+    await _step(db, g, 20)
+    set_clock(jst(27, 10))
+    await _step(db, g, 20)
+    assert (await lot(db, g))["butsuri_joutai_kbn"] == "STOCK" and await _hozon(db, no) == "DONE"
+
+    set_clock(jst(27, 11))
+    r = await hinshitsu.kensa_touroku(db, "yamada", g, "GAIKAN", meisai=[{"koumoku_no": 1, "hantei_kbn": "NG"}])
+    assert (r["hantei_kbn"], r["lot"]["hinshitsu_joutai_kbn"]) == ("FAIL", "FAIL")
+    d = await ss.shousai(db, no)
+    assert (d["joutai_kbn"], d["furyou"], d["kansei"], await _hozon(db, no)) == ("OPEN", {"lot_suu": 1, "suuryou": _q(20)}, [], "OPEN")
+
+    set_clock(jst(27, 12))
+    await hinshitsu.shochi_kettei(db, "nakamura", g, "CONCESSION")
+    d = await ss.shousai(db, no)
+    assert (d["joutai_kbn"], d["kansei"], await _hozon(db, no)) == ("DONE", _q(20), "DONE")
+    await assert_balances(db)

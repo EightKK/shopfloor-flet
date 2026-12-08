@@ -371,7 +371,8 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
     ("t_koutei_jisseki", "mae_fukkisaki_koutei_group_step_id",
      column_ddl("T_KOUTEI_JISSEKI", "MAE_FUKKISAKI_KOUTEI_GROUP_STEP_ID")),
     # 検査規格・作業標準の版の状態（DESIGN_NOTES 220）。品目×工程の最新の版を承認済、それより古い版を廃止にする
-    ("m_kensa_kikaku", "joutai_kbn", han_joutai_sql("M_KENSA_KIKAKU")),
+    # 同じ版で足した、製造指示の進み具合「良品なし」（DESIGN_NOTES 218）の M_CODE の行もここで足す
+    ("m_kensa_kikaku", "joutai_kbn", han_joutai_sql("M_KENSA_KIKAKU") + code_sql("SEIZOU_SHINCHOKU")),
     ("m_sagyou_hyoujun", "joutai_kbn", han_joutai_sql("M_SAGYOU_HYOUJUN")),
 ]
 

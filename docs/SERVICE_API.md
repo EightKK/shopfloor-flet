@@ -503,6 +503,7 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
 検査規格はロットの品目×工程の承認済の版（無ければ KENSA_KIKAKU_NASHI。DESIGN_NOTES 220）。
 品質状態: 不合格の判定は FAIL にする。いま不合格（FAIL）のロットは、合格・条件付きの判定では品質状態を変えない
     （検査結果は記録する。不合格を戻すのは処置の特別採用・リワークだけ。DESIGN_NOTES 154）。
+    品質状態を変えたら、ロットの製造指示の完了を数え直す（DESIGN_NOTES 218）。
 戻り値: {'kensa_kekka_no', 'kensa_kekka_id', 'lot': lot_summary, 'jidou_kaijo': [..]（不合格で自動で外した受注の引当）,
          'hinshitsu_sueoki': bool（不合格のため品質状態を据え置いた）}
 例外: KENSA_KIKAKU_NASHI、KENSA_HANTEI_FUSEI（項目に NG があるのに合格）

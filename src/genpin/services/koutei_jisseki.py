@@ -2002,6 +2002,7 @@ async def kensa_kekka_touroku(db: Database, user: str, genpinhyo_no: str, koutei
     検査規格はロットの品目×工程の承認済の版（無ければ KENSA_KIKAKU_NASHI。DESIGN_NOTES 220）。
     品質状態: 不合格の判定は FAIL にする。いま不合格（FAIL）のロットは、合格・条件付きの判定では品質状態を変えない
         （検査結果は記録する。不合格を戻すのは処置の特別採用・リワークだけ。DESIGN_NOTES 154）。
+        品質状態を変えたら、ロットの製造指示の完了を数え直す（DESIGN_NOTES 218）。
     戻り値: {'kensa_kekka_no', 'kensa_kekka_id', 'lot': lot_summary, 'jidou_kaijo': [..]（不合格で自動で外した受注の引当）,
              'hinshitsu_sueoki': bool（不合格のため品質状態を据え置いた）}
     例外: KENSA_KIKAKU_NASHI、KENSA_HANTEI_FUSEI（項目に NG があるのに合格）
@@ -2043,6 +2044,8 @@ async def kensa_kekka_touroku(db: Database, user: str, genpinhyo_no: str, koutei
         kaijo = []
         if hantei_kbn == "FAIL":
             kaijo = await H.seiri(db, user, S_KENSA, [lot["lot_id"]], f"検査不合格（{no}）", now)
+        if not sueoki:   # 品質状態が変わると製造指示の完了が変わる（完成した良品が不合格になれば未完了に戻る。DESIGN_NOTES 218）
+            await seizou_shiji.joutai_minaoshi(db, user, lot_ids=[lot["lot_id"]])
         lot = await get_lot(db, lot_id=lot["lot_id"])
     return {"kensa_kekka_no": no, "kensa_kekka_id": kid, "lot": lot_summary(lot), "jidou_kaijo": kaijo,
             "hinshitsu_sueoki": sueoki}

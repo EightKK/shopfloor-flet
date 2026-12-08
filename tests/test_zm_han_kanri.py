@@ -221,9 +221,12 @@ async def test_upgrade_han_joutai(db):
     k1 = (await db.query("SELECT kensa_kikaku_id FROM M_KENSA_KIKAKU WHERE sakujo_flg = 0 ORDER BY kensa_kikaku_id LIMIT 1"))[0]
     k1 = k1["kensa_kikaku_id"]
     k2 = (await hoshu.han_shinki(db, "admin", "M_KENSA_KIKAKU", k1))["id"]       # 作成中の版2（移行では最新＝承認済）
-    await db.exec_script("ALTER TABLE M_KENSA_KIKAKU DROP COLUMN JOUTAI_KBN; ALTER TABLE M_SAGYOU_HYOUJUN DROP COLUMN JOUTAI_KBN;")
+    await db.exec_script("ALTER TABLE M_KENSA_KIKAKU DROP COLUMN JOUTAI_KBN; ALTER TABLE M_SAGYOU_HYOUJUN DROP COLUMN JOUTAI_KBN;"
+                         "DELETE FROM M_CODE WHERE CODE_SHUBETSU = 'SEIZOU_SHINCHOKU' AND CODE = 'RYOUHIN_NASHI';")
     done = await migrate.upgrade(db)
     assert {"m_kensa_kikaku.joutai_kbn", "m_sagyou_hyoujun.joutai_kbn"} <= set(done)
+    mei = await db.query("SELECT hyouji_mei_ja FROM M_CODE WHERE code_shubetsu = 'SEIZOU_SHINCHOKU' AND code = 'RYOUHIN_NASHI'")
+    assert [m["hyouji_mei_ja"] for m in mei] == ["良品なし"]      # 同じ版で足した進み具合の区分も入る（DESIGN_NOTES 218）
     assert (await _joutai(db, "M_KENSA_KIKAKU", k1), await _joutai(db, "M_KENSA_KIKAKU", k2)) == ("OBSOLETE", "APPROVED")
     mae = [w for w in await master.sagyou_hyoujun_list(db) if w["itm_cd"] == "SEMI-2030" and w["koutei_cd"] == "MAESHORI"]
     assert [(w["han"], w["joutai_kbn"]) for w in mae] == [(2, "APPROVED"), (1, "OBSOLETE")]
