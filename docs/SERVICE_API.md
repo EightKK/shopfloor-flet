@@ -990,6 +990,20 @@ shochi_kbn:
   だけを読む（_kiten・_shori。結果は全期間から作ったものと同じ）。
 判断は docs/DESIGN_NOTES.md 102〜107（金額は 108〜117、起点は 143〜147）。
 
+### `ukeharai.kyoten_hi_ukeharai(db: Database) -> list[dict]`
+
+```text
+拠点・日・品目・受払区分ごとの数量の合計（会計向けの連携 ACC の中身。kanri.renkei_sakusei。DESIGN_NOTES 229）。
+受払表と同じイベント（_shori。全期間から）を、受払表と同じ日（イベントの拠点のタイムゾーンの暦日）で足す。
+  - 実の受払は受払区分（RECEIPT・OUTPUT・INPUT・SHIP・SCRAP・ADJUST）。数量は増減（払は負）。
+  - 拠点間の移動（移動伝票。外注先への無償支給・戻りを含む）は IDOU_DE（出発した拠点・出発の日に −数量）と
+    IDOU_IRI（到着した拠点・到着の日に ＋数量）。数量は出発のときのロットの数量。取り消した伝票・出発していない伝票は
+    出さない。輸送中（出発の後、到着の前）はどの拠点の合計にも入らない（受払表の期末残と同じ）。
+  - 工程間の振替（前工程から・次工程へ）と分割・統合は同じ拠点・同じ品目の中で相殺するので出さない（受払表も列に出さない）。
+戻り値: [{'houjin_id'（ロットの所有法人）,'kyoten_id','hizuke': date,'hinmoku_id','kbn','suuryou': Decimal}]
+        （法人・拠点・日・品目・区分でまとめたもの。合計が0の組も出す）
+```
+
 ### `ukeharai.ukeharai_csv(db: Database, *, shurui: str = SHUUKEI, houjin_cd: str | None = None, kyoten_cd: str | None = None, itm_cd: str | None = None, kaishi: str, shuuryou: str, kingaku: bool = False) -> str`
 
 ```text
@@ -2514,10 +2528,16 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
   取消     作った後で出荷・受入を取り消したら SAL-<出荷番号>-C・PUR-<受入番号>-C（torikeshi＝true・moto_message_id＝元の
            メッセージID・取消理由）を作る。倉庫の出荷の確定の取消で準備中に戻した出荷は、新しい出荷番号で確定したときに
            SAL を作る（DESIGN_NOTES 222）
+  品目     品目は ITM_CD＋SUB1〜SUB3 で1つ。PUR・ACC の hinmoku は ITM_CD で、sub1・sub2・sub3 を並べる。SAL の明細の
+           hinmoku は表示用（ITM_CD と SUB1）のまま、itm_cd・sub1・sub2・sub3 を足す（DESIGN_NOTES 229）
   会計     ACC-<拠点>-<日付>：拠点・日ごとの受払の集計と工数。日は拠点のタイムゾーンの暦日で、拠点の前日までの日。
+           受払は ukeharai[]＝{kbn, hinmoku, sub1, sub2, sub3, suuryou}（品目×区分の合計。増減で、払は負）。数え方は
+           受払表と同じ（ukeharai.kyoten_hi_ukeharai）：kbn は受払区分、拠点間の移動は IDOU_DE（出発した拠点・出発の日）と
+           IDOU_IRI（到着した拠点・到着の日）。工程間の振替・分割・統合は拠点の中で相殺するので出さない（DESIGN_NOTES 229）。
            過去日付の受払の登録などでその日の集計が変わったときは、その日の最後のメッセージと内容（teisei・moto_message_id
            を除く）を比べ、違えば訂正版 ACC-<拠点>-<日付>-R2、-R3…（差分でなくその日の全量。teisei＝版の番号、
-           moto_message_id＝初回のID を足す）を作る。内容が同じなら作らない（DESIGN_NOTES 155）
+           moto_message_id＝初回のID を足す）を作る。内容が同じなら作らない（DESIGN_NOTES 155）。送った日の受払が
+           取消などですべて無くなったときは、空の全量（ukeharai＝[]）の訂正版を作る（DESIGN_NOTES 229）
 戻り値: {'sakusei': {宛先: 件数}}
 ```
 
