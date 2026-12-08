@@ -63,8 +63,9 @@ async def test_full_flow_1802(db):
     with fixed_clock(jst(27, 9, 8)):
         y2 = await kj.lot_yomikomi(db, NO, "JP1")
     assert y2["errors"] == [] and y2["koutei"]["step_no"] == 30 and y2["souchi_hitsuyou"]
+    # 必要量は小数4桁で四捨五入（DESIGN_NOTES 216。画面4の例の 0.99 L・あと 0.39 L は 2桁の丸めだった）
     assert [(b["itm_cd"], b["hitsuyou"], b["tani"]) for b in y2["buzai"]] == [
-        ("PL-MAT-11", D("2.48"), "kg"), ("PL-MAT-14", D("0.99"), "L"), ("PL-MAT-20", D("0.50"), "L"),
+        ("PL-MAT-11", D("2.48"), "kg"), ("PL-MAT-14", D("0.992"), "L"), ("PL-MAT-20", D("0.496"), "L"),
         ("PL-MAT-31", D("4.96"), "m")]
     assert y2["kanryou_nyuuryoku"]["mode"] == "RANK"
     assert [r["rank_cd"] for r in y2["kanryou_nyuuryoku"]["ranks"]] == ["A", "B"]
@@ -80,13 +81,13 @@ async def test_full_flow_1802(db):
         s1 = await kj.buzai_scan(db, "takahashi", j2["koutei_jisseki_id"], "JP1-0004790301")
         assert s1["status"] == "OK" and s1["suuryou"] == D("2.48") and s1["nokori_tensuu"] == 3
         s2 = await kj.buzai_scan(db, "takahashi", j2["koutei_jisseki_id"], "JP1-0004790355")
-        assert s2["status"] == "FUSOKU" and s2["buzai"]["fusoku"] == D("0.39")
-        assert s2["message"]["message"] == "あと 0.39 L。もう1本スキャンしてください" and s2["message"]["msg_no"] == 8
+        assert s2["status"] == "FUSOKU" and s2["buzai"]["fusoku"] == D("0.392")
+        assert s2["message"]["message"] == "あと 0.392 L。もう1本スキャンしてください" and s2["message"]["msg_no"] == 8
         with pytest.raises(GyoumuError) as e:
             await kj.kanryou(db, "takahashi", j2["koutei_jisseki_id"], rank_suu={"A": 300, "B": 170}, furyou={"MURA": 26})
         assert e.value.code == "BUZAI_MI_SCAN"
         s3 = await kj.buzai_scan(db, "takahashi", j2["koutei_jisseki_id"], "JP1-0004790356")
-        assert s3["status"] == "OK" and s3["suuryou"] == D("0.39")
+        assert s3["status"] == "OK" and s3["suuryou"] == D("0.392")
         await kj.buzai_scan(db, "takahashi", j2["koutei_jisseki_id"], "JP1-0004790461")
         s5 = await kj.buzai_scan(db, "takahashi", j2["koutei_jisseki_id"], "JP1-0004790268")
     assert s5["nokori_tensuu"] == 0 and all(b["joutai"] == "SUMI" for b in s5["buzai_list"])
@@ -118,8 +119,8 @@ async def test_full_flow_1802(db):
                          "ON l.lot_id = i.lot_id WHERE i.lot_henkan_id = $1 ORDER BY i.lot_henkan_nyuuryoku_id",
                          [h["lot_henkan_id"]])
     assert [(x["genpinhyo_no"], x["tounyuu_suuryou"]) for x in ins] == [
-        (NO, D(496)), ("JP1-0004790301", D("2.48")), ("JP1-0004790355", D("0.60")), ("JP1-0004790356", D("0.39")),
-        ("JP1-0004790461", D("0.50")), ("JP1-0004790268", D("4.96"))]
+        (NO, D(496)), ("JP1-0004790301", D("2.48")), ("JP1-0004790355", D("0.60")), ("JP1-0004790356", D("0.392")),
+        ("JP1-0004790461", D("0.496")), ("JP1-0004790268", D("4.96"))]
     outs = await db.query("SELECT sum(sanshutsu_suuryou) AS s, count(*) AS n FROM T_LOT_HENKAN_SHUTSURYOKU WHERE lot_henkan_id = $1",
                           [h["lot_henkan_id"]])
     assert (outs[0]["s"], outs[0]["n"]) == (D(496), 3)       # 数量収支：投入 496 = 300 + 170 + 26
@@ -136,7 +137,7 @@ async def test_full_flow_1802(db):
     assert (l["genzai_suuryou"], l["butsuri_joutai_kbn"]) == (D(0), "CONSUMED")
     assert (await lot(db, "JP1-0004790355"))["butsuri_joutai_kbn"] == "CONSUMED"
     assert (await lot(db, "JP1-0004790301"))["genzai_suuryou"] == D("22.52")
-    assert (await lot(db, "JP1-0004790356"))["genzai_suuryou"] == D("4.61")
+    assert (await lot(db, "JP1-0004790356"))["genzai_suuryou"] == D("4.608")
     la = await lot(db, "JP1-0004821804")
     assert (la["itm_cd"], la["sub1"], la["butsuri_joutai_kbn"], la["koutei_joutai_kbn"]) == ("SEMI-2040", "A", "WIP", "WAIT")
 
