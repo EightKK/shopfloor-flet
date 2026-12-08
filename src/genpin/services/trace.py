@@ -118,8 +118,9 @@ async def node_shousai(db: Database, genpinhyo_no: str) -> dict:
     """トレースのノード（ロット）の詳細：ロット、それを作ったロット変換、対象ロットとしての工程実績（作業者・装置・不良）、
     投入部材として使われた工程実績、検査結果、保留、受払、発行履歴、工程遷移履歴、受け入れたロットなら受入（仕入先・仕入先ロット番号）。
 
-    戻り値: {'lot': {...}, 'seisei_henkan': [{'lot_henkan_no','henkan_shubetsu_kbn','joutai_kbn','hassei_nichiji',
-              'koutei_jisseki_no','shutsuryoku_kbn','rank_cd','sanshutsu_suuryou'}],
+    戻り値: {'lot': {...}, 'seisei_henkan': [{'lot_henkan_no','henkan_shubetsu_kbn','joutai_kbn'（CANCELLED＝取り消した変換）,
+              'hassei_nichiji','koutei_jisseki_no','shutsuryoku_kbn','rank_cd','sanshutsu_suuryou',
+              'torikeshi_riyuu'（分割・統合の取消の理由。DESIGN_NOTES 226。無ければ None）}],
              'koutei_jisseki': [{'koutei_jisseki_no','joutai_kbn','chakushu_nichiji','kanryou_nichiji','ryouhin_suu','furyou_suu',
                                  'step_no','koutei_mei','kyoten_cd','sagyousha': [名前],'souchi': [装置コード],'furyou': {理由: 数}}],
              'kensa_kekka': [{'kensa_kekka_no','hantei_kbn','kensasha','touroku_nichiji','meisai': [...] }],
@@ -135,7 +136,9 @@ async def node_shousai(db: Database, genpinhyo_no: str) -> dict:
     lid = lot["lot_id"]
     seisei = await db.query("""
         SELECT h.lot_henkan_no, h.henkan_shubetsu_kbn, h.joutai_kbn, h.hassei_nichiji, j.koutei_jisseki_no,
-               o.shutsuryoku_kbn, o.rank_cd, o.sanshutsu_suuryou
+               o.shutsuryoku_kbn, o.rank_cd, o.sanshutsu_suuryou,
+               (SELECT c.torikeshi_riyuu FROM T_LOT_HENKAN c WHERE c.torikeshi_taishou_lot_henkan_id = h.lot_henkan_id
+                   AND c.sakujo_flg = 0 ORDER BY c.lot_henkan_id DESC LIMIT 1) AS torikeshi_riyuu
           FROM T_LOT_HENKAN_SHUTSURYOKU o JOIN T_LOT_HENKAN h ON h.lot_henkan_id = o.lot_henkan_id
           LEFT JOIN T_KOUTEI_JISSEKI j ON j.koutei_jisseki_id = h.koutei_jisseki_id
          WHERE o.lot_id = $1 AND o.sakujo_flg = 0 ORDER BY h.hassei_nichiji""", [lid])

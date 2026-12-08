@@ -5,6 +5,8 @@
 タブ2「仕入先受入」：仕入先・品目・数量・単価（初期値は仕入単価マスタ）・仕入先ロット番号・納品書番号を入れて受入
   （新しい現品票）。右は最近の受入（原価の権限があれば、行を押して締めていない受入の単価を直せる。DESIGN_NOTES 99・119）。
 タブ3「棚卸」：拠点の棚卸を始め、ロットをスキャンして実棚数量を入れ、確定で差異を棚卸調整にする。
+確定した出荷・仕入先受入の取消は、移動・出荷・受入の画面の「取消」で行う（出荷準備・最近の受入の「取消」から、種類を絞って
+開く。取消の入口を1か所にする。DESIGN_NOTES 222〜224）。
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from genpin.services import genka, idou, master, souko
 
 from .. import components as C
 from .. import theme as T
+from ..torikeshi import KENGEN_IDOU_TORIKESHI, torikeshi_kengen
 from .zaiko_ukeharai import KENGEN_SHIME, genka_kengen, ukeire_tanka_dialog
 
 ROUTE = "/souko"
@@ -248,6 +251,13 @@ class Souko:
         C.confirm_dialog(self.ctx, "配分の取消", f"出荷 {no} の配分を取り消します。出荷場のロットは棚に戻してください。",
                          run, ok_text="取り消す", danger=True)
 
+    def torikeshi_btn(self, shubetsu: str) -> list[ft.Control]:
+        """確定した出荷・受入の取消へ（移動・出荷・受入の画面の取消を種類で絞って開く。承認の権限のときだけ）。"""
+        if not torikeshi_kengen(self.ctx, KENGEN_IDOU_TORIKESHI):
+            return []
+        return [C.outline_button("取消", lambda: self.ctx.navigate("/idou", torikeshi=shubetsu), height=T.BTN_H, width=110,
+                                 icon=ft.Icons.UNDO, key=f"btn_torikeshi_{shubetsu.lower()}")]
+
     def tab_junbi(self) -> ft.Control:
         # 出荷番号と出荷先は1つの列に重ねる（左の区画は狭く、列を分けると出荷先が切れて読めない）
         t = C.SelTable([("出荷先・出荷番号", 5), ("品目", 3), ("ピッキング", 84, "right")], self.pick_junbi, key="sj")
@@ -264,7 +274,7 @@ class Souko:
             # Worklist＋FCL：左＝表のツールバー（題と件数・新しい出荷）＋表、右＝新規の配分か選んだ出荷の Object page
             begin = ft.Container(ft.Column([
                 C.list_toolbar("準備中の出荷", len(self.junbi),
-                               actions=[C.outline_button("新しい出荷", self.start_new, height=T.BTN_H, icon=ft.Icons.ADD,
+                               actions=self.torikeshi_btn("SHUKKA") + [C.outline_button("新しい出荷", self.start_new, height=T.BTN_H, icon=ft.Icons.ADD,
                                                          key="btn_new")]),
                 ft.Container(t.control, expand=True)], spacing=10, expand=True), padding=16)
             if self.new:
@@ -275,6 +285,7 @@ class Souko:
                 mid = C.empty_page("出荷が選ばれていません", hint="左から出荷を選ぶか、「新しい出荷」を押してください")
             return C.fcl(begin, mid, ratio=(4, 6))
         left = ft.Column([ft.Row([C.txt(f"準備中の出荷（{self.kyoten}）", T.FS_SUB, color=T.SUB, bold=True, expand=True),
+                                  *self.torikeshi_btn("SHUKKA"),
                                   C.primary_button("新しい出荷", self.start_new, height=T.BTN_H, width=170,
                                                    icon=ft.Icons.ADD, key="btn_new")],
                                  vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -555,12 +566,15 @@ class Souko:
             begin = C.column_page(
                 ft.Column([C.obj_section("受入の内容", form[1:7]), *form[7:]], spacing=16, tight=True),
                 header=C.object_header("仕入先から受入", sub=self.kyoten), footer=C.footer_bar([touroku]))
-            mid = ft.Container(ft.Column([C.list_toolbar("最近の受入", len(self.uk_rows)),
+            mid = ft.Container(ft.Column([C.list_toolbar("最近の受入", len(self.uk_rows),
+                                                          actions=self.torikeshi_btn("UKEIRE")),
                                           ft.Container(t.control, expand=True)], spacing=10, expand=True), padding=16)
             return C.fcl(begin, mid, ratio=(5, 5))
         return ft.Row([ft.Column(form, spacing=12, expand=42, scroll=ft.ScrollMode.AUTO),
                        ft.Container(width=1, bgcolor=T.LINE),
-                       ft.Column([C.txt("最近の受入", T.FS_SUB, color=T.SUB, bold=True), t.control], spacing=6, expand=58)],
+                       ft.Column([ft.Row([C.txt("最近の受入", T.FS_SUB, color=T.SUB, bold=True, expand=True),
+                                          *self.torikeshi_btn("UKEIRE")], vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                                  t.control], spacing=6, expand=58)],
                       spacing=16, vertical_alignment=ft.CrossAxisAlignment.STRETCH, expand=True)
 
     def tanka_dialog(self, ukeire_no: str):

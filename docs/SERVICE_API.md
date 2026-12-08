@@ -1235,6 +1235,19 @@ souko.haibun_torikeshi で準備を取り消せる。
           'kanou': bool|None（kakunin=False は None）,'error': None | dict}]（日時の新しい順）
 ```
 
+### `idou.torikeshi_rireki(db: Database, kyoten_cd: str, *, shubetsu: list[str] | None = None, kensuu: int = 20) -> list[dict]`
+
+```text
+拠点で取り消した取引（画面の「取り消した取引」。何も記録しない）。種類ごとに kensuu 件まで。
+拠点の決め方は torikeshi_kouho と同じ（出荷＝出荷拠点、受入＝受入拠点、出発の取消＝移動元、到着の取消＝移動先、
+分割・統合＝入力ロットの今の拠点）。到着の取消は、伝票が取消のあと更新されていない（輸送中のまま）ものだけ。
+
+引数: shubetsu＝TORIKESHI_SHUBETSU のキーの並びで絞る（省略時はすべて）
+戻り値: [{'shubetsu','shubetsu_mei','no'（取り消した取引の番号）,'torikeshi_nichiji','riyuu'（取消の理由）,
+          'torikeshisha'（取り消した利用者の表示名）,'naiyou'（行き先・相手など）,'genpinhyo_nos': [..]}]
+        （取消の日時の新しい順）
+```
+
 ### `idou.touchaku_torikeshi(db: Database, user: str, idou_denpyou_no: str, *, riyuu: str) -> dict`
 
 ```text
@@ -2602,8 +2615,9 @@ JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129�
 トレースのノード（ロット）の詳細：ロット、それを作ったロット変換、対象ロットとしての工程実績（作業者・装置・不良）、
 投入部材として使われた工程実績、検査結果、保留、受払、発行履歴、工程遷移履歴、受け入れたロットなら受入（仕入先・仕入先ロット番号）。
 
-戻り値: {'lot': {...}, 'seisei_henkan': [{'lot_henkan_no','henkan_shubetsu_kbn','joutai_kbn','hassei_nichiji',
-          'koutei_jisseki_no','shutsuryoku_kbn','rank_cd','sanshutsu_suuryou'}],
+戻り値: {'lot': {...}, 'seisei_henkan': [{'lot_henkan_no','henkan_shubetsu_kbn','joutai_kbn'（CANCELLED＝取り消した変換）,
+          'hassei_nichiji','koutei_jisseki_no','shutsuryoku_kbn','rank_cd','sanshutsu_suuryou',
+          'torikeshi_riyuu'（分割・統合の取消の理由。DESIGN_NOTES 226。無ければ None）}],
          'koutei_jisseki': [{'koutei_jisseki_no','joutai_kbn','chakushu_nichiji','kanryou_nichiji','ryouhin_suu','furyou_suu',
                              'step_no','koutei_mei','kyoten_cd','sagyousha': [名前],'souchi': [装置コード],'furyou': {理由: 数}}],
          'kensa_kekka': [{'kensa_kekka_no','hantei_kbn','kensasha','touroku_nichiji','meisai': [...] }],

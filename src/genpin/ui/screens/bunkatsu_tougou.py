@@ -8,6 +8,8 @@
 
 分割理由・統合理由：T_LOT_HENKAN.HENKAN_RIYUU_KBN に記録する（分割＝一部リワーク／サンプル抜き取り／出荷単位調整／その他、
 統合＝出荷単位調整／その他。選ばないと登録ボタンが押せない）。
+取消：この画面で行った分割・統合を取り消す（候補 → 理由を入れて取り消す。作ったロットは無効、元のロットは元の数量へ。
+承認の権限のときだけタブを出す。DESIGN_NOTES 226。部品は ui/torikeshi.py）。
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from genpin.services.errors import GyoumuError
 
 from .. import components as C
 from .. import theme as T
+from ..torikeshi import HENKAN_SHUBETSU, KENGEN_HENKAN_TORIKESHI, TorikeshiPanel, torikeshi_kengen
 
 ROUTE = "/bunkatsu-tougou"
 TITLE = "分割・統合"
@@ -33,6 +36,7 @@ TERMINAL = True
 # 分割・統合の理由（T_LOT_HENKAN.HENKAN_RIYUU_KBN に記録する。選択肢は codes.HENKAN_RIYUU_BY_SHUBETSU）
 BUNKATSU_RIYUU = [(c, label("HENKAN_RIYUU_KBN", c)) for c in HENKAN_RIYUU_BY_SHUBETSU["SPLIT"]]
 TOUGOU_RIYUU = [(c, label("HENKAN_RIYUU_KBN", c)) for c in HENKAN_RIYUU_BY_SHUBETSU["MERGE"]]
+MODES = ["bunkatsu", "tougou", "torikeshi"]   # タブの並び（取消は承認の権限のときだけ出す）
 LEFT_W = 270
 RIGHT_W = 310
 D0 = Decimal(0)
@@ -71,7 +75,11 @@ class BunkatsuTougou:
         self.ctx = ctx
         self.db = ctx.db
         self.root = ft.Container(expand=True)
-        self.mode = "tougou" if params.get("mode") == "tougou" else "bunkatsu"
+        self.mode = params.get("mode") if params.get("mode") in ("tougou", "torikeshi") else "bunkatsu"
+        self.can_torikeshi = torikeshi_kengen(ctx, KENGEN_HENKAN_TORIKESHI)   # 取消のタブ（DESIGN_NOTES 226）
+        if self.mode == "torikeshi" and not self.can_torikeshi:
+            self.mode = "bunkatsu"
+        self.tk: TorikeshiPanel | None = None
         # 分割
         self.moto: dict | None = None
         self.riyuu: str | None = None
@@ -101,14 +109,18 @@ class BunkatsuTougou:
 
     def subbar(self) -> ft.Control:
         items = [("分割", None), ("統合", (len(self.t_lots) or None) if not self.t_res else None)]
+        if self.can_torikeshi:
+            items.append(("取消", None))
         return ft.Container(
-            ft.Row([C.tabs(items, 0 if self.mode == "bunkatsu" else 1, self.set_mode), ft.Container(expand=True),
+            ft.Row([C.tabs(items, MODES.index(self.mode), self.set_mode), ft.Container(expand=True),
                     C.txt(f"{self.u.get('kyoten_cd', '')} {self.u.get('kyoten_mei', '')}", T.FS_SUB, color=T.SUB)],
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
             padding=ft.Padding.only(left=8, right=16), border=T.border_bottom())
 
     async def set_mode(self, i: int):
-        self.mode = "bunkatsu" if i == 0 else "tougou"
+        self.mode = MODES[i] if 0 <= i < len(MODES) else "bunkatsu"
+        if self.mode == "torikeshi":
+            await self.open_torikeshi()
         self.draw()
         await self.focus()
 
@@ -116,7 +128,16 @@ class BunkatsuTougou:
         if self.scan:
             await self.scan.focus()
 
+    async def open_torikeshi(self):
+        """取消のタブ：この拠点の人が行った分割・統合の候補を読み直す（DESIGN_NOTES 226）。"""
+        self.scan = None   # スキャン欄は無い（フォーカスを移さない）
+        if self.tk is None:
+            self.tk = TorikeshiPanel(self.ctx, HENKAN_SHUBETSU, redraw=self.draw)
+        await C.run_guarded(self.ctx, self.tk.load)
+
     def body(self) -> ft.Control:
+        if self.mode == "torikeshi" and self.tk is not None:
+            return ft.Container(self.tk.view(), padding=ft.Padding.symmetric(horizontal=24, vertical=16))
         if self.mode == "bunkatsu":
             return self.draw_b_result() if self.b_res else self.draw_bunkatsu()
         return self.draw_t_result() if self.t_res else self.draw_tougou()
@@ -600,6 +621,8 @@ async def build(ctx, params: dict) -> ft.Control:
         s.start_no = await C.run_guarded(ctx, lambda: _trace.genpinhyo_no_of(ctx.db, s.start_lot_id))
     if s.start_no and s.mode == "bunkatsu":
         await s.open_moto(s.start_no)
+    if s.mode == "torikeshi":
+        await s.open_torikeshi()
     s.draw()
     s.root.data = {"on_mount": s.focus}
     return s.root

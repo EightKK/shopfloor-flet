@@ -558,7 +558,7 @@ class Ukeharai:
                                              color=T.FAINT if x["bunkatsu_tougou"] else None)]
             if x["bunkatsu_tougou"]:
                 kubun.append(C.txt("分割・統合", T.FS_SMALL - 1, color=T.SUB))
-            elif x["torikeshi"]:
+            if x["torikeshi"]:   # 打ち消し（分割・統合の取消も。DESIGN_NOTES 222）
                 kubun.append(C.txt("取消", T.FS_SMALL - 1, color=T.ORANGE, bold=True))
             moto = ft.Column([C.txt(x["hasseimoto_mei"] + (f"　{x['aite_kyoten_cd']}" if x.get("aite_kyoten_cd") else ""),
                                     T.FS_SUB, max_lines=1),
