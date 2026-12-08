@@ -90,6 +90,8 @@ def arrow_head(p0, p1, size=11.0, width=8.0):
 
 def state_text(n: dict) -> tuple[str, str]:
     """ノードの状態の短い文言と色。"""
+    if n.get("sakujo_flg"):   # 取引の取消で無効にした現品票（起点に読んだとき。DESIGN_NOTES 226）
+        return "無効", T.RED
     if n.get("horyuu_flg"):
         return "保留中", T.ORANGE
     if n.get("hinshitsu_joutai_kbn") == "FAIL":

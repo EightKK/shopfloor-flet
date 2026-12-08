@@ -62,7 +62,11 @@ async def _nodes(db: Database, lot_ids: set[int]) -> dict[int, dict]:
 
 
 async def _trace(db, genpinhyo_no, sql, max_depth, key):
-    start = await get_lot(db, genpinhyo_no)
+    # 起点は取引の取消で無効にした現品票でもよい（node_shousai と同じ。トレース照会で「無効」と分かるように。DESIGN_NOTES 226）
+    start = await one(db, LOT_SELECT.replace("WHERE l.sakujo_flg = 0", "WHERE 1 = 1") + " AND l.genpinhyo_no = $1",
+                      [genpinhyo_no])
+    if not start:
+        raise GyoumuError("LOT_NASHI", genpinhyo_no=genpinhyo_no)
     edges = await db.query(sql, [start["lot_id"], max_depth])
     ids = {start["lot_id"]} | {e["oya_lot_id"] for e in edges} | {e["ko_lot_id"] for e in edges}
     info = await _nodes(db, ids)
