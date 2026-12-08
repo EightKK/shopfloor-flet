@@ -63,7 +63,8 @@ def _by(rows: list[dict], key: str) -> dict:
 # 工程（装置型式・作業標準・検査規格）の付帯情報
 # ---------------------------------------------------------------------------
 async def _koutei_futai(db: Database, koutei_ids: set) -> dict:
-    """工程ごとの装置型式（その型式の装置つき）・作業標準（最新の版。手順つき）・検査規格（最新の版）。
+    """工程ごとの装置型式（その型式の装置つき）・作業標準（承認済と作成中の版。手順つき）・検査規格（承認済と作成中の版）。
+    廃止の版は出さない（DESIGN_NOTES 220）。
     戻り値: {'katashiki': {koutei_id: [...]}, 'hyoujun': {koutei_id: [...]}, 'kensa': {koutei_id: [...]}}"""
     if not koutei_ids:
         return {"katashiki": {}, "hyoujun": {}, "kensa": {}}
@@ -86,12 +87,10 @@ async def _koutei_futai(db: Database, koutei_ids: set) -> dict:
     for r in kat:
         r["souchi"] = [{k: v for k, v in s.items() if k != "souchi_katashiki_id"} for s in sby.get(r["souchi_katashiki_id"], [])]
     hy = await db.query("""SELECT s.sagyou_hyoujun_id, s.koutei_id, s.hinmoku_id, i.itm_cd, i.sub1, i.hinmoku_mei, s.han,
-                                  s.hyoujun_jikan_fun, s.chuui_jikou, s.bunsho_sanshou
+                                  s.joutai_kbn, s.hyoujun_jikan_fun, s.chuui_jikou, s.bunsho_sanshou
                              FROM M_SAGYOU_HYOUJUN s JOIN M_HINMOKU i ON i.hinmoku_id = s.hinmoku_id
-                            WHERE s.koutei_id = ANY($1::bigint[]) AND s.sakujo_flg = 0
-                              AND NOT EXISTS (SELECT 1 FROM M_SAGYOU_HYOUJUN o WHERE o.hinmoku_id = s.hinmoku_id
-                                                 AND o.koutei_id = s.koutei_id AND o.han > s.han AND o.sakujo_flg = 0)
-                            ORDER BY i.itm_cd, i.sub1""", [ks])
+                            WHERE s.koutei_id = ANY($1::bigint[]) AND s.sakujo_flg = 0 AND s.joutai_kbn <> 'OBSOLETE'
+                            ORDER BY i.itm_cd, i.sub1, s.han""", [ks])
     tejun = []
     if hy:
         tejun = await db.query("""SELECT sagyou_hyoujun_tejun_id, sagyou_hyoujun_id, tejun_no, tejun_naiyou, kanri_point
@@ -100,14 +99,13 @@ async def _koutei_futai(db: Database, koutei_ids: set) -> dict:
     tby = _by(tejun, "sagyou_hyoujun_id")
     for r in hy:
         r["tejun"] = [{k: v for k, v in t.items() if k != "sagyou_hyoujun_id"} for t in tby.get(r["sagyou_hyoujun_id"], [])]
-    ke = await db.query("""SELECT s.kensa_kikaku_id, s.koutei_id, s.hinmoku_id, i.itm_cd, i.sub1, s.han, s.nukitori_houshiki_kbn,
+    ke = await db.query("""SELECT s.kensa_kikaku_id, s.koutei_id, s.hinmoku_id, i.itm_cd, i.sub1, s.han, s.joutai_kbn,
+                                  s.nukitori_houshiki_kbn,
                                   (SELECT count(*)::int FROM M_KENSA_KIKAKU_KOUMOKU m WHERE m.kensa_kikaku_id = s.kensa_kikaku_id
                                       AND m.sakujo_flg = 0) AS koumoku_suu
                              FROM M_KENSA_KIKAKU s JOIN M_HINMOKU i ON i.hinmoku_id = s.hinmoku_id
-                            WHERE s.koutei_id = ANY($1::bigint[]) AND s.sakujo_flg = 0
-                              AND NOT EXISTS (SELECT 1 FROM M_KENSA_KIKAKU o WHERE o.hinmoku_id = s.hinmoku_id
-                                                 AND o.koutei_id = s.koutei_id AND o.han > s.han AND o.sakujo_flg = 0)
-                            ORDER BY i.itm_cd, i.sub1""", [ks])
+                            WHERE s.koutei_id = ANY($1::bigint[]) AND s.sakujo_flg = 0 AND s.joutai_kbn <> 'OBSOLETE'
+                            ORDER BY i.itm_cd, i.sub1, s.han""", [ks])
     return {"katashiki": _by(kat, "koutei_id"), "hyoujun": _by(hy, "koutei_id"), "kensa": _by(ke, "koutei_id")}
 
 
@@ -377,13 +375,13 @@ async def bop_kousei(db: Database, seihin_bop_id: int) -> dict:
                      'souchi_katashiki': [{'koutei_souchi_katashiki_id','souchi_katashiki_id','souchi_katashiki_cd',
                          'souchi_katashiki_mei','kataban','souchi': [{'souchi_cd','souchi_mei','kadou_joutai_kbn','kyoten_cd',
                          'sagyouku_cd'}]}],
-                     'sagyou_hyoujun': [{'sagyou_hyoujun_id','hinmoku_id','itm_cd','sub1','hinmoku_mei','han','hyoujun_jikan_fun',
-                         'chuui_jikou','bunsho_sanshou','tejun': [{'sagyou_hyoujun_tejun_id','tejun_no','tejun_naiyou',
-                         'kanri_point'}]}]（その工程を実際に流れる品目 × その工程の最新の版）,
+                     'sagyou_hyoujun': [{'sagyou_hyoujun_id','hinmoku_id','itm_cd','sub1','hinmoku_mei','han','joutai_kbn',
+                         'hyoujun_jikan_fun','chuui_jikou','bunsho_sanshou','tejun': [{'sagyou_hyoujun_tejun_id','tejun_no',
+                         'tejun_naiyou','kanri_point'}]}]（その工程を実際に流れる品目 × その工程の承認済と作成中の版）,
                      'nagare_hinmoku_ids': [その工程を実際に流れる品目の ID。投入（主材）の登録があればその品目、無ければ
                          前の工程から来る品目。決まらなければ製品BOP に出てくる品目すべて],
-                     'kensa_kikaku': [{'kensa_kikaku_id','hinmoku_id','itm_cd','sub1','han','nukitori_houshiki_kbn',
-                         'koumoku_suu'}]}]}],
+                     'kensa_kikaku': [{'kensa_kikaku_id','hinmoku_id','itm_cd','sub1','han','joutai_kbn',
+                         'nukitori_houshiki_kbn','koumoku_suu'}]（承認済と作成中の版）}]}],
              'seni': [{'bop_seni_id','moto_id','moto_shiyou_jun','moto_koutei_group_mei','saki_id','saki_shiyou_jun',
                        'saki_koutei_group_mei','saki_step_id','saki_step_no','saki_koutei_mei','seni_shubetsu_kbn'}],
              'iriguchi': [{'hinmoku_id','itm_cd','sub1','hinmoku_mei','hinmoku_kbn','kijun_tani','shiyou_jun','koutei_group_mei',
@@ -583,7 +581,7 @@ async def sakujo(db: Database, user: str, table: str, row_id: int) -> dict:
     製品BOP＝使用箇所とその子・進み方、工程グループのステップ＝そのステップのグループ内遷移、工程グループ＝ステップ・遷移、
     作業標準＝手順。子を持たない表は hoshu.hoshu_sakujo と同じ。
 
-    版の決まり（承認済・廃止の版、旧版の作業標準は直せない）と、子以外からの参照（ロット・実績など）は hoshu と同じに断る。
+    版の決まり（承認済・廃止の版は直せない。作業標準も同じ）と、子以外からの参照（ロット・実績など）は hoshu と同じに断る。
     戻り値: {'id', 'ko': 消した子の行数}
     例外: HOSHU_HAN_KOTEI、HOSHU_SANSHOU_ARI、MASTER_NASHI
     """

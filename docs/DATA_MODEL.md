@@ -62,7 +62,7 @@
 | 法人による分離 | 全表に法人の列（HOUJIN_ID。所有を表す表では SHOYUU_HOUJIN_ID）を持ち、行レベルセキュリティで法人ごとに分ける。明細表も親と同じ値を持つ（表では記載を省略）。グループ共通マスタは除く。2法人にまたがる表は両側の列で判定する。 | 共通マスタ：M_HOUJIN、M_KYOUTSUU_HINMOKU、M_ROLE、M_ROLE_KENGEN、M_CODE／両側判定：T_LOT_TAIOU |
 | 時刻 | 日時はUTCで保存し、表示は拠点のタイムゾーンに直す。カレンダーなど日付だけの項目は拠点の現地日付。 | HASSEI_NICHIJI、HIZUKE |
 | 実績系 | 追記のみ。訂正は取消取引を追記して行い、元の取引は状態だけを取消に変える。 | T_LOT_HENKAN、T_LOT_UKEHARAI、T_KOUTEI_JISSEKI |
-| 版管理 | HAN（版）と TEKIYOU_KAISHI_BI（適用開始日）を持つ。承認済の版は変更せず、変更は新しい版で行う。 | M_SEIHIN_BOP、M_KOUTEI_GROUP、M_KENSA_KIKAKU |
+| 版管理 | HAN（版）と JOUTAI_KBN（版の状態：作成中・承認済・廃止）を持つ。変更できるのは作成中の版（と子の表）だけで、変更は新しい版（作成中）で行う。承認で作成中→承認済にし、同じ対象の承認済の版を廃止にする。有効な版＝承認済の版（承認したその場で切り替わる。日付で切り替える予約は持たない）。TEKIYOU_KAISHI_BI（適用開始日）はいつから有効になったかの記録で、今日より先の日付の版は承認できない。登録済みの製造指示は登録したときの版で作り切る（廃止の版でも、その版の未完了の指示を指定した発行はできる）。 | M_SEIHIN_BOP、M_KOUTEI_GROUP、M_KENSA_KIKAKU、M_SAGYOU_HYOUJUN |
 | 区分値 | CHECK制約で値を限定し、表示名は M_CODE に持つ。 | BUTSURI_JOUTAI_KBN、SHUKKASAKI_KBN |
 | 数量 | 品目の基準単位で持つ。他の単位は品目単位換算で変換する。 | GENZAI_SUURYOU、ZOUGEN_SUURYOU |
 | 削除 | 物理削除しない。論理削除（SAKUJO_FLG）の扱いは上の「共通列の扱い」による。 |  |
@@ -80,6 +80,7 @@
 | 取消は下流から順に | 出力ロットが下流の確定済み変換で使われている変換は取り消せない。下流の変換から順に取り消す。 | 取消時の検査 |
 | ロット対応は出荷と受入の両側が揃う | T_LOT_TAIOU は出荷明細と受入の両方を持つ。出荷側ロットは出荷済、受入側ロットはその受入で作ったロットであること。 | NOT NULL＋登録時の検査 |
 | ロットは常に1か所・1ステップに全量 | 所在拠点・現在ステップはロットに1つだけ持つ。一部だけ動かす・処理するときは先に分割する。 | 列の構造＋業務ルール |
+| ロットの状態の組み合わせ | 消費済・出荷済・廃棄は数量0、仕掛中は工程の中、使用箇所とステップ・戻り先と復帰先はそろって持つ、着手中は仕掛中か在庫、など（T_LOT の「状態の組み合わせ」）。物理状態は決まった向きにだけ動き、消費済・出荷済から戻すのは取消だけ。 | CHECK＋書き込みの入口の検査 |
 | 保留フラグと保留の一致 | 解除されていない保留が1件以上あるとき、そしてそのときだけ HORYUU_FLG＝真。 | 1トランザクション |
 | 不良の理由別の数と不良数の一致 | 工程実績不良の FURYOU_SUU の合計は、工程実績の FURYOU_SUU と一致すること。 | 完了登録時の検査 |
 | 採番範囲が重ならない | 拠点に割り当てる現品票番号の範囲は全社で重複しない。 | 排他制約（範囲型） |
@@ -139,7 +140,7 @@
 
 ### M_TORIHIKISAKI 取引先
 
-外注先とグループ会社は本システムが正本。顧客・仕入先は外部システムからの写し。
+ERP とつなぐときは、顧客・仕入先・外注先・グループ会社とも ERP が正本で、本システムは写しを持つ（現場用の属性 AITE_HOUJIN_ID だけを本システムで直す。ARCHITECTURE §10・DESIGN_NOTES 228）。上位なしで使うときは、外注先とグループ会社は本システムが正本。顧客・仕入先は外部システムからの写し。
 
 - PK TORIHIKISAKI_ID 取引先ID
 - FK HOUJIN_ID 法人
@@ -267,7 +268,7 @@
 - KOUTEI_GROUP_CD 工程グループコード
 - HAN 版
 - UK (HOUJIN_ID, KOUTEI_GROUP_CD, HAN)
-- TEKIYOU_KAISHI_BI 有効開始日
+- TEKIYOU_KAISHI_BI 適用開始日
 - JOUTAI_KBN 状態
 - 補 KOUTEI_GROUP_MEI 工程グループ名
 
@@ -303,7 +304,7 @@
 - FK HINMOKU_ID 対象品目（最終産出品）
 - HAN 版
 - UK (HINMOKU_ID, HAN)
-- TEKIYOU_KAISHI_BI 有効開始日
+- TEKIYOU_KAISHI_BI 適用開始日
 - JOUTAI_KBN 状態
 - FK HENKOU_IRAI_ID 変更依頼
 
@@ -357,7 +358,7 @@
 
 ### M_KENSA_KIKAKU 検査規格
 
-品目×工程ごとに版で管理する。
+品目×工程ごとに版で管理する。検査に使うのは承認済の版。
 
 - PK KENSA_KIKAKU_ID 検査規格ID
 - FK HOUJIN_ID 法人
@@ -365,6 +366,7 @@
 - FK KOUTEI_ID 工程
 - HAN 版
 - UK (HINMOKU_ID, KOUTEI_ID, HAN)
+- JOUTAI_KBN 状態
 - NUKITORI_HOUSHIKI_KBN 抜取方式
 
 ### M_KENSA_KIKAKU_KOUMOKU 検査規格項目
@@ -380,7 +382,7 @@
 
 ### M_SAGYOU_HYOUJUN 作業標準
 
-品目×工程ごとに版で管理する。工程実績入力の「作業標準」は、ロットの品目と今の工程の最新の版を出す。
+品目×工程ごとに版で管理する。工程実績入力の「作業標準」は、ロットの品目と今の工程の承認済の版を出す。
 
 - PK SAGYOU_HYOUJUN_ID 作業標準ID
 - FK HOUJIN_ID 法人
@@ -388,6 +390,7 @@
 - FK KOUTEI_ID 工程
 - HAN 版
 - UK (HINMOKU_ID, KOUTEI_ID, HAN)
+- JOUTAI_KBN 状態
 - HYOUJUN_JIKAN_FUN 標準作業時間（分）
 - CHUUI_JIKOU 注意事項
 - BUNSHO_SANSHOU 作業標準書の参照
@@ -443,7 +446,7 @@
 
 ### M_KANBAN かんばん設定
 
-後補充（生産指示かんばん）の設定。拠点（作って置く拠点）×対象品目（作って置く品目。製品BOPの対象品目）ごとに、回すかんばんの枚数、在庫1枚あたりの数量（収容数。対象品目の基準単位）、1枚で現品票を発行する数量（発行数量。発行する品目の基準単位）を持つ。現品票1枚をかんばん1枚とみなし、仕掛・在庫の枚数はロットから毎回数えて表に持たない。製品BOPの版は持たず、発行の時点で対象品目の承認済の版（適用開始日が今日以前で最も新しいもの）を使う。廃止は論理削除。
+後補充（生産指示かんばん）の設定。拠点（作って置く拠点）×対象品目（作って置く品目。製品BOPの対象品目）ごとに、回すかんばんの枚数、在庫1枚あたりの数量（収容数。対象品目の基準単位）、1枚で現品票を発行する数量（発行数量。発行する品目の基準単位）を持つ。現品票1枚をかんばん1枚とみなし、仕掛・在庫の枚数はロットから毎回数えて表に持たない。製品BOPの版は持たず、発行の時点で対象品目の承認済の版を使う。廃止は論理削除。
 
 - PK KANBAN_ID かんばんID
 - FK HOUJIN_ID 法人
@@ -503,6 +506,32 @@
 - SHIYOU_KIGEN_BI 使用期限（任意）
 - FK MAE_SEIZOU_SHIJI_ID 引継ぎ前の製造指示（任意。引継ぎの取消で戻す）
 
+状態の組み合わせ（DESIGN_NOTES 227）：ロットの状態は物理状態・工程状態・品質状態・保留・今の数量・現在の使用箇所とステップ・戻り先と復帰先の組み合わせで表す。下の「行として成り立つ条件」は T_LOT の CHECK 制約にし（`tools/gen_ddl.py` が `services/_lot_joutai.JOUKEN` から作る）、「物理状態の遷移」は services の書き込みの入口（`_lot_joutai.lot_touroku`・`lot_koushin`）で確かめる。保留・品質状態・用途は組み合わせを縛らない。数量0でも物理状態は変えない（棚卸で0になった在庫は在庫のまま。DESIGN_NOTES 56）。在庫のまま着手できる（物理状態＝在庫・工程状態＝着手中。DESIGN_NOTES 205）。出荷済・消費済でも工程の位置（使用箇所・ステップ・工程状態）は残す。
+
+| 条件 | 行として成り立つ条件 | CHECK |
+|---|---|---|
+| OWARI_SUURYOU | 消費済・出荷済・廃棄のロットは数量0 | `BUTSURI_JOUTAI_KBN NOT IN ('CONSUMED', 'SHIPPED', 'SCRAPPED') OR GENZAI_SUURYOU = 0` |
+| SHIKAKE_STEP | 仕掛中のロットは現在のステップを持つ | `BUTSURI_JOUTAI_KBN <> 'WIP' OR GENZAI_KOUTEI_GROUP_STEP_ID IS NOT NULL` |
+| SHIYOU_KASHO_STEP | 現在の使用箇所とステップは両方あるか両方無い | `(GENZAI_BOP_SHIYOU_KASHO_ID IS NULL) = (GENZAI_KOUTEI_GROUP_STEP_ID IS NULL)` |
+| KOUTEI_JOUTAI_STEP | 工程状態は現在のステップがあるときだけ持つ | `(GENZAI_KOUTEI_GROUP_STEP_ID IS NULL) = (KOUTEI_JOUTAI_KBN IS NULL)` |
+| SHIYOU_KASHO_BOP | 現在の使用箇所があれば製品BOP（版）を持つ | `GENZAI_BOP_SHIYOU_KASHO_ID IS NULL OR SEIHIN_BOP_ID IS NOT NULL` |
+| CHAKUSHU_BUTSURI | 着手中のロットは仕掛中か在庫 | `KOUTEI_JOUTAI_KBN IS DISTINCT FROM 'RUN' OR BUTSURI_JOUTAI_KBN IN ('WIP', 'STOCK')` |
+| REWORK_RYOUHOU | 戻り先と復帰先は両方あるか両方無い | `(MODORISAKI_KOUTEI_GROUP_STEP_ID IS NULL) = (FUKKISAKI_KOUTEI_GROUP_STEP_ID IS NULL)` |
+| REWORK_STEP | リワーク中（戻り先あり）のロットは現在のステップを持つ | `MODORISAKI_KOUTEI_GROUP_STEP_ID IS NULL OR GENZAI_KOUTEI_GROUP_STEP_ID IS NOT NULL` |
+
+| 物理状態（前） | 動ける先（同じ状態のままはいつでもよい） | 備考 |
+|---|---|---|
+| （新しいロット） | 仕掛中・在庫 |  |
+| 仕掛中（WIP） | 在庫・輸送中・消費済・出荷済・廃棄 |  |
+| 在庫（STOCK） | 仕掛中・輸送中・消費済・出荷済・廃棄 |  |
+| 輸送中（TRANSIT） | 仕掛中・在庫 |  |
+| 消費済（CONSUMED） | 仕掛中・在庫 | 取消の処理だけ |
+| 出荷済（SHIPPED） | 仕掛中・在庫 | 取消の処理だけ |
+| 廃棄（SCRAPPED） | （動かない） |  |
+| 予約（RESERVED） | （動かない） | 使っていない区分値（作れない） |
+
+論理削除したロット（SAKUJO_FLG＝1）は有効に戻さない。
+
 ### T_LOT_HENKAN ロット変換
 
 加工・組立・選別は工程実績が必須、分割・統合は任意。訂正は取消取引を追記して行う。
@@ -516,6 +545,7 @@
 - FK TORIKESHI_TAISHOU_LOT_HENKAN_ID 取消対象の変換
 - HASSEI_NICHIJI 発生日時
 - 補 HENKAN_RIYUU_KBN 変換理由区分（分割・統合のときだけ）
+- 補 TORIKESHI_RIYUU 取消理由（任意。分割・統合の取消の変換に入れる）
 
 ### T_LOT_HENKAN_NYUURYOKU ロット変換入力
 
@@ -592,7 +622,7 @@
 - YAKUWARI_KBN 区分
 - UK (KOUTEI_JISSEKI_ID, LOT_ID, YAKUWARI_KBN)
 - SUURYOU 数量
-- MAE_BUTSURI_JOUTAI_KBN 完了前の物理状態（任意。対象の行だけ。完了で入れ、完了の取消で戻す）
+- MAE_BUTSURI_JOUTAI_KBN 完了前の物理状態（任意。対象と投入部材の行。完了で入れ、完了の取消で戻す。部材は消費済から戻すときだけ使う）
 
 ### T_KOUTEI_JISSEKI_FURYOU 工程実績不良
 
@@ -773,7 +803,7 @@
 
 ### T_IDOU_DENPYOU 移動伝票
 
-同一法人内だけ。無償支給の外注も外注先拠点への移動伝票で表し、所有は自法人のまま。出発で物理状態＝輸送中・所在＝移動先拠点とし、到着で在庫に戻す。ロットは全量で動く（一部なら先に分割）。
+同一法人内だけ。無償支給の外注も外注先拠点への移動伝票で表し、所有は自法人のまま。出発で物理状態＝輸送中・所在＝移動先拠点とし、到着で在庫に戻す。ロットは全量で動く（一部なら先に分割）。出発の取消は伝票を取消にしてロットを出発前の拠点・場所・状態に戻し、到着の取消は伝票を輸送中に戻す。
 
 - PK IDOU_DENPYOU_ID 移動伝票ID
 - FK HOUJIN_ID 法人
@@ -786,6 +816,9 @@
 - SHUPPATSU_NICHIJI 出発日時
 - TOUCHAKU_NICHIJI 到着日時
 - JOUTAI_KBN 状態
+- MAE_BUTSURI_JOUTAI_KBN 出発前の物理状態（任意。出発で入れ、出発の取消で戻す）
+- FK MAE_HOKAN_BASHO_ID 出発前の場所（任意。出発で入れ、出発の取消で戻す）
+- TORIKESHI_RIYUU 取消理由（任意。出発・到着の取消の理由。最後の取消のもの）
 
 ### T_JUCHU 受注
 
@@ -834,7 +867,7 @@
 
 ### T_SHUKKA 出荷
 
-顧客は外部コードで参照する。外注先への出荷は有償支給だけ。相手側の伝票番号は文字列で持ち、照合はしない（受注から作った出荷は受注番号を入れる）。
+顧客は外部コードで参照する。外注先への出荷は有償支給だけ。相手側の伝票番号は文字列で持ち、照合はしない（受注から作った出荷は受注番号を入れる）。出荷済の取消は出荷を取消にし、打ち消しの受払（発生元＝出荷の取消）を追記する。倉庫で確定した出荷は、同じ明細の準備中の出荷を作り直す。
 
 - PK SHUKKA_ID 出荷ID
 - FK HOUJIN_ID 法人
@@ -846,6 +879,8 @@
 - GAIBU_DENPYOU_NO 相手伝票番号（参照のみ）
 - SHUKKA_NICHIJI 出荷日時
 - JOUTAI_KBN 状態
+- TORIKESHI_RIYUU 取消理由（任意。出荷済を取り消したとき）
+- FK MOTO_SHUKKA_ID 確定を取り消した元の出荷（任意。倉庫の出荷確定を取り消して準備に戻した出荷）
 
 ### T_SHUKKA_MEISAI 出荷明細
 
@@ -856,10 +891,12 @@
 - FK LOT_ID ロット
 - UK (SHUKKA_ID, LOT_ID)
 - SUURYOU 数量
+- MAE_BUTSURI_JOUTAI_KBN 出荷前の物理状態（任意。出荷で入れ、出荷の取消で戻す）
+- MAE_KOUTEI_JOUTAI_KBN 出荷前の工程状態（任意。出荷で入れ、出荷の取消で戻す）
 
 ### T_UKEIRE 受入
 
-受入で新しいロットを作る。受入予定は持たず、受入の事実を購買へ渡す。無償支給の外注の戻りは受入でなく移動伝票で表す。
+受入で新しいロットを作る。受入予定は持たず、受入の事実を購買へ渡す。無償支給の外注の戻りは受入でなく移動伝票で表す。取消は状態を取消にし、打ち消しの受払（発生元＝受入の取消）を追記して受入のロットを数量0・論理削除にする。
 
 - PK UKEIRE_ID 受入ID
 - FK HOUJIN_ID 受入法人
@@ -872,12 +909,14 @@
 - FK KYOTEN_ID 受入拠点
 - SUURYOU 数量
 - SHIIRESAKI_LOT_NO 仕入先ロットNo
+- JOUTAI_KBN 状態
+- TORIKESHI_RIYUU 取消理由（任意。受入を取り消したとき）
 - 補 UKEIRE_NICHIJI 受入日時
 - 補 UKEIRE_TANKA 受入単価（任意。受入の単位あたり・機能通貨）
 
 ### T_LOT_TAIOU 法人間ロット対応
 
-出荷明細と受入の両側を指す。2法人にまたがるため単一の HOUJIN_ID を持たず、行レベル分離は両ロットの所有法人の列で判定する。
+出荷明細と受入の両側を指す。2法人にまたがるため単一の HOUJIN_ID を持たず、行レベル分離は両ロットの所有法人の列で判定する。論理削除は受入を取り消したときだけ（出荷側は未受入に戻る）。
 
 - PK LOT_TAIOU_ID ロット対応ID
 - FK SHUKKA_LOT_ID 出荷側ロット
@@ -899,7 +938,7 @@
 
 ### T_TANAOROSHI_MEISAI 棚卸明細
 
-差異は確定時にロット受払（棚卸調整）として追記する。
+差異は確定時にロット受払（棚卸調整）として追記し、ロットの今の数量に加える（実棚の値で上書きしない）。帳簿数量は開始時のロットの数量を写し、実棚を入れるたびにその時点の数量に取り直す（差異＝実棚−帳簿。DESIGN_NOTES 217）。
 
 - PK TANAOROSHI_MEISAI_ID 棚卸明細ID
 - FK TANAOROSHI_ID 棚卸
@@ -1070,7 +1109,7 @@
 
 ### T_RENKEI_SOUSHIN 連携送信
 
-業務の更新と同じトランザクションで書き、別の処理が送る。
+業務の更新と同じトランザクションで書き、別の処理が送る（設計の意図）。いまの実装は、管理画面で人が「送るデータを作る」を押したときに取引から作って積み、送信は状態を変えるだけの模擬（ARCHITECTURE §10）。
 
 - PK RENKEI_SOUSHIN_ID 送信ID
 - FK HOUJIN_ID 法人

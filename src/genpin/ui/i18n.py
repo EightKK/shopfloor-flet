@@ -38,7 +38,11 @@ EN: dict[str, str] = {
     "品目コード": "Item code", "数量": "Qty", "状態": "Status", "工程": "Process", "区分": "Type", "所在": "Location",
     "所在拠点": "Site", "拠点": "Site", "法人": "Company", "所有法人": "Owner company", "作業区": "Work area",
     "作業者": "Operator", "装置": "Equipment", "装置型式": "Equipment type", "ステップ": "Step", "工程グループ": "Process group",
-    "製品BOP": "Product BOP", "製品BOP（版）": "Product BOP (version)", "版": "Version", "ロット": "Lot", "ロット数": "Lots",
+    "製品BOP": "Product BOP", "製品BOP（版）": "Product BOP (version)", "版": "Version", "製品BOP の版": "BOP version",
+    "新しい版を作って直す": "Create a new version to edit",
+    "新しい版（作成中）を作りました。直してから承認してください": "Created a new draft version. Edit it, then approve it",
+    "作業標準の新しい版（作成中）を作りました。直してから承認してください":
+    "Created a new draft of the work standard. Edit it, then approve it", "ロット": "Lot", "ロット数": "Lots",
     "ロット詳細": "Lot details", "ロット明細": "Lot list", "伝票番号": "Document no.", "種別": "Kind", "置き場所": "Storage",
     "便番号": "Shipment no.", "外部指示番号": "External order no.", "実施拠点": "Site", "使用箇所": "Usage", "単位": "Unit",
     "日時": "Date/time", "合計": "Total", "合計数量": "Total qty", "差異": "Difference", "帳簿": "Book", "実棚": "Counted",
@@ -51,7 +55,7 @@ EN: dict[str, str] = {
     "経過／標準": "Elapsed / std", "標準LT": "Std LT", "現在ステップ": "Current step", "工程状態": "Process status",
     "物理状態": "Physical status", "品質状態": "Quality status", "品質": "Quality", "産出": "Output", "投入": "Input",
     "良品": "Good", "不良": "Defect", "残り": "Remaining", "入力済": "Entered", "部材": "Materials",
-    "実績 / 必要": "Actual / required", "不良の理由": "Defect reasons", "中断の理由": "Pause reason",
+    "実績 / 必要": "Actual / required", "不要": "Not needed", "不良の理由": "Defect reasons", "中断の理由": "Pause reason",
     "保留の理由": "Hold reason", "理由（画面に出す説明）": "Reason (shown)", "機能": "Function", "権限": "Permissions",
     "表示名": "Name", "表示名（英語）": "Name (English)", "コード": "Code", "説明": "Description", "値": "Value",
     "順": "Order", "型式": "Model", "稼働状態": "Operating status", "タイムゾーン": "Time zone",
@@ -79,6 +83,13 @@ EN: dict[str, str] = {
     "処置が必要なロットはありません": "No lots need disposition", "取り消せる完了はありません": "No completions to cancel",
     "検査するロットの現品票をスキャン": "Scan tag to inspect", "訂正するロットの現品票をスキャン": "Scan tag to correct",
     "対象ロット": "Target lot", "産出した現品票": "Output tags", "状態・理由": "Status / reason",
+    # 取引の取消（移動・出荷・受入、分割・統合。DESIGN_NOTES 222〜226）
+    "取り消せる取引": "Transactions to reverse", "取り消せる取引はありません": "No transactions to reverse",
+    "取り消した取引": "Reversed transactions", "取り消した取引はありません": "No reversed transactions",
+    "取り消す取引を選んでください": "Select a transaction to reverse", "取消の理由": "Reason for reversal",
+    "取消の理由（必須）": "Reason for reversal (required)", "無効": "Void", "出荷の取消": "Reverse shipment",
+    "受入の取消": "Reverse receipt", "移動の出発の取消": "Reverse departure", "移動の到着の取消": "Reverse arrival",
+    "分割・統合の取消": "Reverse split / merge",
     # 倉庫
     "出荷準備": "Shipment prep", "仕入先受入": "Supplier receipt", "棚卸": "Stocktake", "新しい出荷": "New shipment",
     "新しい出荷（ロットを配分）": "New shipment (allocate lots)", "品目を足す": "Add item", "配分する": "Allocate",
@@ -270,6 +281,11 @@ EN: dict[str, str] = {
     "指示なし": "No order", "引き継げる在庫はありません": "No stock to hand over",
     "指示数量": "Order qty", "発行する品目": "Item to issue", "工程別の仕掛": "WIP by process", "理由": "Reason",
     "遅れ見込み": "Expected late", "製造指示を作る": "Create manufacturing order",
+    "良品なし": "No good output", "良品が出来ていません。「打切り」に理由を入れて閉じます":
+    "No good output was made. Close the order with a reason.",
+    "不合格のロットの処置（品質・訂正）を決めると、完了になるかを見直します":
+    "Decide the disposition of the failed lots (Quality) to re-check completion.",
+    "この指示を終えます。紐づいたロットはそのまま作れます。": "Ends this order. Linked lots can still be processed.",
     # かんばん（DESIGN_NOTES 190〜）
     "かんばん": "Kanban", "かんばんを選ぶ（任意）": "Select kanban (optional)", "かんばんなし": "No kanban",
     "かんばんへ戻る": "Back to kanban", "枚数": "Cards", "収容数": "Qty per card", "発行数量": "Issue qty",

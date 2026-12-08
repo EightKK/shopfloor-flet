@@ -4,6 +4,9 @@
 出す側の操作は利用者の拠点（ctx.user の kyoten_cd）にあるロット、受ける側の操作は移動先の拠点（移動伝票）か
 受入法人の拠点（法人間出荷・有償支給）で行う。上部バーの利用者切替で法人Bの担当にすれば受入ができる。
 受入済みの行には受入単価を出し、原価の登録（GENKA WRITE）があれば「単価を直す」で訂正できる（DESIGN_NOTES 149）。
+「取消」：拠点の出荷・受入・移動の出発・到着を取り消す（候補 → 理由を入れて取り消す。承認の権限。DESIGN_NOTES 222〜225。
+部品は ui/torikeshi.py）。伝票の詳細の「取消」から、その伝票を選んだ状態で開く。倉庫の出荷準備・仕入先受入からも来る
+（?torikeshi=SHUKKA|UKEIRE）。
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ from genpin.services import genka, idou, master
 from .. import components as C
 from ..i18n import lang
 from .. import theme as T
+from ..torikeshi import IDOU_SHUBETSU, KENGEN_IDOU_TORIKESHI, TorikeshiPanel, torikeshi_kengen
 from .zaiko_ukeharai import KENGEN_SHIME, genka_kengen, open_ukeire_tanka
 
 ROUTE = "/idou"
@@ -69,6 +73,7 @@ class IdouShukkaUkeire:
         self.aite = C.text_input("", hint="任意（控えとして残す）", key="aite_denpyou_no")
         self.tz = 9
         self.width = None
+        self.tk: TorikeshiPanel | None = None   # 取消（DESIGN_NOTES 222）
         self.root = ft.Container(expand=True, on_size_change=self.on_root_size)
 
     @property
@@ -122,6 +127,39 @@ class IdouShukkaUkeire:
         if d["saki_houjin_cd"] == u.get("houjin_cd"):
             return True, ""
         return False, f"受入は 法人{d['saki_houjin_cd']} {d['saki_houjin_mei'] or ''} の拠点で登録します"
+
+    # ---- 取消（DESIGN_NOTES 222〜225） ----
+    @property
+    def can_torikeshi(self) -> bool:
+        return torikeshi_kengen(self.ctx, KENGEN_IDOU_TORIKESHI)
+
+    def torikeshi_shubetsu(self, d: dict) -> str | None:
+        """伝票の詳細から取り消せる取引の種類（この拠点で取り消すもの。無ければ None）。"""
+        k = self.user.get("kyoten_cd")
+        if d["shubetsu"] == "IDOU":
+            if d["joutai"] == "TRANSIT" and d["moto_kyoten_cd"] == k:
+                return "SHUPPATSU"
+            if d["joutai"] == "DONE" and d["saki_kyoten_cd"] == k:
+                return "TOUCHAKU"
+            return None
+        if d["joutai"] != "PREP" and d["moto_kyoten_cd"] == k:
+            return "SHUKKA"
+        return None
+
+    async def open_torikeshi(self, filt: str | None = None, sel: str | None = None):
+        if not self.can_torikeshi:
+            return
+        self.tk = TorikeshiPanel(self.ctx, IDOU_SHUBETSU, redraw=self.draw, filt=filt, sel=sel)
+        await C.run_guarded(self.ctx, self.tk.load)
+        self.mode = "torikeshi"
+        self.ctx.log("idou-torikeshi", {"filt": filt, "sel": sel})
+        self.draw()
+
+    def draw_torikeshi(self) -> ft.Control:
+        back = C.outline_button("一覧へ戻る", self.back_to_list, width=150, key="btn_tk_back")
+        if C.is_fiori():
+            return C.fiori_page(self.tk.view_fiori(actions=[back]), own_surface=True)
+        return self.panel(self.tk.view(narrow=self.narrow, head=[back]), expand=True, padding=ft.Padding.all(14))
 
     # ---- 一覧の操作 ----
     async def pick(self, no):
@@ -438,7 +476,9 @@ class IdouShukkaUkeire:
 
     # ---- 描画 ----
     def draw(self):
-        if self.mode == "new":
+        if self.mode == "torikeshi" and self.tk is not None:
+            self.root.content = self.draw_torikeshi()
+        elif self.mode == "new":
             self.root.content = self.draw_new()
         elif self.mode == "result":
             self.root.content = self.draw_result()
@@ -496,6 +536,8 @@ class IdouShukkaUkeire:
         for c in tbl.body.controls:   # 選択中の行の地
             if getattr(c, "key", None) == f"row_{self.sel_no}":
                 c.bgcolor = T.SELECTED_BG
+        tk_btn = [C.outline_button("取消", self.open_torikeshi, height=52, width=110, size=T.FS_BODY, icon=ft.Icons.UNDO,
+                                   key="btn_torikeshi_open")] if self.can_torikeshi else []
         if C.is_fiori():
             # Worklist＋FCL：上の白い帯＝フィルターバー（区分）と状態の切替、左の列＝表のツールバー（題と件数・新規）＋表、
             # 右の列＝選んだ伝票の Object page
@@ -508,14 +550,14 @@ class IdouShukkaUkeire:
                            spacing=16, vertical_alignment=ft.CrossAxisAlignment.END)
             begin = ft.Container(ft.Column([
                 C.list_toolbar("移動伝票・出荷", len(self.rows),
-                               actions=[C.outline_button("新規（出発を登録）", self.open_new, width=200, size=T.FS_BODY,
-                                                         key="btn_new")]),
+                               actions=tk_btn + [C.outline_button("新規（出発を登録）", self.open_new, width=200,
+                                                                  size=T.FS_BODY, key="btn_new")]),
                 tbl.control], spacing=6, expand=True), padding=16)
             return C.fiori_page(C.fcl(begin, self.draw_detail(), ratio=(6, 4)),
                                 tabs=ft.Container(strip, padding=ft.Padding.only(top=8, bottom=6)), own_surface=True)
         left = self.panel(ft.Column([
             ft.Row([C.txt("移動伝票・出荷", T.FS_H2, bold=True), C.txt(f"{len(self.rows)}件", T.FS_BODY, color=T.SUB),
-                    ft.Container(expand=True),
+                    ft.Container(expand=True), *tk_btn,
                     C.primary_button("新規（出発を登録）", self.open_new, height=52, width=200, size=T.FS_BODY,
                                      key="btn_new")], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             C.txt(f"法人{u.get('houjin_cd')} {u.get('houjin_mei') or ''}　{u.get('kyoten_cd')} {u.get('kyoten_mei') or ''}"
@@ -584,6 +626,10 @@ class IdouShukkaUkeire:
         if tno:
             acts.append(C.outline_button("トレース照会", lambda: self.ctx.navigate("/trace", genpinhyo_no=tno),
                                          key="btn_to_trace"))
+        tsb = self.torikeshi_shubetsu(d) if self.can_torikeshi else None
+        if tsb:   # この伝票を選んだ状態で取消を開く（取り消せるかは開いた先で確かめる）
+            acts.append(C.outline_button("取消", lambda: self.open_torikeshi(tsb, d["denpyou_no"]), icon=ft.Icons.UNDO,
+                                         key="btn_to_torikeshi"))
         if fiori:
             # Object page：見出し（伝票番号・区分・状態の札・要点。右にトレース照会）、セクション「ロット」、
             # 到着・受入の登録はフッター（登録できないときは理由をセクションの上に）
@@ -595,8 +641,9 @@ class IdouShukkaUkeire:
                 attrs.append(("便番号" if d["shubetsu"] == "IDOU" else "相手伝票番号（参照）", d["aite_denpyou_no"]))
             header = C.object_header(C.txt(d["denpyou_no"], T.FS_H1, bold=True, key="detail_denpyou_no"),
                                      sub=d["kubun_mei"], tags=[C.badge(d["joutai_mei"], jk)], attrs=attrs,
-                                     actions=[a for a in acts if getattr(a, "key", None) == "btn_to_trace"])
-            body: list[ft.Control] = [a for a in acts if getattr(a, "key", None) not in ("btn_receive", "btn_to_trace")]
+                                     actions=[a for a in acts if getattr(a, "key", None) in ("btn_to_trace", "btn_to_torikeshi")])
+            body: list[ft.Control] = [a for a in acts if getattr(a, "key", None) not in ("btn_receive", "btn_to_trace",
+                                                                                         "btn_to_torikeshi")]
             body.append(C.obj_section("ロット", lines[n_head:n_head + len(d["lots"])], count=len(d["lots"])))
             if self.error is not None:
                 body.append(C.error_to_panel(self.error))
@@ -733,5 +780,8 @@ async def build(ctx, params: dict) -> ft.Control:
     await s.load()
     if params.get("tsumu"):   # ?tsumu=現品票番号&saki=行き先の拠点コード（工程実績入力の「移動を登録」）
         await s.start_from_lot(params["tsumu"], params.get("saki"), params.get("kubun_new"))
+    elif params.get("torikeshi"):   # ?torikeshi=SHUKKA|UKEIRE|SHUPPATSU|TOUCHAKU|1[&tk_no=番号]（倉庫・伝票の詳細から）
+        tk = params["torikeshi"]
+        await s.open_torikeshi(tk if tk in IDOU_SHUBETSU else None, params.get("tk_no"))
     s.draw()
     return s.root

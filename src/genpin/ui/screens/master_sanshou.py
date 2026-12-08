@@ -38,6 +38,11 @@ def _hin(row: dict) -> str:
     return f"{row.get('itm_cd') or ''} {row.get('sub1') or ''}".strip()
 
 
+def _han_badge(joutai: str) -> ft.Control:
+    """版の状態（作成中・承認済・廃止）のバッジ。4つの版の表で同じ（DESIGN_NOTES 220）。"""
+    return C.badge(label("HAN_JOUTAI_KBN", joutai), "ok" if joutai == "APPROVED" else "neutral")
+
+
 def _kigen_kensa(row: dict) -> str:
     """有効日数・出荷前検査の要約（どちらも無ければ空。DESIGN_NOTES 169・175）。"""
     return "・".join(x for x in (f"期限 {row['yuukou_nissuu']}日" if row.get("yuukou_nissuu") is not None else "",
@@ -481,7 +486,9 @@ class Master:
         if self.k_sel is None and ks:
             self.k_sel = ks[0]["kensa_kikaku_id"]
         items = [{"value": k["kensa_kikaku_id"], "label": f"{_hin(k)}　{k['koutei_mei']}",
-                  "sub": f"法人{k['houjin_cd']}　版{k['han']}　{k['nukitori_houshiki_kbn'] or ''}"} for k in ks]
+                  "sub": f"法人{k['houjin_cd']}　版{k['han']}（{label('HAN_JOUTAI_KBN', k['joutai_kbn'])}）"
+                         f"　{k['nukitori_houshiki_kbn'] or ''}",
+                  "color": T.TEXT if k["joutai_kbn"] == "APPROVED" else T.SUB} for k in ks]
         left = side_list(items, self.k_sel, self.pick_kensa, width=320, key="k")
         k = next((x for x in ks if x["kensa_kikaku_id"] == self.k_sel), None)
         t = SelTable([("No", 60), ("検査項目", 5), ("下限", 100, "right"), ("上限", 100, "right"), ("判定方式", 3)], key="kk",
@@ -493,14 +500,15 @@ class Master:
             begin = C.list_column("検査規格", len(ks), C.select_list(items, self.k_sel, self.pick_kensa, key="k"))
             if not k:
                 return C.fcl(begin, C.empty_page("検査規格を選んでください"))
-            header = C.object_header(f"{_hin(k)}　{k['koutei_mei']}",
+            header = C.object_header(f"{_hin(k)}　{k['koutei_mei']}", tags=[_han_badge(k["joutai_kbn"])],
                                      attrs=[("版", str(k["han"])), ("抜取方式", k["nukitori_houshiki_kbn"]),
                                             ("法人", f"法人{k['houjin_cd']}")])
             return C.fcl(begin, C.column_page(C.obj_section("検査項目", t.control, count=len(k["koumoku"])),
                                                header=header), ratio=(4, 6))
         right = ft.Column([
             ft.Row([C.txt(f"{_hin(k)}　{k['koutei_mei']}" if k else "", T.FS_H2, bold=True),
-                    C.txt(f"版{k['han']}　{k['nukitori_houshiki_kbn'] or ''}" if k else "", T.FS_SUB, color=T.SUB)],
+                    C.txt(f"版{k['han']}　{k['nukitori_houshiki_kbn'] or ''}" if k else "", T.FS_SUB, color=T.SUB),
+                    *([_han_badge(k["joutai_kbn"])] if k else [])],
                    spacing=14, vertical_alignment=ft.CrossAxisAlignment.END),
             ft.Container(height=6), t.control], spacing=4, expand=True)
         return ft.Row([left, ft.Container(right, expand=True, padding=ft.Padding.only(left=16))], spacing=0, expand=True,
@@ -516,8 +524,8 @@ class Master:
         if self.w_sel is None and ws:
             self.w_sel = ws[0]["sagyou_hyoujun_id"]
         items = [{"value": w["sagyou_hyoujun_id"], "label": f"{_hin(w)}　{w['koutei_mei']}",
-                  "sub": f"法人{w['houjin_cd']}　版{w['han']}" + ("" if w["saishin"] else "（旧版）"),
-                  "color": T.TEXT if w["saishin"] else T.SUB} for w in ws]
+                  "sub": f"法人{w['houjin_cd']}　版{w['han']}（{label('HAN_JOUTAI_KBN', w['joutai_kbn'])}）",
+                  "color": T.TEXT if w["joutai_kbn"] == "APPROVED" else T.SUB} for w in ws]
         left = side_list(items, self.w_sel, self.pick_hyoujun, width=320, key="w")
         w = next((x for x in ws if x["sagyou_hyoujun_id"] == self.w_sel), None)
         t = SelTable([("No", 60), ("手順の内容", 6), ("管理のポイント", 5)], key="wt", scroll=not C.is_fiori())
@@ -535,7 +543,7 @@ class Master:
                 return C.fcl(begin, C.empty_page("作業標準を選んでください"))
             header = C.object_header(
                 f"{_hin(w)}　{w['koutei_mei']}", sub=w["hinmoku_mei"],
-                tags=[] if w["saishin"] else [C.badge("旧版", "neutral")],
+                tags=[_han_badge(w["joutai_kbn"])],
                 attrs=[("版", str(w["han"])), ("標準作業時間（分）", C.fmt_qty(w["hyoujun_jikan_fun"])),
                        ("作業標準書", w["bunsho_sanshou"]), ("法人", f"法人{w['houjin_cd']}")])
             return C.fcl(begin, C.object_page(header, [
@@ -543,8 +551,8 @@ class Master:
                 C.obj_section("手順", t.control, count=len(w["tejun"]))]), ratio=(4, 6))
         right = ft.Column([
             ft.Row([C.txt(f"{_hin(w)}　{w['koutei_mei']}" if w else "", T.FS_H2, bold=True),
-                    C.txt((f"版{w['han']}　{w['hinmoku_mei']}" + ("" if w["saishin"] else "　旧版")) if w else "",
-                          T.FS_SUB, color=T.SUB)],
+                    C.txt(f"版{w['han']}　{w['hinmoku_mei']}" if w else "", T.FS_SUB, color=T.SUB),
+                    *([_han_badge(w["joutai_kbn"])] if w else [])],
                    spacing=14, vertical_alignment=ft.CrossAxisAlignment.END),
             ft.Container(height=4), *info, ft.Container(height=8), t.control], spacing=4, expand=True)
         return ft.Row([left, ft.Container(right, expand=True, padding=ft.Padding.only(left=16))], spacing=0, expand=True,

@@ -162,15 +162,15 @@ _UKE_SQL = """
           JOIN T_LOT l ON l.lot_id = u.lot_id
           LEFT JOIN T_LOT_HENKAN h ON u.hasseimoto_shubetsu_kbn = 'LOT_HENKAN' AND h.lot_henkan_id = u.hasseimoto_id
           LEFT JOIN T_KOUTEI_JISSEKI j ON j.koutei_jisseki_id = h.koutei_jisseki_id
-          LEFT JOIN T_UKEIRE ui ON u.hasseimoto_shubetsu_kbn = 'UKEIRE' AND ui.ukeire_id = u.hasseimoto_id
-          LEFT JOIN T_SHUKKA s ON u.hasseimoto_shubetsu_kbn = 'SHUKKA' AND s.shukka_id = u.hasseimoto_id
+          LEFT JOIN T_UKEIRE ui ON u.hasseimoto_shubetsu_kbn IN ('UKEIRE', 'UKEIRE_TORIKESHI') AND ui.ukeire_id = u.hasseimoto_id
+          LEFT JOIN T_SHUKKA s ON u.hasseimoto_shubetsu_kbn IN ('SHUKKA', 'SHUKKA_TORIKESHI') AND s.shukka_id = u.hasseimoto_id
           LEFT JOIN T_FUTEKIGOU f ON u.hasseimoto_shubetsu_kbn = 'FUTEKIGOU' AND f.futekigou_id = u.hasseimoto_id
           LEFT JOIN T_TANAOROSHI t ON u.hasseimoto_shubetsu_kbn = 'TANAOROSHI' AND t.tanaoroshi_id = u.hasseimoto_id
          WHERE u.sakujo_flg = 0 AND ($1::bigint IS NULL OR u.shoyuu_houjin_id = $1) {w}
          ORDER BY u.hassei_nichiji, u.lot_ukeharai_id"""
 _RIREKI_SQL = """
         SELECT r.lot_koutei_rireki_id, r.lot_id, r.koutei_group_step_id, r.jishou_kbn, r.koutei_jisseki_id, r.kyoten_id,
-               r.hassei_nichiji, r.touroku_nichiji, j.koutei_jisseki_no, j.koutei_group_step_id AS j_step_id
+               r.hassei_nichiji, r.touroku_nichiji, r.touroku_shori, j.koutei_jisseki_no, j.koutei_group_step_id AS j_step_id
           FROM T_LOT_KOUTEI_RIREKI r LEFT JOIN T_KOUTEI_JISSEKI j ON j.koutei_jisseki_id = r.koutei_jisseki_id
          WHERE r.sakujo_flg = 0 AND ($1::bigint IS NULL OR r.houjin_id = $1) {w}
          ORDER BY r.hassei_nichiji, r.lot_koutei_rireki_id"""
@@ -406,7 +406,8 @@ async def _shori(db: Database, *, houjin_id: int | None = None, kiten: dict | No
             # 分割・統合の産出は元のロットの位置へ。元のロットの投入も同じ段に置き、明細を 投入→産出 の順にする
             kind, phase = ("oya" if r["ukeharai_kbn"] == "OUTPUT" else "uke"), 0
         else:
-            kind, phase = "uke", (4 if t == first.get(r["lot_id"]) else 1)
+            # 出荷の取消の打ち消し（出荷＋）は同じ日時の遷移履歴（取消による戻り）の後＝戻した位置に入れる（DESIGN_NOTES 223）
+            kind, phase = "uke", (4 if t == first.get(r["lot_id"]) or r["hasseimoto_shubetsu_kbn"] == "SHUKKA_TORIKESHI" else 1)
         items.append((t, phase, r["lot_ukeharai_id"], kind, r))
     for r in d["idou"]:
         items.append((parse_ts(r["shuppatsu_nichiji"]), 2, r["idou_denpyou_id"], "shuppatsu", r))
@@ -457,7 +458,8 @@ async def _shori(db: Database, *, houjin_id: int | None = None, kiten: dict | No
         return {"hasseimoto_shubetsu_kbn": r["hasseimoto_shubetsu_kbn"], "hasseimoto_id": r["hasseimoto_id"],
                 "hasseimoto_no": r["hasseimoto_no"], "lot_henkan_id": r["lot_henkan_id"],
                 "henkan_shubetsu_kbn": r["henkan_shubetsu_kbn"],
-                "torikeshi": r["torikeshi_taishou_lot_henkan_id"] is not None,
+                "torikeshi": r["torikeshi_taishou_lot_henkan_id"] is not None
+                or r["hasseimoto_shubetsu_kbn"] in ("SHUKKA_TORIKESHI", "UKEIRE_TORIKESHI"),
                 "koutei_jisseki_id": r["koutei_jisseki_id"], "koutei_jisseki_no": r["koutei_jisseki_no"]}
 
     def joutai(T: datetime) -> dict:
@@ -557,6 +559,39 @@ async def _shori(db: Database, *, houjin_id: int | None = None, kiten: dict | No
     return {"events": events, "kiten_zan": d["kiten_zan"], "kiten_de": d["kiten_de"], "toraeta": toraeta}
 
 
+IDOU_RETSU = ("IDOU_DE", "IDOU_IRI")   # 移動の列（会計向けの合計では、この列キーを受払区分の代わりに使う）
+
+
+async def kyoten_hi_ukeharai(db: Database) -> list[dict]:
+    """拠点・日・品目・受払区分ごとの数量の合計（会計向けの連携 ACC の中身。kanri.renkei_sakusei。DESIGN_NOTES 229）。
+    受払表と同じイベント（_shori。全期間から）を、受払表と同じ日（イベントの拠点のタイムゾーンの暦日）で足す。
+      - 実の受払は受払区分（RECEIPT・OUTPUT・INPUT・SHIP・SCRAP・ADJUST）。数量は増減（払は負）。
+      - 拠点間の移動（移動伝票。外注先への無償支給・戻りを含む）は IDOU_DE（出発した拠点・出発の日に −数量）と
+        IDOU_IRI（到着した拠点・到着の日に ＋数量）。数量は出発のときのロットの数量。取り消した伝票・出発していない伝票は
+        出さない。輸送中（出発の後、到着の前）はどの拠点の合計にも入らない（受払表の期末残と同じ）。
+      - 工程間の振替（前工程から・次工程へ）と分割・統合は同じ拠点・同じ品目の中で相殺するので出さない（受払表も列に出さない）。
+    戻り値: [{'houjin_id'（ロットの所有法人）,'kyoten_id','hizuke': date,'hinmoku_id','kbn','suuryou': Decimal}]
+            （法人・拠点・日・品目・区分でまとめたもの。合計が0の組も出す）
+    """
+    tz = {r["kyoten_id"]: r["timezone"] for r in await db.query("SELECT kyoten_id, timezone FROM M_KYOTEN")}
+    out: dict[tuple, Decimal] = {}
+    for e in (await _shori(db))["events"]:
+        if e["retsu_cd"] in IDOU_RETSU:
+            kbn = e["retsu_cd"]
+        elif e["ukeharai_kbn"] and KBN_RETSU.get(e["ukeharai_kbn"]) == e["retsu_cd"]:
+            kbn = e["ukeharai_kbn"]
+        else:
+            continue
+        k = (e["houjin_id"], e["kyoten_id"], to_local(e["hassei_nichiji"], tz.get(e["kyoten_id"])).date(),
+             e["hinmoku_id"], kbn)
+        out[k] = out.get(k, Decimal(0)) + e["suuryou"]
+    return [{"houjin_id": k[0], "kyoten_id": k[1], "hizuke": k[2], "hinmoku_id": k[3], "kbn": k[4], "suuryou": q}
+            for k, q in out.items()]
+
+
+_SHUKKA_TORIKESHI_SHORI = ("IDOU.SHUKKA_TORIKESHI", "SOUKO.SHUKKA_KAKUTEI_TORIKESHI")
+
+
 def _seni(s: _St, r: dict, is_ng: bool) -> None:
     """遷移履歴1行でロットの位置を変える（DESIGN_NOTES 103）。"""
     j, step = r["jishou_kbn"], r["koutei_group_step_id"]
@@ -569,7 +604,9 @@ def _seni(s: _St, r: dict, is_ng: bool) -> None:
             s.step, s.done = step, False
         # 同じステップへの到着（移動の到着・分割の産出）は状態を変えない
     elif j == "CANCEL":
-        s.step, s.done = step, r["koutei_jisseki_id"] is None   # 工程実績の無い取消＝引継ぎの取消（終えた在庫へ戻る）
+        # 工程実績の無い取消＝引継ぎの取消（終えた在庫へ戻る）。出荷の取消（出荷で終えた法人間移動のステップへ戻す）は
+        # そのステップの途中（DESIGN_NOTES 223）
+        s.step, s.done = step, r["koutei_jisseki_id"] is None and r.get("touroku_shori") not in _SHUKKA_TORIKESHI_SHORI
     else:   # START・REWORK・RETURN・SKIP・HIKITSUGI ほか
         s.step, s.done = step, False
 

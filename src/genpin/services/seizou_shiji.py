@@ -10,13 +10,14 @@
   後で変わっても減らない）。着手分の合計は指示数量を超えられない（発行も引継ぎも）。
 - 進み具合は毎回数える（表に持たない）：着手分（発行分＋引継ぎ分）、未着手＝指示数量−着手分、
   内訳＝今紐づいているロット（数量あり・論理削除でない）を仕掛中・輸送中・在庫に分けた数（DESIGN_NOTES 187・189）。
-- 状態：未完了（OPEN）→ 完了（DONE。指示数量まで着手し、工程の残る仕掛＝仕掛中か輸送中で工程状態が待ち・着手中のロットが無い）
-  は joutai_minaoshi が自動で付け外しする（ロットの状態・数量・発行を変える処理がそれぞれ呼ぶ）。打切り（CLOSED）・取消（CANCELLED）は手で。
-  一覧・詳細はいまのロットから完了かを数え直して返す（保存した状態に頼らない）。
+- 状態：未完了（OPEN）→ 完了（DONE。指示数量まで着手し、工程の残る仕掛＝仕掛中か輸送中で工程状態が待ち・着手中のロットも、
+  処置待ちの不良＝数量のある不合格のロットも無く、良品が出来た）は joutai_minaoshi が自動で付け外しする（ロットの状態・数量・発行を
+  変える処理がそれぞれ呼ぶ）。良品が出来ないまま流し終えた指示は未完了のまま「良品なし」にする。打切り（CLOSED）・取消（CANCELLED）は手で。
+  一覧・詳細はいまのロットから完了かを数え直して返す（保存した状態に頼らない）。進み具合には良品の完成・処置待ちの不良・廃棄の数量も出す。
 - 警告（未完了のもの。GyoumuError WARN の to_dict）：納期遅れ（製造拠点の今日が納期の後）、遅れ見込み（仕掛のロットの残りの
   標準LTを拠点カレンダーの稼働日で今日に足すと納期の後）、着手遅れ（未着手が残っていて、着手期限＝納期−製品BOPの標準LTの合計
-  〈稼働日〉を過ぎた。コードは SEIZOU_HAKKOU_OKURE のまま）。
-判断は docs/DESIGN_NOTES.md 161〜168・186〜189。
+  〈稼働日〉を過ぎた。コードは SEIZOU_HAKKOU_OKURE のまま）、良品なし（SEIZOU_RYOUHIN_NASHI）。
+判断は docs/DESIGN_NOTES.md 161〜168・186〜189・218。
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ from genpin.schema.codes import label
 from ._common import LOT_SELECT, first_step_id, first_usage, get_kyoten, int_array, next_doc_no, step_info, \
     step_info_many, wariate
 from .errors import GyoumuError
+from ._lot_joutai import lot_koushin
 
 # 他のサービスから使う内部部品（UI からは使わない。SERVICE_API.md に載せない）
 _INTERNAL = ("joutai_minaoshi", "hakkou_kenshou", "hikitsugi_kenshou", "hikitsugi_shiji", "juutou", "juutou_torikeshi")
@@ -152,22 +154,83 @@ async def _shiji(db: Database, seizou_shiji_no: str) -> dict:
     return r
 
 
+# 良品の完成（DESIGN_NOTES 218）：指示のロットのうち工程をすべて終えた良品（工程状態＝完了・不合格でない・在庫／輸送中／
+# 出荷済／消費済。自分の工程の完了で投入として消費したロットは除く）は「今の数量＋後で外へ出た数量（出荷、別の変換への投入。
+# 分割と、産出がこの指示に残る統合は内側の動きなので数えない）」、次の製品へ引き継いだロット（MAE_SEIZOU_SHIJI_ID）は
+# 引継ぎの時点の受払の累計。どちらも数量が 0 より大きいものだけを数える。
+_KANSEI_SQL = """
+SELECT sid, tani, count(*) AS n, sum(q) AS q FROM (
+  SELECT l.seizou_shiji_id AS sid, l.tani,
+         l.genzai_suuryou - COALESCE((
+           SELECT sum(u.zougen_suuryou) FROM T_LOT_UKEHARAI u
+            WHERE u.lot_id = l.lot_id AND u.sakujo_flg = 0
+              AND (u.ukeharai_kbn = 'SHIP'
+                   OR (u.ukeharai_kbn = 'INPUT' AND u.hasseimoto_shubetsu_kbn = 'LOT_HENKAN' AND EXISTS (
+                         SELECT 1 FROM T_LOT_HENKAN h
+                          WHERE h.lot_henkan_id = u.hasseimoto_id AND h.joutai_kbn = 'CONFIRMED'
+                            AND h.torikeshi_taishou_lot_henkan_id IS NULL AND h.henkan_shubetsu_kbn <> 'SPLIT'
+                            AND NOT EXISTS (SELECT 1 FROM T_LOT_HENKAN_SHUTSURYOKU o JOIN T_LOT ol ON ol.lot_id = o.lot_id
+                                             WHERE o.lot_henkan_id = h.lot_henkan_id AND o.sakujo_flg = 0
+                                               AND ol.seizou_shiji_id = l.seizou_shiji_id))))), 0) AS q
+    FROM T_LOT l
+   WHERE l.seizou_shiji_id = ANY($1::bigint[]) AND l.sakujo_flg = 0 AND l.koutei_joutai_kbn = 'DONE'
+     AND l.hinshitsu_joutai_kbn <> 'FAIL' AND l.butsuri_joutai_kbn IN ('STOCK', 'TRANSIT', 'SHIPPED', 'CONSUMED')
+     AND (l.butsuri_joutai_kbn <> 'CONSUMED' OR NOT EXISTS (
+           SELECT 1 FROM T_KOUTEI_JISSEKI_LOT x
+             JOIN T_KOUTEI_JISSEKI j ON j.koutei_jisseki_id = x.koutei_jisseki_id AND j.joutai_kbn = 'DONE'
+             JOIN T_LOT_HENKAN h ON h.koutei_jisseki_id = j.koutei_jisseki_id AND h.joutai_kbn = 'CONFIRMED'
+                                AND h.torikeshi_taishou_lot_henkan_id IS NULL
+             JOIN T_LOT_HENKAN_NYUURYOKU n ON n.lot_henkan_id = h.lot_henkan_id AND n.lot_id = x.lot_id AND n.sakujo_flg = 0
+            WHERE x.lot_id = l.lot_id AND x.yakuwari_kbn = 'TARGET' AND x.sakujo_flg = 0))
+  UNION ALL
+  SELECT l.mae_seizou_shiji_id, l.tani,
+         COALESCE((SELECT sum(u.zougen_suuryou) FROM T_LOT_UKEHARAI u
+                    WHERE u.lot_id = l.lot_id AND u.sakujo_flg = 0
+                      AND u.hassei_nichiji <= COALESCE(
+                            (SELECT max(r.hassei_nichiji) FROM T_LOT_KOUTEI_RIREKI r
+                              WHERE r.lot_id = l.lot_id AND r.jishou_kbn = 'HIKITSUGI' AND r.sakujo_flg = 0),
+                            u.hassei_nichiji)), 0)
+    FROM T_LOT l
+   WHERE l.mae_seizou_shiji_id = ANY($1::bigint[]) AND l.sakujo_flg = 0
+) k
+WHERE q > 0
+GROUP BY 1, 2 ORDER BY 1, 2
+"""
+
+
+def _ryou(m: dict[str, Decimal]) -> list[dict]:
+    return [{"suuryou": q, "tani": t} for t, q in m.items()]
+
+
 async def _progress(db: Database, rows: list[dict]) -> list[dict]:
-    """rows（_BASE_SQL の行）に進み具合を足す（照会2回）。着手分は製造指示充当から、内訳・完了は今紐づいたロットから数える。"""
+    """rows（_BASE_SQL の行）に進み具合を足す（照会4回。指示の件数によらない）。着手分は製造指示充当から、内訳・仕掛・
+    処置待ちの不良は今紐づいたロットから、良品の完成は _KANSEI_SQL、廃棄は受払（廃棄）から数える（DESIGN_NOTES 218）。"""
     ids = [r["seizou_shiji_id"] for r in rows]
     juutou: dict[int, dict[str, Decimal]] = {}
     live: dict[int, list[dict]] = {}
+    kansei: dict[int, dict[str, Decimal]] = {}
+    haiki: dict[int, dict[str, Decimal]] = {}
     if ids:
+        arr = int_array(ids)
         for x in await db.query("""SELECT j.seizou_shiji_id, j.juutou_kbn, sum(j.suuryou) AS q FROM T_SEIZOU_SHIJI_JUUTOU j
                                      JOIN T_LOT l ON l.lot_id = j.lot_id AND l.sakujo_flg = 0
                                     WHERE j.seizou_shiji_id = ANY($1::bigint[]) AND j.sakujo_flg = 0
-                                    GROUP BY 1, 2""", [int_array(ids)]):
+                                    GROUP BY 1, 2""", [arr]):
             juutou.setdefault(x["seizou_shiji_id"], {})[x["juutou_kbn"]] = D(x["q"])
         for x in await db.query("""SELECT l.seizou_shiji_id, l.butsuri_joutai_kbn, l.koutei_joutai_kbn, l.tani,
+                                          (l.hinshitsu_joutai_kbn = 'FAIL') AS fail,
                                           count(*) AS n, sum(l.genzai_suuryou) AS q FROM T_LOT l
                                     WHERE l.seizou_shiji_id = ANY($1::bigint[]) AND l.sakujo_flg = 0 AND l.genzai_suuryou > 0
-                                    GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4""", [int_array(ids)]):
+                                    GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5""", [arr]):
             live.setdefault(x["seizou_shiji_id"], []).append(x)
+        for x in await db.query(_KANSEI_SQL, [arr]):
+            m = kansei.setdefault(x["sid"], {})
+            m[x["tani"]] = m.get(x["tani"], Decimal(0)) + D(x["q"])
+        for x in await db.query("""SELECT l.seizou_shiji_id, l.tani, -sum(u.zougen_suuryou) AS q FROM T_LOT_UKEHARAI u
+                                     JOIN T_LOT l ON l.lot_id = u.lot_id AND l.sakujo_flg = 0
+                                    WHERE l.seizou_shiji_id = ANY($1::bigint[]) AND u.ukeharai_kbn = 'SCRAP' AND u.sakujo_flg = 0
+                                    GROUP BY 1, 2 HAVING sum(u.zougen_suuryou) <> 0 ORDER BY 1, 2""", [arr]):
+            haiki.setdefault(x["seizou_shiji_id"], {})[x["tani"]] = D(x["q"])
     for r in rows:
         sid = r["seizou_shiji_id"]
         shiji = D(r["shiji_suuryou"])
@@ -176,6 +239,7 @@ async def _progress(db: Database, rows: list[dict]) -> list[dict]:
         hk = hakkou + hikitsugi
         uchi = {"SHIKAKARI": {"lot_suu": 0, "suuryou": {}}, "YUSOU": {"lot_suu": 0, "suuryou": {}},
                 "ZAIKO": {"lot_suu": 0, "suuryou": {}}}
+        furyou = {"lot_suu": 0, "suuryou": {}}
         mikanryou = 0
         for x in live.get(sid, []):
             kbn = {"WIP": "SHIKAKARI", "TRANSIT": "YUSOU", "STOCK": "ZAIKO"}.get(x["butsuri_joutai_kbn"])
@@ -185,7 +249,13 @@ async def _progress(db: Database, rows: list[dict]) -> list[dict]:
                 u["suuryou"][x["tani"]] = u["suuryou"].get(x["tani"], Decimal(0)) + D(x["q"])
             if x["butsuri_joutai_kbn"] in ("WIP", "TRANSIT") and x["koutei_joutai_kbn"] in ("WAIT", "RUN"):
                 mikanryou += int(x["n"])
-        kanryou = hk >= shiji and mikanryou == 0
+            elif kbn and x["fail"]:
+                # 処置の決まっていない不良（不合格のロット。手直し・特採・廃棄まで終わっていない。DESIGN_NOTES 218）
+                furyou["lot_suu"] += int(x["n"])
+                furyou["suuryou"][x["tani"]] = furyou["suuryou"].get(x["tani"], Decimal(0)) + D(x["q"])
+        ks = kansei.get(sid, {})
+        nagashi_owari = hk >= shiji and mikanryou == 0 and furyou["lot_suu"] == 0
+        kanryou = nagashi_owari and bool(ks)
         st = r["hozon_joutai_kbn"]
         joutai = st if st in ("CLOSED", "CANCELLED") else ("DONE" if kanryou else "OPEN")
         if st == "CANCELLED":
@@ -198,14 +268,18 @@ async def _progress(db: Database, rows: list[dict]) -> list[dict]:
             sh = "MI_HAKKOU"
         elif hk < shiji:
             sh = "ICHIBU"
+        elif nagashi_owari:
+            sh = "RYOUHIN_NASHI"   # 流し終えたのに良品が1つも出来ていない（人が打切りで閉じる。DESIGN_NOTES 218）
         else:
             sh = "SHIKAKARI"
         r.update({"chakushu_suu": hk, "hakkou_suu": hakkou, "hikitsugi_suu": hikitsugi,
                   "mi_chakushu_suu": max(shiji - hk, Decimal(0)) if joutai == "OPEN" else Decimal(0),
                   "mikanryou_lot_suu": mikanryou, "joutai_kbn": joutai, "shinchoku": sh,
-                  "uchiwake": {k: {"lot_suu": v["lot_suu"],
-                                   "suuryou": [{"suuryou": q, "tani": t} for t, q in v["suuryou"].items()]}
-                               for k, v in uchi.items()}})
+                  "uchiwake": {k: {"lot_suu": v["lot_suu"], "suuryou": _ryou(v["suuryou"])} for k, v in uchi.items()},
+                  "kansei": _ryou(ks), "furyou": {"lot_suu": furyou["lot_suu"], "suuryou": _ryou(furyou["suuryou"])},
+                  "haiki": _ryou(haiki.get(sid, {})),
+                  # 指示数量との過不足（完成の単位が指示の単位だけのとき。換算はしない。DESIGN_NOTES 161・218）
+                  "kabusoku": ks[r["tani"]] - shiji if ks and set(ks) == {r["tani"]} else None})
     return rows
 
 
@@ -227,7 +301,13 @@ def _zan_text(r: dict) -> str:
     n = r["mikanryou_lot_suu"]
     if n:
         parts.append(f"仕掛 {n} ロット")
+    if r["furyou"]["lot_suu"]:
+        parts.append(f"処置待ちの不良 {r['furyou']['lot_suu']} ロット")
     return "・".join(parts) or "—"
+
+
+def _ryou_text(v: list[dict]) -> str:
+    return "・".join(f"{norm(x['suuryou'])} {x['tani']}" for x in v)
 
 
 async def _warnings(db: Database, rows: list[dict]) -> list[dict]:
@@ -296,6 +376,9 @@ async def _warnings(db: Database, rows: list[dict]) -> list[dict]:
         if r["mi_chakushu_suu"] > 0 and kyou > kigen:
             kei.append(GyoumuError("SEIZOU_HAKKOU_OKURE", kigen_bi=kigen.isoformat(), nouki_bi=nouki.isoformat(), lt=lt_all,
                                    mi_chakushu=f"{norm(r['mi_chakushu_suu'])} {r['tani']}").to_dict())
+        if r["shinchoku"] == "RYOUHIN_NASHI":
+            kei.append(GyoumuError("SEIZOU_RYOUHIN_NASHI", chakushu=f"{norm(r['chakushu_suu'])} {r['tani']}",
+                                   ushinai=f"（廃棄 {_ryou_text(r['haiki'])}）" if r["haiki"] else "").to_dict())
         for e in kei:
             e["detail"]["seizou_shiji_no"] = r["seizou_shiji_no"]
         r["keikoku"] = kei
@@ -312,7 +395,8 @@ def _view(r: dict) -> dict:
             "yuusendo_kbn": r["yuusendo_kbn"], "joutai_kbn": r["joutai_kbn"], "hozon_joutai_kbn": r["hozon_joutai_kbn"],
             "shinchoku": r["shinchoku"], "chakushu_suu": r["chakushu_suu"], "hakkou_suu": r["hakkou_suu"],
             "hikitsugi_suu": r["hikitsugi_suu"], "mi_chakushu_suu": r["mi_chakushu_suu"],
-            "mikanryou_lot_suu": r["mikanryou_lot_suu"], "uchiwake": r["uchiwake"],
+            "mikanryou_lot_suu": r["mikanryou_lot_suu"], "uchiwake": r["uchiwake"], "kansei": r["kansei"],
+            "furyou": r["furyou"], "haiki": r["haiki"], "kabusoku": r["kabusoku"],
             "juchu_no": r["juchu_no"], "gyou_no": r["gyou_no"], "gaibu_shiji_no": r["gaibu_shiji_no"],
             "kanryou_riyuu": r["kanryou_riyuu"], "bikou": r["bikou"], "kyou": r["kyou"].isoformat(),
             "chakushu_kigen": r["chakushu_kigen"], "mikomi_bi": r["mikomi_bi"], "keikoku": r["keikoku"]}
@@ -350,8 +434,10 @@ async def _bop_hinmoku(db: Database, seihin_bop_id: int, hinmoku_id: int) -> tup
 async def joutai_minaoshi(db: Database, user: str, *, lot_ids=(), seizou_shiji_ids=()) -> list[str]:
     """ロット（lot_ids）が紐づく製造指示と seizou_shiji_ids の、保存した状態（未完了・完了）を数え直した状態に合わせる。
 
-    完了＝指示数量まで着手し（発行・引継ぎ）、工程の残る仕掛（仕掛中か輸送中で、工程状態が待ち・着手中のロット）が無い。
-    満たさなくなれば未完了に戻す。打切り・取消は変えない。呼び出し側のトランザクションの中で呼ぶ（DESIGN_NOTES 164・186）。
+    完了＝指示数量まで着手し（発行・引継ぎ）、工程の残る仕掛（仕掛中か輸送中で、工程状態が待ち・着手中のロット）も
+    処置待ちの不良（数量のある不合格のロット）も無く、良品が出来た（工程をすべて終えた良品か、次の製品へ引き継いだロットがある）。
+    良品が出来ないまま流し終えた指示は未完了のまま（進み具合＝良品なし）。満たさなくなれば未完了に戻す。打切り・取消は変えない。
+    呼び出し側のトランザクションの中で呼ぶ（DESIGN_NOTES 164・186・218）。
     戻り値: 状態を変えた製造指示番号の list
     """
     ids = {int(i) for i in seizou_shiji_ids if i is not None}
@@ -375,6 +461,8 @@ async def joutai_minaoshi(db: Database, user: str, *, lot_ids=(), seizou_shiji_i
 async def hakkou_kenshou(db: Database, seizou_shiji_no: str, *, seihin_bop_id: int, hinmoku_id: int, kyoten_id: int,
                          suuryou: Decimal) -> dict:
     """現品票の発行で指示を使えるか（genpinhyo.hakkou が呼ぶ）。未完了・製品BOP・品目・発行拠点が同じ・着手分＋今回 ≤ 指示数量。
+    指示の製品BOP の版が後の承認で廃止になっていても、その版のまま発行できる（登録済みの指示は登録したときの版で作り切る。
+    版の状態は genpinhyo.hakkou が確かめる。DESIGN_NOTES 219）。
     戻り値: 製造指示の行（seizou_shiji_id など）。例外: MASTER_NASHI, SEIZOU_SHIJI_JOUTAI, SEIZOU_SHIJI_FUICCHI, SEIZOU_SHIJI_CHOUKA"""
     r = (await _progress(db, [await _shiji(db, seizou_shiji_no)]))[0]
     if r["joutai_kbn"] != "OPEN":
@@ -403,7 +491,8 @@ async def hakkou_kenshou(db: Database, seizou_shiji_no: str, *, seihin_bop_id: i
 async def hikitsugi_kenshou(db: Database, seizou_shiji_no: str, *, lot: dict, seihin_bop_id: int) -> dict:
     """次の製品への引継ぎで指示を選べるか（koutei_jisseki.hikitsugi が呼ぶ。ロットの今の充当は外してから呼ぶ）。
     未完了・製品BOP が引継ぎ先と同じ・品目がロットの品目と同じ・製造拠点がロットの所在拠点と同じ・単位が同じ・
-    着手分＋ロットの数量 ≤ 指示数量（DESIGN_NOTES 188）。
+    着手分＋ロットの数量 ≤ 指示数量（DESIGN_NOTES 188）。指示の製品BOP の版が廃止になっていても、引継ぎ先がその版なら選べる
+    （発行と同じく、登録済みの指示は登録したときの版で作り切る。廃止の版への引継ぎは指示を指定したときだけ。DESIGN_NOTES 219）。
     戻り値: 製造指示の行。例外: MASTER_NASHI, SEIZOU_SHIJI_JOUTAI, SEIZOU_SHIJI_FUICCHI, SEIZOU_HIKITSUGI_CHOUKA"""
     r = (await _progress(db, [await _shiji(db, seizou_shiji_no)]))[0]
     if r["joutai_kbn"] != "OPEN":
@@ -434,7 +523,7 @@ async def hikitsugi_kenshou(db: Database, seizou_shiji_no: str, *, lot: dict, se
 
 async def hikitsugi_shiji(db: Database, seihin_bop_ids, kyoten_ids) -> list[dict]:
     """引継ぎで選べる製造指示の候補の元（koutei_jisseki が引継ぎの候補に添える）：製品BOP・製造拠点が当たる未完了の指示を
-    優先度→納期→番号の順に（照会3回）。ロットの品目・単位・数量での絞り込みは呼び出し側。
+    優先度→納期→番号の順に（照会5回）。ロットの品目・単位・数量での絞り込みは呼び出し側。
     戻り値: [{'seizou_shiji_id','seizou_shiji_no','seihin_bop_id','hinmoku_id','kyoten_id','tani','nouki_bi','yuusendo_kbn',
               'shiji_suuryou','chakushu_suu','nokori'}]"""
     bids = list({int(i) for i in seihin_bop_ids})
@@ -487,11 +576,10 @@ async def juutou_ikou(db: Database) -> None:
                          WHERE l.sakujo_flg = 0 AND u.zougen_suuryou > 0
                            AND NOT EXISTS (SELECT 1 FROM T_SEIZOU_SHIJI_JUUTOU j WHERE j.lot_id = l.lot_id
                                             AND j.juutou_kbn = 'HAKKOU' AND j.sakujo_flg = 0)""", [S_IKOU])
-    await db.execute("""UPDATE T_LOT l SET mae_seizou_shiji_id = l.seizou_shiji_id, seizou_shiji_id = NULL,
-                               koushin_shori = $1, koushin_nichiji = now()
-                          FROM T_SEIZOU_SHIJI s
-                         WHERE s.seizou_shiji_id = l.seizou_shiji_id AND l.seihin_bop_id IS DISTINCT FROM s.seihin_bop_id""",
-                     [S_IKOU])
+    for r in await db.query("""SELECT l.* FROM T_LOT l JOIN T_SEIZOU_SHIJI s ON s.seizou_shiji_id = l.seizou_shiji_id
+                                WHERE l.seihin_bop_id IS DISTINCT FROM s.seihin_bop_id ORDER BY l.lot_id"""):
+        await lot_koushin(db, "SYSTEM", S_IKOU, r["lot_id"],
+                          {"mae_seizou_shiji_id": r["seizou_shiji_id"], "seizou_shiji_id": None}, ima=r)
     ids = [r["seizou_shiji_id"] for r in await db.query(
         "SELECT seizou_shiji_id FROM T_SEIZOU_SHIJI WHERE joutai_kbn IN ('OPEN', 'DONE') AND sakujo_flg = 0")]
     await joutai_minaoshi(db, "SYSTEM", seizou_shiji_ids=ids)
@@ -552,16 +640,21 @@ async def touroku(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: in
 
 
 async def henkou(db: Database, user: str, seizou_shiji_no: str, *, suuryou=None, nouki_bi=None, yuusendo: str | None = None,
-                 bikou=_MISHITEI) -> dict:
-    """指示数量・納期・優先度・備考を変える（未完了・完了のとき。None は変えない。備考は None で空にする）。
+                 bikou=_MISHITEI, seihin_bop_id: int | None = None) -> dict:
+    """指示数量・納期・優先度・備考・製品BOP の版を変える（未完了・完了のとき。None は変えない。備考は None で空にする）。
     数量は着手分（発行・引継ぎ）より少なくできない。数量を変えたら完了を見直す。
-    戻り値: shousai と同じ形。例外: SEIZOU_SHIJI_JOUTAI, SEIZOU_SUURYOU_KAGEN, SUURYOU_FUSEI, SEIZOU_HIZUKE_FUSEI"""
+    製品BOP の版（seihin_bop_id）は未着手（着手分 0）の未完了の指示だけ、同じ製品の別の承認済の版へ付け替えられる。発行する品目が
+    新しい版の最初のステップの品目割当に無ければ止める（DESIGN_NOTES 219。候補は han_tsukekae_kouho）。
+    戻り値: shousai と同じ形。例外: SEIZOU_SHIJI_JOUTAI, SEIZOU_SUURYOU_KAGEN, SUURYOU_FUSEI, SEIZOU_HIZUKE_FUSEI,
+          SEIZOU_HAN_HENKOU_FUKA（着手済み）, SEIZOU_HAN_FUSEI（別の製品）, BOP_MI_SHOUNIN, BOP_HINMOKU_CHIGAI"""
     async with db.transaction():
         r = (await _progress(db, [await _shiji(db, seizou_shiji_no)]))[0]
         if r["hozon_joutai_kbn"] not in ("OPEN", "DONE"):
             raise GyoumuError("SEIZOU_SHIJI_JOUTAI", seizou_shiji_no=seizou_shiji_no,
                               joutai=label("T_SEIZOU_SHIJI.JOUTAI_KBN", r["hozon_joutai_kbn"]))
         vals: dict = {}
+        if seihin_bop_id is not None and int(seihin_bop_id) != r["seihin_bop_id"]:
+            vals["seihin_bop_id"] = await _han_tsukekae_kenshou(db, r, int(seihin_bop_id))
         if suuryou is not None:
             q = _suuryou(suuryou)
             if q < r["chakushu_suu"]:
@@ -577,6 +670,45 @@ async def henkou(db: Database, user: str, seizou_shiji_no: str, *, suuryou=None,
             await update(db, "T_SEIZOU_SHIJI", r["seizou_shiji_id"], vals, user, S_HENKOU)
             await joutai_minaoshi(db, user, seizou_shiji_ids=[r["seizou_shiji_id"]])
     return await shousai(db, seizou_shiji_no)
+
+
+async def _han_tsukekae_kenshou(db: Database, r: dict, seihin_bop_id: int) -> int:
+    """未着手の指示（_BASE_SQL の行＋進み具合）を製品BOP の別の版へ付け替えられるか（DESIGN_NOTES 219）。戻り値: seihin_bop_id"""
+    if r["chakushu_suu"] > 0 or r["hozon_joutai_kbn"] != "OPEN":
+        raise GyoumuError("SEIZOU_HAN_HENKOU_FUKA", seizou_shiji_no=r["seizou_shiji_no"], chakushu=norm(r["chakushu_suu"]),
+                          tani=r["tani"])
+    ima = await one(db, "SELECT hinmoku_id FROM M_SEIHIN_BOP WHERE seihin_bop_id = $1", [r["seihin_bop_id"]])
+    b = await one(db, """SELECT b.hinmoku_id, b.han, i.itm_cd FROM M_SEIHIN_BOP b JOIN M_HINMOKU i ON i.hinmoku_id = b.hinmoku_id
+                          WHERE b.seihin_bop_id = $1 AND b.sakujo_flg = 0""", [seihin_bop_id])
+    if not b:
+        raise GyoumuError("MASTER_NASHI", taishou="製品BOP", cd=seihin_bop_id)
+    if b["hinmoku_id"] != ima["hinmoku_id"]:
+        raise GyoumuError("SEIZOU_HAN_FUSEI", han=b["han"], itm_cd=b["itm_cd"], seizou_shiji_no=r["seizou_shiji_no"],
+                          shiji_itm_cd=r["bop_itm_cd"])
+    await _bop_hinmoku(db, seihin_bop_id, r["hinmoku_id"])   # 承認済・発行する品目が最初のステップにあるか
+    return seihin_bop_id
+
+
+async def han_tsukekae_kouho(db: Database, seizou_shiji_no: str) -> list[dict]:
+    """製造指示の製品BOP の版を付け替えられる先（henkou の seihin_bop_id。DESIGN_NOTES 219）：同じ製品の承認済の版のうち、
+    今の版でなく、発行する品目が最初のステップの品目割当にあるもの（割当が無ければ不問）。指示が未完了で未着手（着手分 0）の
+    ときだけ。戻り値: [{'seihin_bop_id','han','tekiyou_kaishi_bi'}]（版の新しい順。付け替えられなければ空）"""
+    r = (await _progress(db, [await _shiji(db, seizou_shiji_no)]))[0]
+    if r["chakushu_suu"] > 0 or r["hozon_joutai_kbn"] != "OPEN":
+        return []
+    rows = await db.query("""SELECT b.seihin_bop_id, b.han, b.tekiyou_kaishi_bi FROM M_SEIHIN_BOP b
+                              WHERE b.hinmoku_id = (SELECT hinmoku_id FROM M_SEIHIN_BOP WHERE seihin_bop_id = $1)
+                                AND b.joutai_kbn = 'APPROVED' AND b.sakujo_flg = 0 AND b.seihin_bop_id <> $1
+                              ORDER BY b.han DESC""", [r["seihin_bop_id"]])
+    out = []
+    for b in rows:
+        try:
+            await _bop_hinmoku(db, b["seihin_bop_id"], r["hinmoku_id"])
+        except GyoumuError:
+            continue
+        out.append({"seihin_bop_id": b["seihin_bop_id"], "han": b["han"],
+                    "tekiyou_kaishi_bi": str(b["tekiyou_kaishi_bi"])[:10] if b["tekiyou_kaishi_bi"] else None})
+    return out
 
 
 async def torikeshi(db: Database, user: str, seizou_shiji_no: str, *, riyuu: str | None = None) -> dict:
@@ -626,6 +758,10 @@ async def ichiran(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str 
               'chakushu_suu'（着手分＝発行分＋引継ぎ分）,'hakkou_suu'（発行分）,'hikitsugi_suu'（引継ぎ分）,
               'mi_chakushu_suu'（未着手。未完了のときだけ）,'mikanryou_lot_suu'（工程の残る仕掛のロット数）,
               'uchiwake': {'SHIKAKARI'|'YUSOU'|'ZAIKO': {'lot_suu','suuryou': [{'suuryou','tani'}]}},
+              'kansei'（良品の完成。工程をすべて終えた良品と次の製品へ引き継いだ分。出荷・消費の後も減らない）: [{'suuryou','tani'}],
+              'furyou'（処置待ちの不良＝不合格のロット）: {'lot_suu','suuryou': [{'suuryou','tani'}]},
+              'haiki'（廃棄した数量）: [{'suuryou','tani'}],
+              'kabusoku'（完成 − 指示数量。完成の単位が指示の単位だけのとき。ほかは None）,
               'juchu_no','gyou_no','gaibu_shiji_no','kanryou_riyuu','bikou','kyou'（製造拠点の今日）,'chakushu_kigen','mikomi_bi',
               'keikoku': [GyoumuError.to_dict()（WARN。detail に seizou_shiji_no）]}]
     """
@@ -768,7 +904,8 @@ async def juchu_kara(db: Database, juchu_no: str, gyou_no: int) -> dict:
     """受注明細から製造指示を作るときの初期値（画面が使う。決めるのは人）。
 
     戻り値: {'juchu_no','gyou_no','houjin_cd','kyoten_cd'（受注の出荷拠点）,'hinmoku_id','itm_cd','sub1','hinmoku_mei','tani',
-             'nouki_bi','fusoku'（引当待ち − この行から作った未完了の指示の未着手・工程の残る仕掛のロット数量。0以上）,
+             'nouki_bi','fusoku'（引当待ち − この行から作った未完了の指示の未着手・工程の残る仕掛のロット数量〈不合格のロットは
+                                   除く〉。0以上。良品なしの指示・処置待ちの不良は見込まない。DESIGN_NOTES 218）,
              'bop': [{'seihin_bop_id','itm_cd','sub1','han'}]（受注の品目を作る承認済の製品BOP）,
              'shiji': [この行から作った製造指示（juchu_meisai_betsu の形）]}
     例外: MASTER_NASHI, SEIZOU_JUCHU_FUSEI
@@ -797,7 +934,8 @@ async def juchu_kara(db: Database, juchu_no: str, gyou_no: int) -> dict:
 async def juchu_meisai_betsu(db: Database, meisai_ids) -> dict[int, list[dict]]:
     """受注明細ごとの、その行から作った製造指示（取消を含む。番号順）。
     戻り値: {受注明細ID: [{'seizou_shiji_no','joutai_kbn','shinchoku','shiji_suuryou','tani','chakushu_suu','mi_chakushu_suu',
-                           'mikanryou_suu'（工程の残る仕掛のロットの数量。指示と同じ単位の分）,'nouki_bi'}]}"""
+                           'mikanryou_suu'（工程の残る仕掛のロットの数量。指示と同じ単位の分。不合格のロットは除く）,
+                           'kansei','furyou','haiki','kabusoku'（ichiran と同じ）,'nouki_bi'}]}"""
     ids = [int(i) for i in meisai_ids]
     if not ids:
         return {}
@@ -809,6 +947,7 @@ async def juchu_meisai_betsu(db: Database, meisai_ids) -> dict[int, list[dict]]:
                                      JOIN T_SEIZOU_SHIJI s ON s.seizou_shiji_id = l.seizou_shiji_id AND s.tani = l.tani
                                     WHERE l.seizou_shiji_id = ANY($1::bigint[]) AND l.sakujo_flg = 0 AND l.genzai_suuryou > 0
                                       AND l.butsuri_joutai_kbn IN ('WIP', 'TRANSIT') AND l.koutei_joutai_kbn IN ('WAIT', 'RUN')
+                                      AND l.hinshitsu_joutai_kbn <> 'FAIL'
                                     GROUP BY 1""", [int_array(r["seizou_shiji_id"] for r in rows)]):
             mikan[x["seizou_shiji_id"]] = D(x["q"])
     out: dict[int, list[dict]] = {}
@@ -817,5 +956,6 @@ async def juchu_meisai_betsu(db: Database, meisai_ids) -> dict[int, list[dict]]:
             {"seizou_shiji_no": r["seizou_shiji_no"], "joutai_kbn": r["joutai_kbn"], "shinchoku": r["shinchoku"],
              "shiji_suuryou": D(r["shiji_suuryou"]), "tani": r["tani"], "chakushu_suu": r["chakushu_suu"],
              "mi_chakushu_suu": r["mi_chakushu_suu"], "mikanryou_suu": mikan.get(r["seizou_shiji_id"], Decimal(0)),
+             "kansei": r["kansei"], "furyou": r["furyou"], "haiki": r["haiki"], "kabusoku": r["kabusoku"],
              "nouki_bi": str(r["nouki_bi"])[:10]})
     return out

@@ -1,4 +1,4 @@
-"""管理：監査ログの照会、拠点カレンダー、連携（送信キューと再送・受信の一覧）、アラートの判定。
+"""管理：監査ログの照会、拠点カレンダー、連携（送信キューと再送・受信の一覧）、アラートの判定、ロットの状態の点検。
 
 - 監査ログ：DB のトリガー（db/migrate.ensure_kansa）が全表の登録・変更・論理削除を T_KANSA_LOG に書く。ここは照会だけ。
 - 連携：本番では会計・販売管理・購買へ送る（概要設計「データ提供」）。試作に外部システムは無いので、送信は模擬
@@ -17,13 +17,27 @@ from genpin.db.base import D, Database, insert, norm, one, parse_ts, to_local, u
 from genpin.schema.codes import label
 from ._common import get_kyoten
 from .errors import GyoumuError
+from . import _lot_joutai
 from . import genka
+from . import ukeharai
 
 S_CAL = "KANRI.CALENDAR"
 S_RENKEI = "KANRI.RENKEI"
 
 ATESAKI = {"ACCOUNTING": "会計", "SALES": "販売管理", "PURCHASING": "購買"}
 _TEISHI: set[str] = set()   # 止めている宛先（模擬の障害。ブラウザのセッションの間だけ）
+
+
+# ---------------------------------------------------------------------------
+# ロットの状態の点検（DESIGN_NOTES 227）
+# ---------------------------------------------------------------------------
+async def lot_joutai_tenken(db: Database) -> list[dict]:
+    """全ロット（論理削除したものも）が、許される状態の組み合わせ（docs/DATA_MODEL.md の T_LOT「状態の組み合わせ」）を
+    満たすかを点検する。新しい DB では CHECK 制約で守るので空になる。前の版の DB で、移行で確かめられなかった行が見つかる。
+
+    戻り値: [{'lot_id','genpinhyo_no','sakujo_flg','ihan': [違反した条件の説明]}]（空＝違反なし）
+    """
+    return await _lot_joutai.tenken(db)
 
 
 # ---------------------------------------------------------------------------
@@ -107,11 +121,20 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
     （メッセージIDで判定。会計だけは下の訂正版の決まりに従う）。
       販売管理 SAL-<出荷番号>：顧客への出荷（出荷済）とロット・数量。受注から出荷準備した出荷は、明細に受注番号・行番号・
                販売単価・金額（数量×単価を法人の機能通貨の桁で丸めたもの。単価が無ければ空）と通貨を足す（受注なしの出荷は今どおり）
-      購買     PUR-<受入番号>：仕入先からの受入
+      購買     PUR-<受入番号>：仕入先からの受入（取り消した受入は作らない）
+      取消     作った後で出荷・受入を取り消したら SAL-<出荷番号>-C・PUR-<受入番号>-C（torikeshi＝true・moto_message_id＝元の
+               メッセージID・取消理由）を作る。倉庫の出荷の確定の取消で準備中に戻した出荷は、新しい出荷番号で確定したときに
+               SAL を作る（DESIGN_NOTES 222）
+      品目     品目は ITM_CD＋SUB1〜SUB3 で1つ。PUR・ACC の hinmoku は ITM_CD で、sub1・sub2・sub3 を並べる。SAL の明細の
+               hinmoku は表示用（ITM_CD と SUB1）のまま、itm_cd・sub1・sub2・sub3 を足す（DESIGN_NOTES 229）
       会計     ACC-<拠点>-<日付>：拠点・日ごとの受払の集計と工数。日は拠点のタイムゾーンの暦日で、拠点の前日までの日。
+               受払は ukeharai[]＝{kbn, hinmoku, sub1, sub2, sub3, suuryou}（品目×区分の合計。増減で、払は負）。数え方は
+               受払表と同じ（ukeharai.kyoten_hi_ukeharai）：kbn は受払区分、拠点間の移動は IDOU_DE（出発した拠点・出発の日）と
+               IDOU_IRI（到着した拠点・到着の日）。工程間の振替・分割・統合は拠点の中で相殺するので出さない（DESIGN_NOTES 229）。
                過去日付の受払の登録などでその日の集計が変わったときは、その日の最後のメッセージと内容（teisei・moto_message_id
                を除く）を比べ、違えば訂正版 ACC-<拠点>-<日付>-R2、-R3…（差分でなくその日の全量。teisei＝版の番号、
-               moto_message_id＝初回のID を足す）を作る。内容が同じなら作らない（DESIGN_NOTES 155）
+               moto_message_id＝初回のID を足す）を作る。内容が同じなら作らない（DESIGN_NOTES 155）。送った日の受払が
+               取消などですべて無くなったときは、空の全量（ukeharai＝[]）の訂正版を作る（DESIGN_NOTES 229）
     戻り値: {'sakusei': {宛先: 件数}}
     """
     out = {k: 0 for k in ATESAKI}
@@ -131,7 +154,7 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
                                           t.torihikisaki_cd, t.gaibu_cd
                                      FROM T_SHUKKA s LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = s.torihikisaki_id
                                     WHERE s.joutai_kbn = 'SHIPPED' AND s.shukkasaki_kbn = 'CUSTOMER' AND s.sakujo_flg = 0"""):
-            m = await db.query("""SELECT l.genpinhyo_no, i.itm_cd, i.sub1, x.suuryou, j.juchu_no, jm.gyou_no, jm.hanbai_tanka,
+            m = await db.query("""SELECT l.genpinhyo_no, i.itm_cd, i.sub1, i.sub2, i.sub3, x.suuryou, j.juchu_no, jm.gyou_no, jm.hanbai_tanka,
                                          h.hikiate_suuryou, hj.kinou_tsuuka_cd AS tsuuka_cd
                                     FROM T_SHUKKA_MEISAI x
                                     JOIN T_LOT l ON l.lot_id = x.lot_id JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
@@ -144,7 +167,8 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
                                    ORDER BY x.shukka_meisai_id, h.juchu_hikiate_id""", [s["shukka_id"]])
             meisai = []
             for x in m:
-                row = {"lot": x["genpinhyo_no"], "hinmoku": f"{x['itm_cd']} {x['sub1']}".strip(),
+                row = {"lot": x["genpinhyo_no"], "hinmoku": f"{x['itm_cd']} {x['sub1']}".strip(), "itm_cd": x["itm_cd"],
+                       "sub1": x["sub1"] or "", "sub2": x["sub2"] or "", "sub3": x["sub3"] or "",
                        "suuryou": str(norm(x["suuryou"] if x["juchu_no"] is None else x["hikiate_suuryou"]))}
                 if x["juchu_no"]:   # 受注から出荷準備した出荷（DESIGN_NOTES 126）
                     tk = x["hanbai_tanka"]
@@ -158,14 +182,30 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
                       {"shukka_no": s["shukka_no"], "shukka_nichiji": s["shukka_nichiji"], "kokyaku": s["gaibu_cd"],
                        "sanshou_no": s["gaibu_denpyou_no"], "meisai": meisai})
         for u in await db.query("""SELECT u.ukeire_no, u.houjin_id, u.ukeire_nichiji, u.suuryou, u.gaibu_denpyou_no,
-                                          u.shiiresaki_lot_no, t.gaibu_cd, i.itm_cd, l.genpinhyo_no
+                                          u.shiiresaki_lot_no, t.gaibu_cd, i.itm_cd, i.sub1, i.sub2, i.sub3, l.genpinhyo_no
                                      FROM T_UKEIRE u LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = u.torihikisaki_id
                                      JOIN T_LOT l ON l.lot_id = u.lot_id JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
-                                    WHERE u.ukeiremoto_kbn = 'SUPPLIER' AND u.sakujo_flg = 0"""):
+                                    WHERE u.ukeiremoto_kbn = 'SUPPLIER' AND u.joutai_kbn = 'DONE' AND u.sakujo_flg = 0"""):
             await put(u["houjin_id"], f"PUR-{u['ukeire_no']}", "PURCHASING",
                       {"ukeire_no": u["ukeire_no"], "ukeire_nichiji": u["ukeire_nichiji"], "shiiresaki": u["gaibu_cd"],
-                       "nouhinsho_no": u["gaibu_denpyou_no"], "hinmoku": u["itm_cd"], "suuryou": str(norm(u["suuryou"])),
+                       "nouhinsho_no": u["gaibu_denpyou_no"], "hinmoku": u["itm_cd"], "sub1": u["sub1"] or "",
+                       "sub2": u["sub2"] or "", "sub3": u["sub3"] or "", "suuryou": str(norm(u["suuryou"])),
                        "lot": u["genpinhyo_no"], "shiiresaki_lot": u["shiiresaki_lot_no"]})
+        # 取消（作ったメッセージの取消版。DESIGN_NOTES 222）
+        for s in await db.query("""SELECT shukka_no, houjin_id, torikeshi_riyuu, koushin_nichiji FROM T_SHUKKA
+                                    WHERE joutai_kbn = 'CANCELLED' AND shukkasaki_kbn = 'CUSTOMER' AND sakujo_flg = 0"""):
+            moto = f"SAL-{s['shukka_no']}"
+            if moto in have:
+                await put(s["houjin_id"], f"{moto}-C", "SALES",
+                          {"shukka_no": s["shukka_no"], "torikeshi": True, "moto_message_id": moto,
+                           "torikeshi_nichiji": s["koushin_nichiji"], "torikeshi_riyuu": s["torikeshi_riyuu"]})
+        for u in await db.query("""SELECT ukeire_no, houjin_id, torikeshi_riyuu, koushin_nichiji FROM T_UKEIRE
+                                    WHERE joutai_kbn = 'CANCELLED' AND ukeiremoto_kbn = 'SUPPLIER' AND sakujo_flg = 0"""):
+            moto = f"PUR-{u['ukeire_no']}"
+            if moto in have:
+                await put(u["houjin_id"], f"{moto}-C", "PURCHASING",
+                          {"ukeire_no": u["ukeire_no"], "torikeshi": True, "moto_message_id": moto,
+                           "torikeshi_nichiji": u["koushin_nichiji"], "torikeshi_riyuu": u["torikeshi_riyuu"]})
         # 会計：拠点・日ごと。日は拠点のタイムゾーンでの暦日（JST の 0:00〜9:00 も その日に入れる。DESIGN_NOTES 96）。
         # 送るのは拠点のその日が終わった日だけ（拠点の今日は除く）。
         kyoten = {r["kyoten_id"]: r for r in await db.query("SELECT kyoten_id, kyoten_cd, timezone FROM M_KYOTEN")}
@@ -175,18 +215,18 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
         def hi_of(kid, ts) -> date:
             return to_local(parse_ts(ts), kyoten[kid]["timezone"]).date()
 
+        # 受払は受払表と同じイベントから（品目は ITM_CD・SUB1〜3、拠点間の移動の出・入りを含む。DESIGN_NOTES 229）
+        hin = {r["hinmoku_id"]: r for r in await db.query("SELECT hinmoku_id, itm_cd, sub1, sub2, sub3 FROM M_HINMOKU")}
         acc: dict[tuple, dict] = {}
-        for x in await db.query("""SELECT x.shoyuu_houjin_id AS houjin_id, x.kyoten_id, x.hassei_nichiji, x.ukeharai_kbn,
-                                          i.itm_cd, x.zougen_suuryou
-                                     FROM T_LOT_UKEHARAI x JOIN M_HINMOKU i ON i.hinmoku_id = x.hinmoku_id
-                                    WHERE x.sakujo_flg = 0"""):
-            hi = hi_of(x["kyoten_id"], x["hassei_nichiji"])
+        for x in await ukeharai.kyoten_hi_ukeharai(db):
+            hi = x["hizuke"]
             if hi >= kyou[x["kyoten_id"]]:
                 continue
+            i = hin[x["hinmoku_id"]]
             a = acc.setdefault((kyoten[x["kyoten_id"]]["kyoten_cd"], hi), {"kyoten_id": x["kyoten_id"], "houjin": set(), "ukeharai": {}})
-            a["houjin"].add((x["ukeharai_kbn"], x["itm_cd"], x["houjin_id"]))
-            key = (x["ukeharai_kbn"], x["itm_cd"])
-            a["ukeharai"][key] = a["ukeharai"].get(key, Decimal(0)) + D(x["zougen_suuryou"])
+            key = (x["kbn"], i["itm_cd"], i["sub1"] or "", i["sub2"] or "", i["sub3"] or "")
+            a["houjin"].add((*key, x["houjin_id"]))
+            a["ukeharai"][key] = a["ukeharai"].get(key, Decimal(0)) + D(x["suuryou"])
         fun: dict[tuple, Decimal] = {}
         for j in await db.query("""SELECT j.jisshi_kyoten_id, j.kanryou_nichiji, COALESCE(sum(w.kousuu_fun), 0) AS fun
                                      FROM T_KOUTEI_JISSEKI j
@@ -197,7 +237,7 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
             fun[key] = fun.get(key, Decimal(0)) + D(j["fun"])
         # 日ごとの最後のメッセージ（版の番号がいちばん大きいもの）。論理削除は have と同じく見ない
         saigo: dict[str, tuple[int, dict]] = {}
-        for r in await db.query("""SELECT message_id, naiyou FROM T_RENKEI_SOUSHIN
+        for r in await db.query("""SELECT message_id, houjin_id, naiyou FROM T_RENKEI_SOUSHIN
                                     WHERE atesaki_shubetsu = 'ACCOUNTING' AND sakujo_flg = 0 ORDER BY renkei_soushin_id"""):
             m = re.fullmatch(r"(ACC-.+-\d{8})(?:-R(\d+))?", r["message_id"])
             if not m:
@@ -206,11 +246,16 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
             if m.group(1) not in saigo or han >= saigo[m.group(1)][0]:
                 nai = r["naiyou"]
                 saigo[m.group(1)] = (han, json.loads(nai) if isinstance(nai, str) else nai)
+                # 送った日の受払がすべて無くなった（取消など）ときも、空の全量で訂正版を作る（DESIGN_NOTES 229）
+                mae = saigo[m.group(1)][1]
+                k = (mae["kyoten"], date.fromisoformat(mae["hi"]))
+                if k not in acc or acc[k].get("okutta"):
+                    acc[k] = {"okutta": True, "houjin": {(r["houjin_id"],)}, "ukeharai": {}}
         for (kyoten_cd, hi), a in sorted(acc.items()):
             moto = f"ACC-{kyoten_cd}-{hi.strftime('%Y%m%d')}"
             naiyou = {"kyoten": kyoten_cd, "hi": hi.isoformat(), "kousuu_fun": str(norm(fun.get((kyoten_cd, hi), 0))),
-                      "ukeharai": [{"kbn": kbn, "hinmoku": itm, "suuryou": str(norm(q))}
-                                   for (kbn, itm), q in sorted(a["ukeharai"].items())]}
+                      "ukeharai": [{"kbn": kbn, "hinmoku": itm, "sub1": s1, "sub2": s2, "sub3": s3, "suuryou": str(norm(q))}
+                                   for (kbn, itm, s1, s2, s3), q in sorted(a["ukeharai"].items())]}
             mid = moto
             if moto in saigo:
                 han, mae = saigo[moto]
@@ -220,7 +265,7 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
                 han += 1
                 mid = f"{moto}-R{han}"
                 naiyou = {**naiyou, "teisei": han, "moto_message_id": moto}
-            await put(min(a["houjin"])[2], mid, "ACCOUNTING", naiyou)
+            await put(min(a["houjin"])[-1], mid, "ACCOUNTING", naiyou)
     return {"sakusei": out}
 
 
@@ -291,7 +336,7 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
       NOUKI_OKURE 納期遅れ（納期を過ぎて残数のある受注の行）／HIKIATE_FUSOKU 引当不足（条件 {"nissuu": N}：納期まで N 日以内
       〈過ぎたものも〉で引当待ちのある行。既定 3）／HIKIATE_KAIJO 引当の自動解除（自動で外れた引当があり、まだ引当待ちのある行）。
       受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定／SEIZOU_OKURE 製造指示の遅れ（未完了の製造指示のうち、
-      納期遅れ・遅れ見込み・着手遅れのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166・189）／
+      納期遅れ・遅れ見込み・着手遅れ・良品なしのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166・189・218）／
       KIGEN_GIRE 使用期限切れ（期限を過ぎて数量の残るロット）／KIGEN_MAJIKA 使用期限間近（条件 {"nissuu": N}：N 日以内に
       期限が来るロット。既定 30。どちらも zaiko.kigen_ichiran と同じ判定。DESIGN_NOTES 174）／
       SOUCHI_TEISHI 装置の長い停止（条件 {"jikan": N}：停止〈保全中は除く〉が N 時間を超えて続いている装置。既定 2。DESIGN_NOTES 183）／
@@ -347,7 +392,8 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
                         items.append(f"{j['juchu_no']}-{e['detail']['gyou_no']}　{j['saki_mei']}　{e['message']}")
         elif kbn == "SEIZOU_OKURE":
             from . import seizou_shiji
-            mei = {"SEIZOU_NOUKI_OKURE": "納期遅れ", "SEIZOU_OKURE_MIKOMI": "遅れ見込み", "SEIZOU_HAKKOU_OKURE": "着手遅れ"}
+            mei = {"SEIZOU_NOUKI_OKURE": "納期遅れ", "SEIZOU_OKURE_MIKOMI": "遅れ見込み", "SEIZOU_HAKKOU_OKURE": "着手遅れ",
+                   "SEIZOU_RYOUHIN_NASHI": "良品なし"}
             for x in await seizou_shiji.ichiran(db, houjin_cd=r["houjin_cd"], joutai_kbn="OPEN", keikoku_nomi=True, limit=None):
                 hin = f"{x['itm_cd']} {x['sub1']}" if x["sub1"] else x["itm_cd"]
                 items.append(f"{x['seizou_shiji_no']}　{hin}　納期 {x['nouki_bi']}　"

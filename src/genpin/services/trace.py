@@ -2,9 +2,10 @@
 ノードの詳細、影響ロットの一括保留。"""
 from __future__ import annotations
 
-from genpin.db.base import Database, insert, one, update, utcnow
+from genpin.db.base import Database, insert, one, utcnow
 from ._common import LOT_SELECT, get_lot, int_array
 from .errors import GyoumuError
+from ._lot_joutai import lot_koushin
 from . import _hikiate as H
 from . import koutei_jisseki as kj
 
@@ -61,7 +62,11 @@ async def _nodes(db: Database, lot_ids: set[int]) -> dict[int, dict]:
 
 
 async def _trace(db, genpinhyo_no, sql, max_depth, key):
-    start = await get_lot(db, genpinhyo_no)
+    # 起点は取引の取消で無効にした現品票でもよい（node_shousai と同じ。トレース照会で「無効」と分かるように。DESIGN_NOTES 226）
+    start = await one(db, LOT_SELECT.replace("WHERE l.sakujo_flg = 0", "WHERE 1 = 1") + " AND l.genpinhyo_no = $1",
+                      [genpinhyo_no])
+    if not start:
+        raise GyoumuError("LOT_NASHI", genpinhyo_no=genpinhyo_no)
     edges = await db.query(sql, [start["lot_id"], max_depth])
     ids = {start["lot_id"]} | {e["oya_lot_id"] for e in edges} | {e["ko_lot_id"] for e in edges}
     info = await _nodes(db, ids)
@@ -118,14 +123,16 @@ async def node_shousai(db: Database, genpinhyo_no: str) -> dict:
     """トレースのノード（ロット）の詳細：ロット、それを作ったロット変換、対象ロットとしての工程実績（作業者・装置・不良）、
     投入部材として使われた工程実績、検査結果、保留、受払、発行履歴、工程遷移履歴、受け入れたロットなら受入（仕入先・仕入先ロット番号）。
 
-    戻り値: {'lot': {...}, 'seisei_henkan': [{'lot_henkan_no','henkan_shubetsu_kbn','joutai_kbn','hassei_nichiji',
-              'koutei_jisseki_no','shutsuryoku_kbn','rank_cd','sanshutsu_suuryou'}],
+    戻り値: {'lot': {...}, 'seisei_henkan': [{'lot_henkan_no','henkan_shubetsu_kbn','joutai_kbn'（CANCELLED＝取り消した変換）,
+              'hassei_nichiji','koutei_jisseki_no','shutsuryoku_kbn','rank_cd','sanshutsu_suuryou',
+              'torikeshi_riyuu'（分割・統合の取消の理由。DESIGN_NOTES 226。無ければ None）}],
              'koutei_jisseki': [{'koutei_jisseki_no','joutai_kbn','chakushu_nichiji','kanryou_nichiji','ryouhin_suu','furyou_suu',
                                  'step_no','koutei_mei','kyoten_cd','sagyousha': [名前],'souchi': [装置コード],'furyou': {理由: 数}}],
              'kensa_kekka': [{'kensa_kekka_no','hantei_kbn','kensasha','touroku_nichiji','meisai': [...] }],
              'horyuu': [...], 'ukeharai': [...], 'hakkou_rireki': [...], 'koutei_rireki': [...],
              'ukeire': None | {'ukeire_no','ukeire_nichiji','ukeiremoto_kbn','torihikisaki_cd','torihikisaki_mei',
-                               'aite_houjin_cd','gaibu_denpyou_no'（納品書番号など）,'shiiresaki_lot_no','suuryou'}}
+                               'aite_houjin_cd','gaibu_denpyou_no'（納品書番号など）,'shiiresaki_lot_no','suuryou',
+                               'joutai_kbn'（DONE／CANCELLED＝取り消した受入。DESIGN_NOTES 224）,'torikeshi_riyuu'}}
     """
     lot = await one(db, LOT_SELECT.replace("WHERE l.sakujo_flg = 0", "WHERE 1 = 1") + " AND l.genpinhyo_no = $1",
                     [genpinhyo_no])
@@ -134,7 +141,9 @@ async def node_shousai(db: Database, genpinhyo_no: str) -> dict:
     lid = lot["lot_id"]
     seisei = await db.query("""
         SELECT h.lot_henkan_no, h.henkan_shubetsu_kbn, h.joutai_kbn, h.hassei_nichiji, j.koutei_jisseki_no,
-               o.shutsuryoku_kbn, o.rank_cd, o.sanshutsu_suuryou
+               o.shutsuryoku_kbn, o.rank_cd, o.sanshutsu_suuryou,
+               (SELECT c.torikeshi_riyuu FROM T_LOT_HENKAN c WHERE c.torikeshi_taishou_lot_henkan_id = h.lot_henkan_id
+                   AND c.sakujo_flg = 0 ORDER BY c.lot_henkan_id DESC LIMIT 1) AS torikeshi_riyuu
           FROM T_LOT_HENKAN_SHUTSURYOKU o JOIN T_LOT_HENKAN h ON h.lot_henkan_id = o.lot_henkan_id
           LEFT JOIN T_KOUTEI_JISSEKI j ON j.koutei_jisseki_id = h.koutei_jisseki_id
          WHERE o.lot_id = $1 AND o.sakujo_flg = 0 ORDER BY h.hassei_nichiji""", [lid])
@@ -180,7 +189,8 @@ async def node_shousai(db: Database, genpinhyo_no: str) -> dict:
                                 WHERE r.lot_id = $1 AND r.sakujo_flg = 0 ORDER BY r.hassei_nichiji, r.lot_koutei_rireki_id""", [lid])
     ukeire = await one(db, """SELECT u.ukeire_no, u.ukeire_nichiji, u.ukeiremoto_kbn, t.torihikisaki_cd, t.torihikisaki_mei,
                                      a.houjin_cd AS aite_houjin_cd, u.gaibu_denpyou_no,
-                                     COALESCE(u.shiiresaki_lot_no, $2) AS shiiresaki_lot_no, u.suuryou
+                                     COALESCE(u.shiiresaki_lot_no, $2) AS shiiresaki_lot_no, u.suuryou, u.joutai_kbn,
+                                     u.torikeshi_riyuu
                                 FROM T_UKEIRE u LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = u.torihikisaki_id
                                 LEFT JOIN M_HOUJIN a ON a.houjin_id = u.aite_houjin_id
                                WHERE u.lot_id = $1 AND u.sakujo_flg = 0 ORDER BY u.ukeire_id LIMIT 1""",
@@ -217,7 +227,7 @@ async def eikyou_ikkatsu_horyuu(db: Database, user: str, genpinhyo_no: str, *, h
             await insert(db, "T_LOT_HORYUU", {"houjin_id": lot["shoyuu_houjin_id"], "lot_id": lot["lot_id"],
                                               "horyuu_riyuu_kbn": horyuu_riyuu_kbn, "horyuu_nichiji": now,
                                               "bikou": bikou or f"影響調査（起点 {tr['kiten']}）"}, user, S_IKKATSU_HORYUU)
-            await update(db, "T_LOT", lot["lot_id"], {"horyuu_flg": 1}, user, S_IKKATSU_HORYUU)
+            await lot_koushin(db, user, S_IKKATSU_HORYUU, lot["lot_id"], {"horyuu_flg": 1})
             if jid := await kj.horyuu_chuudan(db, user, S_IKKATSU_HORYUU, lot["lot_id"], now):
                 chuudan.append(jid)
             held.append(lot["genpinhyo_no"])

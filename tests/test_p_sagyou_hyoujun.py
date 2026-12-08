@@ -10,12 +10,12 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 
 async def test_sagyou_hyoujun_latest_version(db):
-    """ロットの品目×今の工程の最新の版を手順つきで返す。前処理は版2（手順4つ）。無い組み合わせは None。"""
+    """ロットの品目×今の工程の承認済の版を手順つきで返す。前処理は版2（手順4つ）。無い組み合わせは None。"""
     l = await lot(db, "JP1-0004821802")          # SEMI-2030、ステップ20 前処理の開始待ち
     y = await kj.lot_yomikomi(db, "JP1-0004821802", "JP1")
     assert y["koutei"]["koutei_cd"] == "MAESHORI"
     sh = await master.sagyou_hyoujun(db, y["lot"]["hinmoku_id"], y["koutei"]["koutei_cd"])
-    assert sh["han"] == 2 and sh["itm_cd"] == "SEMI-2030" and sh["saishin"]
+    assert sh["han"] == 2 and sh["itm_cd"] == "SEMI-2030" and sh["joutai_kbn"] == "APPROVED"
     assert [t["tejun_no"] for t in sh["tejun"]] == [1, 2, 3, 4]
     assert sh["tejun"][0]["kanri_point"] == "液温 50±5℃"
     assert sh["chuui_jikou"] and sh["bunsho_sanshou"]
@@ -23,11 +23,11 @@ async def test_sagyou_hyoujun_latest_version(db):
 
 
 async def test_sagyou_hyoujun_list(db):
-    """一覧は全版を返し、品目×工程ごとに最新の版だけ saishin。法人で絞れる。"""
+    """一覧は全版を状態つきで返す（前処理は版2が承認済、版1が廃止）。法人で絞れる。"""
     ws = await master.sagyou_hyoujun_list(db)
     assert len(ws) == len(SAGYOU_HYOUJUN)
     mae = [w for w in ws if w["itm_cd"] == "SEMI-2030" and w["koutei_cd"] == "MAESHORI"]
-    assert [(w["han"], w["saishin"]) for w in mae] == [(2, True), (1, False)]
+    assert [(w["han"], w["joutai_kbn"]) for w in mae] == [(2, "APPROVED"), (1, "OBSOLETE")]
     assert all(w["tejun"] for w in ws)
     assert {w["houjin_cd"] for w in await master.sagyou_hyoujun_list(db, "B")} == {"B"}
 
@@ -45,7 +45,8 @@ async def test_upgrade_adds_sagyou_hyoujun(db):
 
 
 async def test_hoshu_sagyou_hyoujun(db):
-    """マスタ保守：新しい版は手順ごと写し、すぐ最新の版として使われる。旧版とその手順は変更できない。手順を足せる。"""
+    """マスタ保守：新しい版（作成中）は手順ごと写し、承認するまで使われない。作成中の版は直せて手順も足せる。承認すると
+    切り替わり、前の版は廃止。承認済・廃止の版とその手順は変更できない（DESIGN_NOTES 220）。"""
     import pytest
 
     from genpin.services import hoshu
@@ -56,10 +57,8 @@ async def test_hoshu_sagyou_hyoujun(db):
     cur = await master.sagyou_hyoujun(db, l["hinmoku_id"], "MAESHORI")                  # 版2
     n = await hoshu.han_shinki(db, "admin", "M_SAGYOU_HYOUJUN", cur["sagyou_hyoujun_id"])
     assert n["han"] == 3
-    new = await master.sagyou_hyoujun(db, l["hinmoku_id"], "MAESHORI")
-    assert new["sagyou_hyoujun_id"] == n["id"] and [t["tejun_naiyou"] for t in new["tejun"]] == \
-        [t["tejun_naiyou"] for t in cur["tejun"]]
-    # 旧版（版2）とその手順は変更できない
+    assert (await master.sagyou_hyoujun(db, l["hinmoku_id"], "MAESHORI"))["sagyou_hyoujun_id"] == cur["sagyou_hyoujun_id"]
+    # 承認済の版（版2）とその手順は変更できない
     with pytest.raises(GyoumuError) as e:
         await hoshu.hoshu_hozon(db, "admin", "M_SAGYOU_HYOUJUN", {"hyoujun_jikan_fun": "35"}, cur["sagyou_hyoujun_id"])
     assert e.value.code == "HOSHU_HAN_KOTEI"
@@ -71,11 +70,14 @@ async def test_hoshu_sagyou_hyoujun(db):
     await hoshu.hoshu_hozon(db, "admin", "M_SAGYOU_HYOUJUN", {"hyoujun_jikan_fun": "35"}, n["id"])
     await hoshu.hoshu_hozon(db, "admin", "M_SAGYOU_HYOUJUN_TEJUN", {"sagyou_hyoujun_id": n["id"], "tejun_no": "5",
                                                                      "tejun_naiyou": "乾燥後に外観を見る"})
+    s = await hoshu.han_shounin(db, "admin", "M_SAGYOU_HYOUJUN", n["id"])
+    assert s["haishi"] == [cur["sagyou_hyoujun_id"]]
     new = await master.sagyou_hyoujun(db, l["hinmoku_id"], "MAESHORI")
-    assert new["hyoujun_jikan_fun"] == 35 and new["tejun"][-1]["tejun_no"] == 5
-    # 参照の選択肢は「品目 工程 版」
+    assert new["sagyou_hyoujun_id"] == n["id"] and new["hyoujun_jikan_fun"] == 35 and new["tejun"][-1]["tejun_no"] == 5
+    assert [t["tejun_naiyou"] for t in new["tejun"][:-1]] == [t["tejun_naiyou"] for t in cur["tejun"]]
+    # 参照の選択肢は「品目 工程 版（状態）」
     opts = await hoshu.hoshu_sentakushi(db, "M_SAGYOU_HYOUJUN")
-    assert any(o["label"] == "SEMI-2030 前処理 版3" for o in opts)
+    assert any(o["label"] == "SEMI-2030 前処理 版3（APPROVED）" for o in opts)
 
 
 def test_schema_sql_is_generated_from_design_doc():

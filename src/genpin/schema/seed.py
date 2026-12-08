@@ -302,7 +302,7 @@ async def _masters(db: Database) -> _Ids:
                                ("A", "i:A:SEMI-2040:B", "MAKUATSU", [(1, "膜厚（µm）", 2.5, 5.0, "VAR")]),
                                ("B", "i:B:TH-7310:A", "SAISHU", [(1, "導通", None, None, "ATTR"), (2, "外観", None, None, "VISUAL")])]:
         kid = await ins("M_KENSA_KIKAKU", {"houjin_id": I[hj], "hinmoku_id": I[item], "koutei_id": I[f"p:{hj}:{p}"],
-                                           "han": 1, "nukitori_houshiki_kbn": "n=5 抜取"})
+                                           "han": 1, "joutai_kbn": "APPROVED", "nukitori_houshiki_kbn": "n=5 抜取"})
         for no, mei, lo, hi, hh in items:
             await ins("M_KENSA_KIKAKU_KOUMOKU", {"kensa_kikaku_id": kid, "koumoku_no": no, "kensa_koumoku_mei": mei,
                                                  "kagen": lo, "jougen": hi, "hantei_houshiki_kbn": hh})
@@ -684,8 +684,12 @@ SAGYOU_HYOUJUN = [
 
 async def seed_sagyou_hyoujun(db: Database, user: str = SEED) -> int:
     """SAGYOU_HYOUJUN を M_SAGYOU_HYOUJUN（と手順）に入れる。品目・工程はコードで引き、無いもの・登録済みの版は飛ばす。
-    サンプルの投入と、作業標準の表が無かった版の DB を移行するとき（migrate.UPGRADES）に使う。入れた件数を返す。"""
+    サンプルの投入と、作業標準の表が無かった版の DB を移行するとき（migrate.UPGRADES）に使う。入れた件数を返す。
+    状態は品目×工程の最新の版を承認済、それより古い版を廃止にする（DESIGN_NOTES 220）。"""
     n = 0
+    saishin: dict = {}
+    for hj, itm, s1, kcd, han, *_ in SAGYOU_HYOUJUN:
+        saishin[(hj, itm, s1, kcd)] = max(han, saishin.get((hj, itm, s1, kcd), 0))
     for hj, itm, s1, kcd, han, fun, chuui, tejun in SAGYOU_HYOUJUN:
         r = await one(db, """SELECT i.houjin_id, i.hinmoku_id, p.koutei_id FROM M_HINMOKU i
                                JOIN M_HOUJIN h ON h.houjin_id = i.houjin_id
@@ -697,7 +701,7 @@ async def seed_sagyou_hyoujun(db: Database, user: str = SEED) -> int:
             continue
         sid = await insert(db, "M_SAGYOU_HYOUJUN", {
             "houjin_id": r["houjin_id"], "hinmoku_id": r["hinmoku_id"], "koutei_id": r["koutei_id"], "han": han,
-            "hyoujun_jikan_fun": fun, "chuui_jikou": chuui,
+            "joutai_kbn": "APPROVED" if han == saishin[(hj, itm, s1, kcd)] else "OBSOLETE", "hyoujun_jikan_fun": fun, "chuui_jikou": chuui,
             "bunsho_sanshou": f"\\\\fs01\\standards\\WS-{itm}{('-' + s1) if s1 else ''}-{kcd}-{han}"}, user, SEED)
         for no, naiyou, point in tejun:
             await insert(db, "M_SAGYOU_HYOUJUN_TEJUN", {"sagyou_hyoujun_id": sid, "tejun_no": no, "tejun_naiyou": naiyou,

@@ -6,12 +6,13 @@
 - 受の金額：受入＝受入単価×数量、産出＝そのロット変換の投入の金額＋加工費を産出数量（基準単位）の比で配る、
   前工程から＝払い出した行の金額、移動入＝移動出の金額（元拠点の単価）、加工費＝工数（分）÷60×賃率。
 - 前工程の単価が後工程の受の金額になり、リワークで循環しうるので、月ごとに単価を反復して収束させる。
-- 金額は受払の1行ごとに通貨の桁（genka.tsuuka_keta）で丸め、期末＝期首＋受−払±調整（端数は期末に残る）。
+- 金額は受払の1行ごとに通貨の桁（genka.tsuuka_keta）で丸め、期末＝期首＋受−払±調整。期末の数量が0になる行の端数は
+  その月の払の1つに含めて期末金額を0にし、受けた先の行の受も同じ金額にする（払の無い行は期末に残る。DESIGN_NOTES 230）。
 - 取引の月は genka.shime_zumi と同じ規則（締め日時より後に登録された取引は次の締めていない月）。
 - 締めは古い月から順。締めた月の金額は T_GETSUJI_SHIME_MEISAI から読み、後の取引で変わらない。
 - 締めのときにロットの状態（T_GETSUJI_SHIME_LOT）も保存し、締めより後の月はそれと締めの明細を起点に、起点より後の
   受払・遷移・移動だけを読んで計算する（結果は全期間から計算したものと同じ）。
-判断は docs/DESIGN_NOTES.md 108〜117・143〜147。
+判断は docs/DESIGN_NOTES.md 108〜117・143〜147・230。
 """
 from __future__ import annotations
 
@@ -353,8 +354,43 @@ def _kako_tanka(ctx: _Ctx, m: str, key: tuple) -> Decimal | None:
     return None
 
 
-def _tsuki(ctx: _Ctx, M: str, kishu: dict, kotei_tanka: dict | None = None) -> dict:
+def _hasuu_yose(evs: list, kind: dict, amt: dict, kishu: dict, keys: list, tsui_harai: set,
+             nozoku: set, uke_kingaku) -> None:
+    """期末の数量が0になる行に残った金額（払を1行ずつ丸めた端数）を、その月の払の1つに含めて期末金額を0にする
+    （DESIGN_NOTES 230）。含める払＝その行の、平均単価で評価した払の列（投入・出荷・廃棄・次工程へ・移動出）で数量が負の
+    受払のうち、金額の絶対値が最も大きいもの（同じなら時系列で先のもの）。次工程へ・移動出は、受ける側（前工程から・移動入）が
+    同じ月にあるもの（tsui_harai）だけ（月をまたぐ移動は翌月に元の行の単価で評価するため）。含めた後に受（振替・移動・産出）を
+    作り直し、受けた先の行も数量0なら同じ規則で寄せる（反復。循環して収まらなければ上限で止め、残りは期末に残す）。
+    払の無い行・nozoku の行（締めた月の再現で、保存した期末金額が0でない行）は寄せない。数量・平均単価は変えない。"""
+    harai_retsu = {cd for cd, r in U.RETSU_BY_CD.items() if r["gawa"] == "HARAI"}
+    by_key: dict[tuple, list] = {}
+    for e in evs:
+        by_key.setdefault(e["key"], []).append(e)
+    kouho: dict[tuple, list] = {}
+    for k, es in by_key.items():
+        kouho[k] = [e for e in es if kind[e["seq"]] == "heikin" and e["retsu_cd"] in harai_retsu and e["suuryou"] < 0
+                    and (e["retsu_cd"] not in ("KOUTEI_E", "IDOU_DE") or e["seq"] in tsui_harai)]
+    zan_q = {k: kishu.get(k, (Z, Z))[0] + sum((e["suuryou"] for e in by_key.get(k, [])), Z) for k in keys}
+    for _it in range(HANPUKU_JOUGEN):
+        yoseta = False
+        for k in keys:
+            if zan_q[k] != 0 or k in nozoku or not kouho.get(k):
+                continue
+            zan = kishu.get(k, (Z, Z))[1] + sum((amt[e["seq"]] for e in by_key.get(k, [])), Z)
+            if zan == 0:
+                continue
+            e = max(kouho[k], key=lambda x: abs(amt[x["seq"]]))   # max は同じ値なら先のもの（evs は時系列）
+            amt[e["seq"]] -= zan
+            yoseta = True
+        if not yoseta:
+            return
+        uke_kingaku()
+
+
+def _tsuki(ctx: _Ctx, M: str, kishu: dict, kotei_tanka: dict | None = None, hasuu_nozoku: set | frozenset = frozenset()
+           ) -> dict:
     """月 M の総平均。kishu＝{key: (数量, 金額)}。kotei_tanka を渡すとその単価で評価する（締めた月の明細の再現）。
+    期末の数量が0になる行の端数はその月の払に含める（_hasuu_yose。hasuu_nozoku の行は除く）。
 
     戻り値: {'rows': {key: 行}, 'kingaku': {seq: 金額}, 'evs': [イベント], 'tanka': {key: 単価},
              'keikoku': [..], 'shuusoku': bool}
@@ -419,9 +455,11 @@ def _tsuki(ctx: _Ctx, M: str, kishu: dict, kotei_tanka: dict | None = None) -> d
         r = e["retsu_cd"]
         if r == "UKEIRE":
             kind[s] = "fixed"
-            u = ctx.ukeire.get(e["hasseimoto_id"]) if e["hasseimoto_shubetsu_kbn"] == "UKEIRE" else None
+            u = ctx.ukeire.get(e["hasseimoto_id"]) if e["hasseimoto_shubetsu_kbn"] in ("UKEIRE", "UKEIRE_TORIKESHI") else None
             if u and u["ukeire_tanka"] is not None:
                 fixed[s] = rnd(D(u["ukeire_tanka"]) * e["suuryou"])
+            elif e["hasseimoto_shubetsu_kbn"] == "UKEIRE_TORIKESHI":
+                fixed[s] = Z   # 受入の取消は受入と同じ単価で打ち消す。単価が無ければ0円（警告は受入の行に出る。DESIGN_NOTES 224）
             else:
                 fixed[s] = Z
                 warn.append(_keikoku("GENKA_TANKA_NASHI", M, e["key"], ukeire_no=(u or {}).get("ukeire_no") or e["hasseimoto_no"],
@@ -524,20 +562,26 @@ def _tsuki(ctx: _Ctx, M: str, kishu: dict, kotei_tanka: dict | None = None) -> d
             amt[s] = Z
         elif s in fixed:
             amt[s] = fixed[s]
-    for e in evs:
-        s = e["seq"]
-        if s in pair_src:
-            amt[s] = -amt[pair_src[s]["seq"]]
-    for h, outs in pool_out.items():
-        pv = pool_fix.get(h, Z) + sum((-amt[i["seq"]] for i in pool_in.get(h, [])), Z)
-        rest = pv
-        for i, e in enumerate(outs):
-            if i == len(outs) - 1:
-                a = rest
-            else:
-                a = rnd(pv * base_w[e["seq"]] / W[h]) if W[h] else Z
-            rest -= a
-            amt[e["seq"]] = a
+
+    def uke_kingaku():
+        """受（振替・移動の対、産出）の金額を、払った行の金額・投入の合計から作る（何度呼んでも同じ）。"""
+        for e in evs:
+            s = e["seq"]
+            if s in pair_src:
+                amt[s] = -amt[pair_src[s]["seq"]]
+        for h, outs in pool_out.items():
+            pv = pool_fix.get(h, Z) + sum((-amt[i["seq"]] for i in pool_in.get(h, [])), Z)
+            rest = pv
+            for i, e in enumerate(outs):
+                if i == len(outs) - 1:
+                    a = rest
+                else:
+                    a = rnd(pv * base_w[e["seq"]] / W[h]) if W[h] else Z
+                rest -= a
+                amt[e["seq"]] = a
+
+    uke_kingaku()
+    _hasuu_yose(evs, kind, amt, kishu, keys, {v["seq"] for v in pair_src.values()}, hasuu_nozoku, uke_kingaku)
     for k in kimaranai:
         warn.append(_keikoku("GENKA_TANKA_KIMARAZU", M, k))
 
@@ -605,7 +649,9 @@ def _kekka(ctx: _Ctx, M: str) -> dict:
     if M in closed:
         prev = _mae(M)
         kishu = {k: (r["q"]["KIMATSU"], r["a"]["KIMATSU"]) for k, r in ctx.stored.get(prev, {}).items()}
-        res = _tsuki(ctx, M, kishu, kotei_tanka=ctx.prices.get(M, {}))
+        # 端数を寄せる規則（DESIGN_NOTES 230）より前に締めた月は、期末に端数が残っている。その行は寄せずに再現する
+        nozoku = {k for k, v in ctx.stored.get(M, {}).items() if v["a"]["KIMATSU"] != 0}
+        res = _tsuki(ctx, M, kishu, kotei_tanka=ctx.prices.get(M, {}), hasuu_nozoku=nozoku)
         rows = {}
         for k, v in ctx.stored.get(M, {}).items():
             r = _empty_row()

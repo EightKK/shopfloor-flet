@@ -31,8 +31,10 @@ FIORI_SURFACE = True   # SAP Fiori風では自分で面を持つ（C.fiori_page�
 KENGEN = kengen.SEIZOU_SHIJI_SANSHOU
 
 JOUTAI = [("OPEN", "未完了"), ("DONE", "完了"), ("CLOSED", "打切り"), ("CANCELLED", "取消")]
-KEIKOKU_MEI = {"SEIZOU_NOUKI_OKURE": "納期遅れ", "SEIZOU_OKURE_MIKOMI": "遅れ見込み", "SEIZOU_HAKKOU_OKURE": "着手遅れ"}
-SHINCHOKU_KIND = {"KANRYOU": "ok", "MI_HAKKOU": "neutral", "UCHIKIRI": "neutral", "TORIKESHI": "neutral"}
+KEIKOKU_MEI = {"SEIZOU_NOUKI_OKURE": "納期遅れ", "SEIZOU_OKURE_MIKOMI": "遅れ見込み", "SEIZOU_HAKKOU_OKURE": "着手遅れ",
+               "SEIZOU_RYOUHIN_NASHI": "良品なし"}
+SHINCHOKU_KIND = {"KANRYOU": "ok", "MI_HAKKOU": "neutral", "UCHIKIRI": "neutral", "TORIKESHI": "neutral",
+                  "RYOUHIN_NASHI": "warn"}
 YUUSENDO = [("HIGH", "急ぎ"), ("NORMAL", "通常"), ("LOW", "低")]
 BUTSURI = {"WIP": "仕掛中", "TRANSIT": "輸送中", "STOCK": "在庫"}
 
@@ -88,13 +90,43 @@ def yuusendo_badge(kbn: str | None) -> list[ft.Control]:
     return []
 
 
+def _ryou(v: list[dict]) -> str:
+    return "・".join(f"{C.fmt_qty(q['suuryou'])} {q['tani']}" for q in v)
+
+
+def _kansei(r: dict) -> str:
+    """良品の完成（指示数量との過不足は単位が同じときだけ。DESIGN_NOTES 218）。"""
+    if not r["kansei"]:
+        return ""
+    s = f"完成 {_ryou(r['kansei'])}"
+    k = r.get("kabusoku")
+    if k:
+        s += f"（指示より {C.fmt_qty(abs(k))} {'多い' if k > 0 else '少ない'}）"
+    return s
+
+
 def _uchiwake(r: dict) -> str:
-    parts = []
+    """進み具合：良品の完成、今の仕掛・輸送・在庫、処置待ちの不良、廃棄。"""
+    parts = [_kansei(r)] if r["kansei"] else []
     for k, n in (("SHIKAKARI", "仕掛"), ("YUSOU", "輸送"), ("ZAIKO", "在庫")):
         u = r["uchiwake"][k]
         if u["lot_suu"]:
-            parts.append(f"{n} {u['lot_suu']}ロット " + "・".join(f"{C.fmt_qty(q['suuryou'])} {q['tani']}" for q in u["suuryou"]))
+            parts.append(f"{n} {u['lot_suu']}ロット " + _ryou(u["suuryou"]))
+    if r["furyou"]["lot_suu"]:
+        parts.append(f"処置待ちの不良 {r['furyou']['lot_suu']}ロット " + _ryou(r["furyou"]["suuryou"]))
+    if r["haiki"]:
+        parts.append("廃棄 " + _ryou(r["haiki"]))
     return "　".join(parts) or "—"
+
+
+def _ichiran_sub(r: dict) -> str:
+    """一覧の数量の下の1行：未着手 → 仕掛・不良 → 完成・廃棄 の順に、いま見るべきもの。"""
+    if r["mi_chakushu_suu"] > 0:
+        return f"未着手 {C.fmt_qty(r['mi_chakushu_suu'])}"
+    if r["mikanryou_lot_suu"] or r["furyou"]["lot_suu"]:
+        return "・".join(([f"仕掛 {r['mikanryou_lot_suu']} ロット"] if r["mikanryou_lot_suu"] else [])
+                        + ([f"不良 {r['furyou']['lot_suu']} ロット"] if r["furyou"]["lot_suu"] else []))
+    return "・".join(x for x in (_kansei(r), "廃棄 " + _ryou(r["haiki"]) if r["haiki"] else "") if x) or "—"
 
 
 class SeizouShiji:
@@ -234,11 +266,30 @@ class SeizouShiji:
         self.ctx.page.show_dialog(dlg)
         return dlg
 
-    def henkou_dialog(self):
+    async def henkou_dialog(self):
         d = self.d
-        v = {"q": _plain(d["shiji_suuryou"]), "n": d["nouki_bi"], "y": d["yuusendo_kbn"], "b": d["bikou"] or ""}
+        # 未着手の指示は、同じ製品の別の承認済の版へ付け替えられる（DESIGN_NOTES 219）
+        hans = await C.run_guarded(self.ctx, lambda: seizou_shiji.han_tsukekae_kouho(self.db, d["seizou_shiji_no"])) or []
+        v = {"q": _plain(d["shiji_suuryou"]), "n": d["nouki_bi"], "y": d["yuusendo_kbn"], "b": d["bikou"] or "",
+             "bop": d["seihin_bop_id"]}
         orig = dict(v)
         yslot = ft.Container()
+        hslot = ft.Container()
+
+        def draw_h():
+            opts = [(d["seihin_bop_id"], d["bop_han"])] + [(h["seihin_bop_id"], h["han"]) for h in hans]
+            hslot.content = ft.Row([C.button(f"版{han}", (lambda i=i: set_h(i)), selected=v["bop"] == i, width=100,
+                                             key=f"hk_han_{han}") for i, han in opts], spacing=8, wrap=True)
+            try:
+                hslot.update()
+            except Exception:  # noqa: BLE001
+                pass
+
+        def set_h(i):
+            v["bop"] = i
+            draw_h()
+
+        draw_h()
 
         def draw_y():
             yslot.content = ft.Row([C.button(n, (lambda c=c: set_y(c)), selected=v["y"] == c, width=100, key=f"hk_y_{c}")
@@ -264,6 +315,8 @@ class SeizouShiji:
                 kw["yuusendo"] = v["y"]
             if v["b"].strip() != orig["b"].strip():
                 kw["bikou"] = v["b"].strip() or None
+            if v["bop"] != orig["bop"]:
+                kw["seihin_bop_id"] = v["bop"]
             if not kw:
                 return (d, "変更はありません")
             r = await seizou_shiji.henkou(self.db, self.u["user_cd"], d["seizou_shiji_no"], **kw)
@@ -280,6 +333,7 @@ class SeizouShiji:
                                                      on_change=lambda s: v.__setitem__("n", s)))],
                    spacing=16, wrap=True, run_spacing=10),
             C.label_value("優先度", yslot),
+            *([C.label_value("製品BOP の版", hslot)] if hans else []),
             C.label_value("備考", C.text_input(v["b"], hint="任意", width=420, key="hk_bikou",
                                              on_change=lambda s: v.__setitem__("b", s)))], "直す", run)
 
@@ -292,9 +346,10 @@ class SeizouShiji:
             self.ctx.log("seizou-shiji-uchikiri", {"no": d["seizou_shiji_no"]})
             return (r, f"{d['seizou_shiji_no']} を打ち切りました")
 
+        msg = (f"未着手 {C.fmt_qty(d['mi_chakushu_suu'])} {d['tani']} に着手しないで終えます。紐づいたロットはそのまま作れます。"
+               if d["mi_chakushu_suu"] > 0 else "この指示を終えます。紐づいたロットはそのまま作れます。")
         self._dialog("打切り", [
-            C.txt(f"未着手 {C.fmt_qty(d['mi_chakushu_suu'])} {d['tani']} に着手しないで終えます。紐づいたロットはそのまま作れます。",
-                  T.FS_BODY),
+            C.txt(msg, T.FS_BODY),
             C.label_value("理由", C.text_input("", hint="例：受注の取消", width=480, key="uk_riyuu",
                                              on_change=lambda s: v.__setitem__("r", s)))], "打ち切る", run)
 
@@ -457,8 +512,7 @@ class SeizouShiji:
             if not compact:
                 row += [ft.Column([C.txt(f"{C.fmt_qty(r['chakushu_suu'])} / {C.fmt_qty(r['shiji_suuryou'])} {r['tani']}", T.FS_SUB,
                                          bold=True),
-                                   C.txt(f"未着手 {C.fmt_qty(r['mi_chakushu_suu'])}" if r["mi_chakushu_suu"] > 0 else
-                                         f"仕掛 {r['mikanryou_lot_suu']} ロット", T.FS_SMALL, color=T.SUB)],
+                                   C.txt(_ichiran_sub(r), T.FS_SMALL, color=T.SUB, max_lines=1)],
                                   spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.END),
                         "", shinchoku_badge(r["shinchoku"]),
                         ft.Row(keikoku_badges(r["keikoku"]), spacing=4, wrap=True, run_spacing=4)]
@@ -589,6 +643,10 @@ class SeizouShiji:
             return C.next_step("在庫の中間品を「引き継ぐ」か、「現品票を発行」で残りに充てます")
         if d["joutai_kbn"] == "OPEN" and d["mi_chakushu_suu"] > 0:
             return C.next_step("「現品票を発行」で残りの数量の現品票を発行します")
+        if d["shinchoku"] == "RYOUHIN_NASHI":
+            return C.next_step("良品が出来ていません。「打切り」に理由を入れて閉じます")
+        if d["joutai_kbn"] == "OPEN" and d["furyou"]["lot_suu"] and not d["mikanryou_lot_suu"]:
+            return C.next_step("不合格のロットの処置（品質・訂正）を決めると、完了になるかを見直します")
         if d["joutai_kbn"] == "OPEN":
             return C.next_step("工程の実績が進むと、仕掛がなくなったところで完了になります")
         return C.next_step("一覧に戻ってほかの製造指示を選びます")

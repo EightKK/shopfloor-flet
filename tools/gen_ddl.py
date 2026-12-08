@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).parent))
 from genpin.schema import codes as C  # noqa: E402
+from genpin.services._lot_joutai import JOUKEN as LOT_JOUKEN  # noqa: E402
 import design_doc  # noqa: E402
 
 COMMON_COLUMNS = [
@@ -153,12 +154,15 @@ KBN_DEFAULTS = {
     ("M_HINMOKU", "LOT_KANRI_KBN"): "REQ",
     ("T_SEIZOU_SHIJI", "YUUSENDO_KBN"): "NORMAL",
     ("T_SEIZOU_SHIJI", "JOUTAI_KBN"): "OPEN",
+    ("T_UKEIRE", "JOUTAI_KBN"): "DONE",
 }
 
 NULLABLE_KBN = {("M_KOUTEI_GROUP_STEP", "SHIKYUU_KEITAI_KBN"), ("T_LOT", "KOUTEI_JOUTAI_KBN"),
                 ("T_LOT_HENKAN_SHUTSURYOKU", "SHUTSURYOKU_KBN"), ("M_KENSA_KIKAKU_KOUMOKU", "HANTEI_HOUSHIKI_KBN"),
                 ("T_FUTEKIGOU", "SHOCHI_KBN"), ("T_LOT_HENKAN", "HENKAN_RIYUU_KBN"),
-                ("T_SOUCHI_JOUTAI_RIREKI", "TEISHI_RIYUU_KBN"), ("T_KOUTEI_JISSEKI_LOT", "MAE_BUTSURI_JOUTAI_KBN")}
+                ("T_SOUCHI_JOUTAI_RIREKI", "TEISHI_RIYUU_KBN"), ("T_KOUTEI_JISSEKI_LOT", "MAE_BUTSURI_JOUTAI_KBN"),
+                ("T_SHUKKA_MEISAI", "MAE_BUTSURI_JOUTAI_KBN"), ("T_SHUKKA_MEISAI", "MAE_KOUTEI_JOUTAI_KBN"),
+                ("T_IDOU_DENPYOU", "MAE_BUTSURI_JOUTAI_KBN")}
 
 # 一意キーだが NULL を許す列（端末側取引ID はオフライン入力のときだけ入る）
 NULLABLE_UK = {("T_KOUTEI_JISSEKI", "TANMATSU_TORIHIKI_ID")}
@@ -166,7 +170,8 @@ NULLABLE_UK = {("T_KOUTEI_JISSEKI", "TANMATSU_TORIHIKI_ID")}
 # 追加の CHECK 制約
 EXTRA_CHECKS = {
     "M_KOUTEI_GROUP_STEP": ["(STEP_SHUBETSU_KBN = 'SUBCON') = (SHIKYUU_KEITAI_KBN IS NOT NULL)"],
-    "T_LOT": ["GENZAI_SUURYOU >= 0"],
+    # ロットの状態の組み合わせ（行として成り立つ条件）は services/_lot_joutai.JOUKEN から作る（DESIGN_NOTES 227）
+    "T_LOT": ["GENZAI_SUURYOU >= 0"] + [sql for _k, _s, sql, _f in LOT_JOUKEN],
     "T_LOT_HENKAN_NYUURYOKU": ["TOUNYUU_SUURYOU >= 0"],
     "T_LOT_HENKAN_SHUTSURYOKU": ["SANSHUTSU_SUURYOU >= 0"],
     "T_KOUTEI_JISSEKI_FURYOU": ["FURYOU_SUU >= 0"],
@@ -454,6 +459,9 @@ BEGIN
     IF NEW.HASSEIMOTO_SHUBETSU_KBN = 'LOT_HENKAN' THEN
       SELECT h.JOUTAI_KBN INTO st FROM T_LOT_HENKAN h WHERE h.LOT_HENKAN_ID = NEW.HASSEIMOTO_ID;
     END IF;
+  ELSIF TG_TABLE_NAME = 't_lot_taiou' THEN
+    -- ロット対応は受入を取り消したときだけ外せる（DESIGN_NOTES 224）
+    SELECT u.JOUTAI_KBN INTO st FROM T_UKEIRE u WHERE u.UKEIRE_ID = NEW.UKEIRE_ID;
   END IF;
   IF st IS DISTINCT FROM 'CANCELLED' THEN
     RAISE EXCEPTION '取消取引を経ずに論理削除できません（%）', upper(TG_TABLE_NAME) USING ERRCODE = 'P0001';

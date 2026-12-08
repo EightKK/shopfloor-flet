@@ -480,7 +480,8 @@ class Jisseki:
             if b["joutai"] == "FUSOKU" and not ng:
                 below = C.txt(f"あと {C.fmt_qty(b['fusoku'])} {b['tani']}。もう1本スキャンしてください", T.FS_SUB,
                               color=T.ORANGE, bold=True)
-            jis = C.fmt_qty(b["jisseki"]) if b["jisseki"] is not None else "—"
+            # 必要量が 4桁でも 0 の行は「不要」（済みの扱い。DESIGN_NOTES 216）
+            jis = C.fmt_qty(b["jisseki"]) if b["jisseki"] is not None else ("不要" if b.get("fuyou") else "—")
             trailing = ft.Row([C.txt(jis, T.FS_BODY + 1, color=T.TEXT if b["jisseki"] is not None else T.SUB),
                                C.txt("/", T.FS_BODY, color=T.FAINT), C.txt(C.fmt_qty(b["hitsuyou"]), T.FS_BODY + 1,
                                                                          color=T.SUB),
@@ -960,7 +961,7 @@ class Jisseki:
         C.choice_dialog(self.ctx, "保留の理由", items, go)
 
     async def sagyou_hyoujun(self):
-        """ロットの品目×今の工程の作業標準（最新の版）。手順を番号順に、管理のポイントを手順の下に出す。"""
+        """ロットの品目×今の工程の作業標準（承認済の版）。手順を番号順に、管理のポイントを手順の下に出す。"""
         kt, lot = self.y["koutei"], self.y["lot"]
         title = f"作業標準　{kt['step_no']} {kt['koutei_mei']}"
         sh = await C.run_guarded(self.ctx, lambda: master.sagyou_hyoujun(self.db, lot["hinmoku_id"], kt["koutei_cd"]))

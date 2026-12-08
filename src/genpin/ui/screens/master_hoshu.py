@@ -40,6 +40,11 @@ def _picker(ctx, on_result=None) -> ft.FilePicker:
     return p
 
 
+def _col_w(c: dict) -> int:
+    """一覧の列の幅（C.Table の比率か px）。日付は1行に入る幅で固定する（比率では「2026-10」と「-08」に折れていた）。"""
+    return 2 if c["kind"] in ("text", "ref") else 104 if c["kind"] == "date" else 1
+
+
 def _show(c: dict, r: dict) -> str:
     v = r.get(c["col"])
     if v is None:
@@ -192,8 +197,7 @@ class Hoshu:
         rid = self.form["id"]
         r = await C.run_guarded(self.ctx, lambda: hoshu.han_shinki(self.db, self.u["user_cd"], self.table, rid))
         if r:
-            draft = "・作成中" if self.table in hoshu.SHOUNIN_TABLES else ""
-            self.ctx.notify(f"新しい版（版{r['han']}{draft}）を作りました")
+            self.ctx.notify(f"新しい版（版{r['han']}・作成中）を作りました")
             self.ctx.log("hoshu-han", {"table": self.table, "id": r["id"], "han": r["han"]})
             await self.reload()
             await self.pick_row(r["id"])
@@ -209,7 +213,9 @@ class Hoshu:
             r = await C.run_guarded(self.ctx, lambda: hoshu.han_shounin(self.db, self.u["user_cd"], self.table, rid),
                                     on_error=on_err)
             if r:
-                self.ctx.notify("承認しました" + (f"（前の版 {len(r['haishi'])} 件を廃止）" if r["haishi"] else ""))
+                kyuu = r.get("kyuuhan_shiji") or []   # 廃止した版の未完了の製造指示（旧版のまま作り切れる。DESIGN_NOTES 219）
+                self.ctx.notify("承認しました" + (f"（前の版 {len(r['haishi'])} 件を廃止）" if r["haishi"] else "")
+                                + (f"　旧版の未完了の製造指示 {len(kyuu)} 件" if kyuu else ""))
                 self.ctx.log("hoshu-shounin", {"table": self.table, "id": rid})
                 await self.reload()
                 await self.pick_row(rid)
@@ -345,7 +351,7 @@ class Hoshu:
         cols = [c for c in m["columns"] if c["kind"] != "ts"]
         used = [c for c in cols if any(_show(c, r) for r in self.res["rows"])] or cols
         cols = used[:5]
-        t = C.SelTable([(c["jp"], 2 if c["kind"] in ("text", "ref") else 1) for c in cols], self.pick_row, key="hr")
+        t = C.SelTable([(c["jp"], _col_w(c)) for c in cols], self.pick_row, key="hr")
         t.set_rows([[C.txt(_show(c, r), T.FS_SUB, max_lines=2) for c in cols] for r in self.res["rows"]],
                    [r["id"] for r in self.res["rows"]], self.sel, empty_text="行がありません")
         search = C.text_input(self.kensaku, hint="検索（コード・名称など）", on_submit=self.on_search, expand=True,
@@ -378,9 +384,8 @@ class Hoshu:
         f = self.form
         title = C.txt(("新規：" if f["id"] is None else "") + self.meta["jp"], T.FS_H2 - 2, bold=True)
         ctrls = self.form_ctrls()
-        foot: list[ft.Control] = []
-        if self.err:
-            foot.append(C.error_to_panel(self.err))
+        if self.err:   # 入力欄と同じスクロールの先頭に置く（下に置くと低い画面で入力欄が押し縮められて見えた）
+            ctrls = [C.error_to_panel(self.err)] + ctrls
         btns: list[ft.Control] = [C.primary_button("保存", self.hozon, height=T.BTN_H, key="btn_hozon")]
         if f["id"] is not None:
             row2 = [C.outline_button("複製", self.fukusei, expand=1, key="btn_fukusei"),
@@ -396,7 +401,7 @@ class Hoshu:
                 btns.append(C.button("影響を確認（逆展開）", self.eikyou, kind="text", key="btn_eikyou",
                                      icon=ft.Icons.ACCOUNT_TREE_OUTLINED))
         return ft.Container(ft.Column([title, ft.Column(ctrls, spacing=10, scroll=ft.ScrollMode.AUTO, expand=True)]
-                                      + foot + btns, spacing=10),
+                                      + btns, spacing=10),
                             width=FORM_W, padding=16)
 
     def form_ctrls(self) -> list[ft.Control]:
@@ -406,7 +411,7 @@ class Hoshu:
         first_text = True
         for c in self.meta["columns"]:
             lab = c["jp"] + ("＊" if c["required"] else "")
-            if c["col"] == "joutai_kbn" and self.table in ("M_SEIHIN_BOP", "M_KOUTEI_GROUP"):
+            if c["col"] == "joutai_kbn" and self.table in hoshu.SHOUNIN_TABLES:
                 lab = c["jp"] + "（承認で変わる）"
                 ctl = C.badge(f["labels"].get(c["col"]) or "作成中", "primary", size=T.FS_BODY)
             elif c["col"] == "kadou_joutai_kbn" and self.table == "M_SOUCHI" and f["id"] is not None:
@@ -461,7 +466,7 @@ class Hoshu:
         cols = [c for c in m["columns"] if c["kind"] != "ts"]
         used = [c for c in cols if any(_show(c, r) for r in self.res["rows"])] or cols
         cols = used[:5]
-        t = C.SelTable([(c["jp"], 2 if c["kind"] in ("text", "ref") else 1) for c in cols], self.pick_row, key="hr")
+        t = C.SelTable([(c["jp"], _col_w(c)) for c in cols], self.pick_row, key="hr")
         t.set_rows([[C.txt(_show(c, r), T.FS_SUB, max_lines=2) for c in cols] for r in self.res["rows"]],
                    [r["id"] for r in self.res["rows"]], self.sel, empty_text="行がありません")
         search = C.text_input(self.kensaku, hint="検索（コード・名称など）", on_submit=self.on_search, expand=True,

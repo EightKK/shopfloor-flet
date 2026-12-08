@@ -120,14 +120,18 @@ class Shell:
             ft.Row([brand_mark(30), C.txt(T.APP_NAME, T.FS_H2 - 2, bold=True)], spacing=10, tight=True),
             on_click=lambda e: self.ctx.navigate("/"), key="app_name", border_radius=T.RADIUS,
             padding=ft.Padding.symmetric(horizontal=6, vertical=4))
+        # 画面名は残りの幅に収め、入らなければ末尾を「…」にする（960 幅で長い画面名が右の利用者を押し出さないように）
+        self.title_text.max_lines = 1
+        self.title_text.overflow = ft.TextOverflow.ELLIPSIS
+        self.title_text.expand = True
+        self.crumb_group.no_wrap = True
         topbar = ft.Container(
             ft.Row([
                 C.icon_button(ft.Icons.MENU, self.toggle_nav, tooltip="メニュー", key="nav_toggle", color=T.SUB),
                 brand,
                 ft.Container(width=1, height=24, bgcolor=T.LINE, margin=ft.Margin.symmetric(horizontal=6)),
-                ft.Row([self.crumb_group, self.crumb_sep, self.title_text], spacing=4, tight=True,
-                       vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                ft.Container(expand=True),
+                ft.Container(ft.Row([self.crumb_group, self.crumb_sep, self.title_text], spacing=4,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER), expand=True, key="crumb"),
                 self.annai_holder,
                 C.button("使い方", self.open_help, kind="text", icon=ft.Icons.HELP_OUTLINE, height=40, size=T.FS_SUB + 1,
                          key="help_btn", tooltip="この画面の使い方"),

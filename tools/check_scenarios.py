@@ -6,6 +6,7 @@ e2e：初回起動（スキーマとサンプルデータ）→ 工程実績入�
 """
 from __future__ import annotations
 
+import json
 import sys
 import time
 from pathlib import Path
@@ -784,6 +785,141 @@ def juchu(ui: UI):
         ui.shot(f"juchu_{name}_detail")
     ui.go("/settei")
     ui.act("[GENPIN] screen", lambda: ui.click_text("標準", exact=True), settle=2000)
+
+
+# ---------------------------------------------------------------------------
+# 取引の取消（DESIGN_NOTES 222〜226）
+# ---------------------------------------------------------------------------
+
+TK_RIYUU = "出荷先の誤り"
+
+
+def tk_dialog_ok(ui: UI, riyuu: str, name: str) -> dict:
+    """取消の確認ダイアログ：理由が空なら「取り消す」を押しても取り消さない → 理由を入れて取り消す。"""
+    lab = ui.find("取消の理由", exact=True)     # 欄の見出し。入力欄はその下（ヒントの文字はセマンティクスに出ない）
+    if not lab:
+        raise RuntimeError("torikeshi riyuu label not found")
+    lb = lab[0]
+    f = {"x": lb["x"], "y": lb["y"] + lb["h"] + 4, "w": 300, "h": 44}
+    below = (0, f["y"] + f["h"], 99999, 99999)   # ダイアログの「取り消す」は理由の欄より下（画面の「取り消す」は対象外）
+    i = ui.mark()
+    ui.click_text("取り消す", exact=True, within=below, wait=1500)
+    empty_ok = not ui.logs("[GENPIN] torikeshi-torihiki", i)
+    ui.shot(f"{name}_dialog_empty", 300)
+    ui.click(f["x"] + f["w"] / 2, f["y"] + f["h"] / 2, 400)
+    ui.type(riyuu, enter=False, wait=800)
+    ui.shot(f"{name}_dialog_riyuu", 300)
+    ln = ui.act("[GENPIN] torikeshi-torihiki", lambda: ui.click_text("取り消す", exact=True, within=below), settle=1800)
+    return {"empty_not_executed": empty_ok, "log": UI.log_json(ln)}
+
+
+def torikeshi(ui: UI, lot_no: str = "JP1-0004790930", saki: str = "T-CUST01　サンプル電機"):
+    """取消の入口：顧客出荷 → 伝票の詳細の「取消」→ 理由を入れて取り消す（空では取り消さない）→ 候補から消え「取り消した
+    取引」に出る → ロットが出荷前に戻る（もう一度積める）。取り消せない候補は理由つきで押せない。分割 → 分割・統合の
+    「取消」タブで取り消す → トレース照会で「取消」「無効」。倉庫の出荷準備・受入からの入口。SAP Fiori風・SmartCraft風。
+    --width 960 --height 768 でも撮る。"""
+    open_app(ui, "/idou")
+    ui.wait_log("[GENPIN] idou-list", 0)
+    # ---- 顧客出荷 ----
+    ui.click_text("新規（出発を登録）")
+    ui.click_text("顧客へ出す")
+    ui.click_text(saki, wait=900)
+    ui.scan(lot_no, "[GENPIN] idou-tsumi")
+    ln = ui.act("[GENPIN] idou-shuppatsu", lambda: ui.click_text("出発を登録", pick="bottom"), settle=1500)
+    sno = UI.log_json(ln)["denpyou_nos"][0]
+    ui.facts["tk_shukka"] = sno
+    ui.shot("tk_shukka_result")
+    # ---- 伝票の詳細 → 取消（その伝票を選んだ状態で開く） ----
+    ui.act("[GENPIN] idou-list", lambda: ui.click_text("一覧へ戻る", exact=True))
+    # 一覧の行（右の詳細の見出しでなく）。960 幅では登録した伝票を選んだまま戻るので、押しても idou-select は出ない
+    i = ui.mark()
+    ui.click_text(sno, pick="left", wait=1200)
+    ui.facts["tk_select_log"] = bool(ui.logs("[GENPIN] idou-select", i))
+    if not ui.find("取消", exact=True):
+        raise RuntimeError(f"{sno} の詳細（取消）が出ない")
+    ui.shot("tk_detail")
+    ln = ui.act("[GENPIN] torikeshi-kouho", lambda: ui.click_text("取消", exact=True, pick="bottom"), settle=1500)
+    k0 = UI.log_json(ln)
+    ui.facts["tk_kouho_before"] = k0
+    ui.facts["tk_selected"] = ui.has(sno) and bool(ui.find("取り消す", exact=True))
+    # 取り消せない候補（後の取引に使ったロット）は理由つき
+    ng_no = Z("SH-JP1-261126-0001")
+    ui.facts["tk_ng_reason_shown"] = ui.has("棚卸に入れたロットの取引は取り消せません")
+    ui.shot("tk_kouho")
+    if ui.has(ng_no):   # 押しても選べない（選んだままの伝票が確認に進む）
+        ui.click_text(ng_no, wait=900, pick="left")
+    ln = ui.act("[GENPIN] torikeshi-kakunin", lambda: ui.click_text("取り消す", exact=True, pick="right"))
+    ui.facts["tk_ng_not_selectable"] = UI.log_json(ln)["no"] == sno
+    if not ui.facts["tk_ng_not_selectable"]:
+        raise RuntimeError(f"torikeshi kakunin for another slip: {ln}")
+    ui.shot("tk_dialog")
+    ui.facts["tk_jikkou"] = tk_dialog_ok(ui, TK_RIYUU, "tk")
+    k1 = last_json(ui, "[GENPIN] torikeshi-kouho")
+    ui.facts["tk_kouho_after"] = k1
+    ui.facts["tk_rireki_shown"] = ui.has(f"理由：{TK_RIYUU}") and ui.has("取り消した取引")
+    ui.shot("tk_after")
+    if not (ui.facts["tk_jikkou"]["empty_not_executed"] and k1["kanou"] == k0["kanou"] - 1
+            and k1["rireki"] == k0["rireki"] + 1 and ui.facts["tk_rireki_shown"]):
+        raise RuntimeError(f"torikeshi: {k0} -> {k1}")
+    # ロットは出荷の前に戻る（もう一度積める）
+    ui.go("/idou", needle="[GENPIN] idou-list")
+    ui.click_text("新規（出発を登録）")
+    ui.click_text("顧客へ出す")
+    ui.click_text(saki, wait=900)
+    ui.scan(lot_no, "[GENPIN] idou-tsumi")
+    ui.facts["tk_lot_modotta"] = ui.has(lot_no) and not ui.has("出荷済")
+    ui.shot("tk_lot_modotta")
+    ui.click_text("やめる", exact=True, wait=900)
+    # ---- 分割 → 分割・統合の「取消」タブ → トレース照会 ----
+    ui.go("/bunkatsu-tougou?no=JP1-0004821810", needle="[GENPIN] r2a-moto")
+    ui.click_text("サンプル抜き取り", exact=True, wait=700)
+    tenkey(ui, "100")
+    ln = ui.act("[GENPIN] r2a-bunkatsu", lambda: ui.click_text("分割して現品票を発行", exact=True), settle=1800)
+    # '[GENPIN] r2a-bunkatsu 変換番号 元の現品票 元の数量 [新しい現品票…] [数量…]'
+    body = ln.split("[GENPIN] r2a-bunkatsu ", 1)[1]
+    hno = body.split(" ", 1)[0]
+    shin = json.loads(body[body.index("["):body.index("]") + 1])[0]
+    ui.facts["tk_bunkatsu"] = {"henkan": hno, "shin": shin}
+    ui.act("[GENPIN] torikeshi-kouho", lambda: ui.click_text("取消", exact=True, pick="top"), settle=1500)
+    ui.facts["tk_henkan_kouho"] = last_json(ui, "[GENPIN] torikeshi-kouho")
+    ui.shot("tk_henkan_tab")
+    ui.click_text(hno, wait=900, pick="left")
+    ui.act("[GENPIN] torikeshi-kakunin", lambda: ui.click_text("取り消す", exact=True, pick="right"))
+    ui.facts["tk_henkan_jikkou"] = tk_dialog_ok(ui, TK_RIYUU, "tk_henkan")
+    ui.facts["tk_henkan_rireki"] = ui.has(hno) and ui.has(f"理由：{TK_RIYUU}")
+    ui.shot("tk_henkan_after")
+    # 無効にした新しい現品票：トレース照会で「無効」と、作った分割の「取消」（理由つき）
+    ui.go(f"/trace?genpinhyo_no={shin}", needle="[GENPIN] trace-graph", settle=2500)
+    ui.shot("tk_trace_shin")
+    ui.click_text("詳細", exact=True, wait=1200)    # 右の欄の「詳細」タブ（作った変換の取消と理由）
+    ui.facts["tk_trace"] = {"mukou": ui.has("無効"), "torikeshi": ui.has("取消", exact=True),
+                            "riyuu": ui.has(f"理由：{TK_RIYUU}")}
+    ui.shot("tk_trace_shin_shousai")
+    if not all(ui.facts["tk_trace"].values()):
+        raise RuntimeError(f"trace of the invalidated lot: {ui.facts['tk_trace']}")
+    # ---- 倉庫からの入口（出荷準備・受入の「取消」は種類で絞って開く） ----
+    for route, sb in (("/souko", "SHUKKA"), ("/souko?tab=1", "UKEIRE")):
+        ui.go(route, settle=1500)
+        ln = ui.act("[GENPIN] idou-torikeshi", lambda: ui.click_text("取消", exact=True, pick="top"), settle=1500)
+        ui.facts[f"tk_souko_{sb.lower()}"] = UI.log_json(ln)
+        ui.shot(f"tk_souko_{sb.lower()}")
+        if UI.log_json(ln).get("filt") != sb:
+            raise RuntimeError(f"souko -> torikeshi: {ln}")
+    # ---- テーマ ----
+    for theme, name in (("SAP Fiori風", "fiori"), ("SmartCraft風", "smartcraft")):
+        ui.go("/settei")
+        ui.act("[GENPIN] screen", lambda t=theme: ui.click_text(t, exact=True), settle=2000)
+        ui.go("/idou?torikeshi=1", needle="[GENPIN] torikeshi-kouho", settle=1500)
+        ui.facts[f"tk_{name}_idou"] = ui.has("取り消した取引")
+        ui.shot(f"tk_{name}_idou")
+        ui.click_text(Z("MV-JP1-261127-0001"), wait=900)   # 移動の出発（取り消せる）
+        ui.shot(f"tk_{name}_idou_sel")
+        ui.go("/bunkatsu-tougou?mode=torikeshi", needle="[GENPIN] torikeshi-kouho", settle=1500)
+        ui.facts[f"tk_{name}_henkan"] = ui.has("取り消した取引")
+        ui.shot(f"tk_{name}_henkan")
+    ui.go("/settei")
+    ui.act("[GENPIN] screen", lambda: ui.click_text("標準", exact=True), settle=2000)
+    ui.facts["torikeshi"] = "completed"
 
 
 # ---------------------------------------------------------------------------

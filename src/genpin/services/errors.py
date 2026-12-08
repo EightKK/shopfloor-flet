@@ -91,6 +91,7 @@ MESSAGES: dict[str, dict] = {
     "BUZAI_JUUFUKU": {"text": "この部材の現品票（{genpinhyo_no}）はすでに読みました。"},
     "BUZAI_HITSUYOU_NASHI": {"text": "この工程では部材を使いません。"},
     "BUZAI_SUMI": {"text": "{hitsuyou_mei} {hitsuyou_itm_cd} は必要量に達しています。"},
+    "BUZAI_FUYOU": {"text": "{hitsuyou_mei} {hitsuyou_itm_cd} はこの数量では使いません（必要量 0）。スキャンしなくても完了できます。"},
     "BUZAI_MI_SCAN": {"text": "部材があと{nokori_tensuu}点あります。すべての部材をスキャンしてから完了を入力してください。"},
     "SUURYOU_FUSOKU": {"text": "残り {nokori}。入力済の合計が投入数と一致しません。残りの数量を入れてください。"},
     "FURYOU_RIYUU_FUMEI": {"text": "不良理由 {riyuu_cd} はこの工程では使えません。"},
@@ -110,6 +111,10 @@ MESSAGES: dict[str, dict] = {
                                          "次の製品を未定に戻せません。"},
     "KANRYOU_TORIKESHI_SHOCHI_ZUMI": {"text": "ロット {genpinhyo_no} は不適合 {futekigou_no} で処置（{shochi}）が決まっているため、"
                                               "この完了を取り消せません（処置は取り消せません）。"},
+    "BUZAI_MODOSHI_FUKA": {"text": "部材 {genpinhyo_no} は{riyuu}ため、この完了で使った数量を戻せません。"
+                                   "後の取引から順に取り消してください。"},
+    "LOT_JOUTAI_FUSEI": {"text": "ロット {genpinhyo_no} の状態の組み合わせが正しくありません（{riyuu}）。この操作は記録していません。"
+                                 "ロットの状態を確かめ、直らなければシステム管理者に連絡してください。"},
     "HIKITSUGI_ZUMI": {"text": "ロット {genpinhyo_no} は次の製品に引き継いでいます。先に次の製品を未定に戻してください。"},
     "SAIBAN_HANI_NASHI": {"text": "拠点 {kyoten_cd} に使える現品票番号の範囲がありません。システム管理者に範囲の割り当てを頼んでください。"},
     "GENPINHYO_NO_FUSEI": {"text": "現品票番号 {genpinhyo_no} はこの拠点の番号範囲に無いか、すでに使われています。"},
@@ -152,8 +157,11 @@ MESSAGES: dict[str, dict] = {
     "HOSHU_CHECK": {"text": "{taishou}を保存できません（{riyuu}）。"},
     "HOSHU_SANSHOU_ARI": {"text": "この{taishou}は使われているため削除できません（{sanshou}）。"},
     "HOSHU_HAN_KOTEI": {"text": "{taishou}の版が{joutai}のため変更できません。「新しい版」を作って変更してください。"},
-    "HOSHU_HAN_SHIYOU_ZUMI": {"text": "この{taishou}の版は検査結果（{kensuu}件）に使われているため変更できません。新しい版を作ってください。"},
     "HOSHU_HAN_MIKANSEI": {"text": "承認できません（{riyuu}）。"},
+    "HOSHU_HAN_TEKIYOU_MIRAI": {"text": "{taishou}の版{han}は適用開始日 {tekiyou_kaishi_bi} が今日（{kyou}）より先のため、まだ承認できません。"
+                                        "適用開始日が来てから承認するか、適用開始日を今日以前に直してください。"},
+    "HOSHU_HAN_GROUP_SAKUSEI_CHUU": {"text": "製品BOP {itm_cd} 版{han} は作成中の工程グループ（{groups}）を使っているため承認できません。"
+                                             "先に工程グループを承認してください。"},
     "HOSHU_TORIKOMI_ERR": {"text": "取込めませんでした（{kensuu}件のエラー。何も登録していません）：{ichiran}"},
     "TORIKOMI_FILE_FUSEI": {"text": "ファイルを読めません：{riyuu}"},
     # ---- 倉庫：出荷の配分・ピッキング、棚卸（services/souko.py） ----
@@ -166,6 +174,16 @@ MESSAGES: dict[str, dict] = {
     "SHUKKABA_NASHI": {"text": "拠点 {kyoten_cd} に出荷場（保管場所の区分＝出荷場）がありません。"},
     "TANAOROSHI_JISSHI_CHUU": {"text": "拠点 {kyoten_cd} では棚卸 {tanaoroshi_no} を実施中です。先に確定してください。"},
     "TANAOROSHI_TAISHOU_GAI": {"text": "{genpinhyo_no} はこの棚卸の拠点（{kyoten_cd}）のロットではありません。"},
+    # ---- 取消：出荷・受入・移動・分割統合（services/idou.py・souko.py・lot_henkan.py。DESIGN_NOTES 222〜226） ----
+    "TORIKESHI_RIYUU_NASHI": {"text": "取消の理由を入れてください。"},
+    "TORIKESHI_ATO_SHIYOU": {"text": "ロット {genpinhyo_no} はこの{torihiki}の後に{nani} {no} で使われているため、取り消せません。{tsugi}"},
+    "TORIKESHI_AITE_UKEIRE_ZUMI": {"text": "出荷 {shukka_no} のロット {genpinhyo_no} は相手が受け入れています（受入 {ukeire_no}）。"
+                                           "先に受入 {ukeire_no} を取り消してください。"},
+    "TORIKESHI_SHIME_ZUMI": {"text": "{torihiki} {no} は締めた月（{nengetsu}）に入っているため、取り消せません。"},
+    "TORIKESHI_SHOCHI_ZUMI": {"text": "ロット {genpinhyo_no} は不適合 {futekigou_no} で処置（{shochi}）が決まっているため、"
+                                      "取り消せません（処置は取り消せません）。"},
+    "TORIKESHI_FUKA": {"text": "{torihiki} {no} は取り消せません：{riyuu}。"},
+    "UKEIRE_JOUTAI": {"text": "受入 {ukeire_no} は{joutai}のため、この操作はできません。"},
     # ---- 受注：登録・引当・出荷準備（services/juchu.py。DESIGN_NOTES 120〜） ----
     "HIKIATE_ZUMI": {"text": "{genpinhyo_no} は受注 {juchu_no} に引き当てられています（引当 {hikiate}、ほかに使える数量 {aki}）。"
                              "先に受注の引当を外すか、引き当てていない数量の範囲で使ってください。"},
@@ -197,6 +215,9 @@ MESSAGES: dict[str, dict] = {
     "SEIZOU_SHIJI_CHOUKA": {"text": "製造指示 {seizou_shiji_no} の残り（指示数量 − 着手分）は {nokori} {tani} です（指定 {suuryou}）。"
                                     "数量を減らすか、指示数量を変えてください。"},
     "SEIZOU_SHIJI_FUICCHI": {"text": "製造指示 {seizou_shiji_no} と{koumoku}が違います（指示：{shiji}、指定：{shitei}）。"},
+    "SEIZOU_HAN_HENKOU_FUKA": {"text": "製造指示 {seizou_shiji_no} は着手済み（{chakushu} {tani}）のため、製品BOP の版を変えられません。"},
+    "SEIZOU_HAN_FUSEI": {"text": "製品BOP 版{han}（{itm_cd}）は製造指示 {seizou_shiji_no} の製品 {shiji_itm_cd} の版ではありません。"
+                                 "同じ製品の承認済の版を選んでください。"},
     "SEIZOU_SUURYOU_KAGEN": {"text": "指示数量を {suuryou} にできません。着手分（発行・引継ぎ）の {chakushu} より少なくできません。"},
     "SEIZOU_TORIKESHI_FUKA": {"text": "製造指示 {seizou_shiji_no} はロットを充てた（発行・引継ぎ）ため取り消せません。残りを止めるときは打切りにしてください。"},
     # 引継ぎで製造指示を選ぶ（DESIGN_NOTES 188）
@@ -212,6 +233,10 @@ MESSAGES: dict[str, dict] = {
                             "level": "WARN"},
     "SEIZOU_HAKKOU_OKURE": {"text": "着手期限 {kigen_bi}（納期 {nouki_bi} − 標準LT {lt} 日）を過ぎて、未着手が {mi_chakushu} 残っています。",
                             "level": "WARN"},
+    # 流し終えたのに良品が1つも出来ていない（DESIGN_NOTES 218）
+    "SEIZOU_RYOUHIN_NASHI": {"text": "着手した {chakushu} を流し終えましたが、良品が出来ていません{ushinai}。"
+                                     "作り直すときは新しい製造指示を登録し、この指示は理由を入れて打切りにしてください。",
+                             "level": "WARN"},
     # ---- 設備：装置の状態（services/souchi.py。DESIGN_NOTES 178〜） ----
     "SOUCHI_JOUTAI_FUSEI": {"text": "装置の状態 {joutai} は選べません。"},
     "SOUCHI_RIYUU_HITSUYOU": {"text": "{joutai}にする理由を選んでください。"},

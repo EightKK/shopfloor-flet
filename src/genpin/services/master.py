@@ -244,14 +244,15 @@ async def seihin_bop_shousai(db: Database, seihin_bop_id: int) -> dict:
 
 
 async def kensa_kikaku_list(db: Database, houjin_cd: str | None = None) -> list[dict]:
-    """検査規格（項目つき）。戻り値: [{'kensa_kikaku_id','houjin_cd','itm_cd','sub1','koutei_cd','koutei_mei','han',
-    'nukitori_houshiki_kbn','koumoku': [{'koumoku_no','kensa_koumoku_mei','kagen','jougen','hantei_houshiki_kbn'}]}]"""
+    """検査規格（全版。項目つき）。戻り値: [{'kensa_kikaku_id','houjin_cd','itm_cd','sub1','koutei_cd','koutei_mei','han',
+    'joutai_kbn'（版の状態。検査に使うのは承認済。DESIGN_NOTES 220）,'nukitori_houshiki_kbn',
+    'koumoku': [{'koumoku_no','kensa_koumoku_mei','kagen','jougen','hantei_houshiki_kbn'}]}]"""
     params, cond = [], ""
     if houjin_cd:
         params.append(houjin_cd)
         cond = " AND h.houjin_cd = $1"
     ks = await db.query(f"""SELECT s.kensa_kikaku_id, h.houjin_cd, i.itm_cd, i.sub1, p.koutei_cd, p.koutei_mei, s.han,
-                                   s.nukitori_houshiki_kbn
+                                   s.joutai_kbn, s.nukitori_houshiki_kbn
                               FROM M_KENSA_KIKAKU s JOIN M_HOUJIN h ON h.houjin_id = s.houjin_id
                               JOIN M_HINMOKU i ON i.hinmoku_id = s.hinmoku_id JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id
                              WHERE s.sakujo_flg = 0{cond} ORDER BY h.houjin_cd, i.itm_cd, p.koutei_cd, s.han""", params)
@@ -263,7 +264,7 @@ async def kensa_kikaku_list(db: Database, houjin_cd: str | None = None) -> list[
 
 
 _SAGYOU_HYOUJUN_SELECT = """SELECT s.sagyou_hyoujun_id, h.houjin_cd, i.itm_cd, i.sub1, i.hinmoku_mei, p.koutei_cd, p.koutei_mei,
-                                    s.han, s.hyoujun_jikan_fun, s.chuui_jikou, s.bunsho_sanshou
+                                    s.han, s.joutai_kbn, s.hyoujun_jikan_fun, s.chuui_jikou, s.bunsho_sanshou
                                FROM M_SAGYOU_HYOUJUN s JOIN M_HOUJIN h ON h.houjin_id = s.houjin_id
                                JOIN M_HINMOKU i ON i.hinmoku_id = s.hinmoku_id JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id
                               WHERE s.sakujo_flg = 0"""
@@ -276,31 +277,27 @@ async def _sagyou_hyoujun_tejun(db: Database, sagyou_hyoujun_id: int) -> list[di
 
 async def sagyou_hyoujun_list(db: Database, houjin_cd: str | None = None) -> list[dict]:
     """作業標準（全版。手順つき）。戻り値: [{'sagyou_hyoujun_id','houjin_cd','itm_cd','sub1','hinmoku_mei','koutei_cd',
-    'koutei_mei','han','hyoujun_jikan_fun','chuui_jikou','bunsho_sanshou','saishin'（その品目×工程の最新の版か）,
-    'tejun': [{'tejun_no','tejun_naiyou','kanri_point'}]}]"""
+    'koutei_mei','han','joutai_kbn'（版の状態。工程実績入力に出すのは承認済。DESIGN_NOTES 220）,'hyoujun_jikan_fun','chuui_jikou',
+    'bunsho_sanshou','tejun': [{'tejun_no','tejun_naiyou','kanri_point'}]}]（品目×工程ごとに新しい版から）"""
     params, cond = [], ""
     if houjin_cd:
         params.append(houjin_cd)
         cond = " AND h.houjin_cd = $1"
     rows = await db.query(_SAGYOU_HYOUJUN_SELECT + cond + " ORDER BY h.houjin_cd, i.itm_cd, i.sub1, p.koutei_cd, s.han DESC",
                           params)
-    seen = set()
     for r in rows:
-        k = (r["houjin_cd"], r["itm_cd"], r["sub1"], r["koutei_cd"])
-        r["saishin"] = k not in seen
-        seen.add(k)
         r["tejun"] = await _sagyou_hyoujun_tejun(db, r["sagyou_hyoujun_id"])
     return rows
 
 
 async def sagyou_hyoujun(db: Database, hinmoku_id: int, koutei_cd: str) -> dict | None:
-    """品目×工程の作業標準（最新の版。工程実績入力の「作業標準」用）。無ければ None。
-    戻り値: sagyou_hyoujun_list の1件と同じ形（'saishin' は常に True）"""
+    """品目×工程の作業標準（承認済の版。工程実績入力の「作業標準」用）。承認済の版が無ければ None（作成中の版は承認する
+    まで出さない。DESIGN_NOTES 220）。戻り値: sagyou_hyoujun_list の1件と同じ形"""
     r = await one(db, _SAGYOU_HYOUJUN_SELECT + " AND s.hinmoku_id = $1 AND p.koutei_cd = $2 AND p.houjin_id = i.houjin_id"
-                                               " ORDER BY s.han DESC LIMIT 1", [hinmoku_id, koutei_cd])
+                                               " AND s.joutai_kbn = 'APPROVED' ORDER BY s.han DESC LIMIT 1",
+                  [hinmoku_id, koutei_cd])
     if r is None:
         return None
-    r["saishin"] = True
     r["tejun"] = await _sagyou_hyoujun_tejun(db, r["sagyou_hyoujun_id"])
     return r
 

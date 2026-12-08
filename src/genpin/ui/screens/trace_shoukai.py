@@ -90,6 +90,8 @@ def arrow_head(p0, p1, size=11.0, width=8.0):
 
 def state_text(n: dict) -> tuple[str, str]:
     """ノードの状態の短い文言と色。"""
+    if n.get("sakujo_flg"):   # 取引の取消で無効にした現品票（起点に読んだとき。DESIGN_NOTES 226）
+        return "無効", T.RED
     if n.get("horyuu_flg"):
         return "保留中", T.ORANGE
     if n.get("hinshitsu_joutai_kbn") == "FAIL":
@@ -685,6 +687,8 @@ class TraceShoukai:
               "品質 " + (codes.label("HINSHITSU_JOUTAI_KBN", lot["hinshitsu_joutai_kbn"]) or "")]
         if lot.get("koutei_joutai_kbn"):
             st.append("工程 " + codes.label("KOUTEI_JOUTAI_KBN", lot["koutei_joutai_kbn"]))
+        if lot.get("sakujo_flg"):   # 取引の取消で無効にした現品票（DESIGN_NOTES 201・224・226）
+            st.insert(0, "無効")
         shozai = f"{lot['shozai_kyoten_cd']} {lot['shozai_kyoten_mei']}"
         if lot.get("shozai_hokan_basho_mei"):
             shozai += f"　{lot['shozai_hokan_basho_mei']}"
@@ -706,6 +710,8 @@ class TraceShoukai:
                 tags.append(C.badge("工程 " + codes.label("KOUTEI_JOUTAI_KBN", lot["koutei_joutai_kbn"]), "primary"))
             if lot.get("horyuu_flg"):
                 tags.append(C.badge("保留中", "warn"))
+            if lot.get("sakujo_flg"):
+                tags.insert(0, C.badge("無効", "warn"))
             header = C.object_header(
                 C.genpin_no(lot["genpinhyo_no"], T.FS_H1, key="detail_no"),
                 sub=f"{lot['itm_cd']} {lot['sub1'] or ''}　{lot['hinmoku_mei']}", tags=tags,
@@ -755,6 +761,8 @@ class TraceShoukai:
         if u.get("shiiresaki_lot_no"):
             parts.append(f"仕入先ロット {u['shiiresaki_lot_no']}")
         parts.append(f"{u['ukeire_no']}（{C.fmt_dt(u['ukeire_nichiji'])}）")
+        if u.get("joutai_kbn") == "CANCELLED":   # 取り消した受入（DESIGN_NOTES 224）
+            parts.append(f"取消（理由：{u.get('torikeshi_riyuu') or '—'}）")
         return "　".join(parts)
 
     @staticmethod
@@ -788,8 +796,15 @@ class TraceShoukai:
                 C.txt(f"{C.fmt_dt(k['touroku_nichiji'])}　検査者 {k['kensasha']}　項目 {len(k['meisai'])}（NG {ng}）",
                       T.FS_SUB),
             ], spacing=2))
-        henkan = [C.txt(f"{codes.label('HENKAN_SHUBETSU_KBN', h['henkan_shubetsu_kbn'])}　{h['lot_henkan_no']}　"
-                        f"{C.fmt_dt(h['hassei_nichiji'])}", T.FS_SUB) for h in d["seisei_henkan"] or []]
+        henkan: list[ft.Control] = []
+        for h in d["seisei_henkan"] or []:
+            line = C.txt(f"{codes.label('HENKAN_SHUBETSU_KBN', h['henkan_shubetsu_kbn'])}　{h['lot_henkan_no']}　"
+                         f"{C.fmt_dt(h['hassei_nichiji'])}", T.FS_SUB)
+            if h.get("joutai_kbn") == "CANCELLED":   # 取り消した変換（DESIGN_NOTES 226）。理由は分割・統合の取消のとき
+                why = f"理由：{h['torikeshi_riyuu']}" if h.get("torikeshi_riyuu") else ""
+                line = ft.Row([line, C.badge("取消", "warn"), C.txt(why, T.FS_SMALL, color=T.SUB)], spacing=8, wrap=True,
+                              vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            henkan.append(line)
         return jisseki, kensa, henkan
 
 

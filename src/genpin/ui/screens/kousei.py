@@ -11,8 +11,8 @@
   遡って続けて出す（services/kousei.moto_bop。DESIGN_NOTES 94）。
 - 工程グループ：複数の製品で共有する工程グループの木（工程の並び・装置型式・進み方・使っている製品）。
 
-直せるのは作成中の版だけ（承認済は「新しい版」を作る）。装置型式・作業標準・単位換算は版を持たないので、いつでも直せる
-（全製品に共通）。画面の右の入力欄は、選んだ行に合わせて必要な項目だけを出す。
+直せるのは作成中の版だけ（承認済は「新しい版」を作る）。作業標準・検査規格も同じで、承認した版が使われる（全製品に共通。
+DESIGN_NOTES 220）。装置型式・単位換算は版を持たないので、いつでも直せる（全製品に共通）。画面の右の入力欄は、選んだ行に合わせて必要な項目だけを出す。
 """
 from __future__ import annotations
 
@@ -249,8 +249,8 @@ class Kousei:
         self.ctx.log("kousei-pick", list(key))
 
     # ------------------------------------------------------------------ 保存・削除
-    async def run(self, fn, done: str, *, select: tuple | None = None, after=None):
-        """登録系の処理を実行し、成功したら通知して読み直す。業務エラーは右の欄に出す。"""
+    async def run(self, fn, done, *, select: tuple | None = None, after=None):
+        """登録系の処理を実行し、成功したら通知して読み直す。業務エラーは右の欄に出す。done は通知の文か、戻り値から文を作る関数。"""
         async def on_err(ge):
             self.err = ge
             self.draw()
@@ -266,6 +266,7 @@ class Kousei:
                 self.sel = select
         if after:
             after(r)
+        done = done if isinstance(done, str) else done(r)
         self.ctx.notify(done)
         self.ctx.log("kousei-hozon", done)
         await self.reload()
@@ -511,9 +512,15 @@ class Kousei:
                         vals={"tejun_no": max([x["tejun_no"] for x in h["tejun"]] or [0]) + 1},
                         fixed={"sagyou_hyoujun_id": h["sagyou_hyoujun_id"]}, done="手順を足しました")
 
+    async def han_shinki_ko(self, table: str, row_id: int):
+        """工程に付く版の表（検査規格）の新しい版（作成中）を作り、作った版を選ぶ。"""
+        await self.run(lambda: hoshu.han_shinki(self.db, self.u["user_cd"], table, row_id),
+                       "新しい版（作成中）を作りました。直してから承認してください",
+                       after=lambda r: self._select(self.sel[:-1] + (r["id"],)))
+
     async def hyoujun_han(self, h: dict):
         await self.run(lambda: hoshu.han_shinki(self.db, self.u["user_cd"], "M_SAGYOU_HYOUJUN", h["sagyou_hyoujun_id"]),
-                       "作業標準の新しい版を作りました（この版がすぐ使われます）",
+                       "作業標準の新しい版（作成中）を作りました。直してから承認してください",
                        after=lambda r: self._select(self.sel[:-1] + (r["id"],)))
 
     def f_kansan(self, b: dict, w: dict, k: dict | None = None):
@@ -620,9 +627,15 @@ class Kousei:
                        "新しい版（作成中）を作りました。直してから承認してください", after=after)
 
     def han_shounin(self, table: str, row_id: int):
+        tsukau = "これからの検査に使われます" if table == "M_KENSA_KIKAKU" else (
+            "これからの作業に使われます" if table == "M_SAGYOU_HYOUJUN" else "これから発行する現品票に使われます")
+
+        def done(r):
+            kyuu = r.get("kyuuhan_shiji") or []   # 廃止した版の未完了の製造指示（旧版のまま作り切れる。DESIGN_NOTES 219）
+            return f"承認しました。{tsukau}" + (f"（旧版の未完了の製造指示 {len(kyuu)} 件）" if kyuu else "")
+
         async def go():
-            await self.run(lambda: hoshu.han_shounin(self.db, self.u["user_cd"], table, row_id),
-                           "承認しました。これから発行する現品票に使われます")
+            await self.run(lambda: hoshu.han_shounin(self.db, self.u["user_cd"], table, row_id), done)
 
         C.confirm_dialog(self.ctx, "承認", "この版を承認します。承認すると直せなくなり、前の承認済の版は廃止になります。", go,
                          ok_text="承認する")
@@ -830,6 +843,7 @@ class Kousei:
             outs.append(ft.Row([C.badge(h[0], h[1])], tight=True))
         kat = [f"{k['souchi_katashiki_cd']} {k['souchi_katashiki_mei'] or ''}（{len(k['souchi'])}台）" for k in s["souchi_katashiki"]]
         hy = [f"{_hin(x)} 版{x['han']}" + (f"・{C.fmt_qty(x['hyoujun_jikan_fun'])}分" if x["hyoujun_jikan_fun"] is not None else "")
+              + ("" if x["joutai_kbn"] == "APPROVED" else f"（{label('HAN_JOUTAI_KBN', x['joutai_kbn'])}）")
               for x in s["sagyou_hyoujun"]]
         sub = f"{label('STEP_SHUBETSU_KBN', s['step_shubetsu_kbn'])}・{s['jisshi_kyoten_cd']}" + ("（上書き）" if s["uwagaki"] else "")
         first = ft.Container(ft.Column([C.txt(f"{s['step_no']}　{s['koutei_mei']}", T.FS_BODY, bold=True),
@@ -987,14 +1001,17 @@ class Kousei:
                 key = ("hy", uid, sid, x["sagyou_hyoujun_id"])
                 self.nodes[key] = {"kind": "hy", "u": u, "s": s, "h": x, **ex}
                 rows.append(self.tree_row(key, 3, ft.Icons.DESCRIPTION_OUTLINED, f"作業標準　{_hin(x)}",
-                                          badges=[C.badge(f"版{x['han']}", "neutral")],
+                                          badges=[C.badge(f"版{x['han']} {label('HAN_JOUTAI_KBN', x['joutai_kbn'])}",
+                                                          JOUTAI_BADGE.get(x["joutai_kbn"], "neutral"))],
                                           trailing=(f"{C.fmt_qty(x['hyoujun_jikan_fun'])}分・" if x["hyoujun_jikan_fun"] is not None
                                                     else "") + f"手順 {len(x['tejun'])}"))
             for x in s["kensa_kikaku"]:
                 key = ("ke", uid, sid, x["kensa_kikaku_id"])
                 self.nodes[key] = {"kind": "ke", "u": u, "s": s, "x": x, **ex}
                 rows.append(self.tree_row(key, 3, ft.Icons.FACT_CHECK_OUTLINED, f"検査規格　{_hin(x)}",
-                                          badges=[C.badge(f"版{x['han']}", "neutral")], trailing=f"項目 {x['koumoku_suu']}"))
+                                          badges=[C.badge(f"版{x['han']} {label('HAN_JOUTAI_KBN', x['joutai_kbn'])}",
+                                                          JOUTAI_BADGE.get(x["joutai_kbn"], "neutral"))],
+                                          trailing=f"項目 {x['koumoku_suu']}"))
 
     def buzai_table(self, b: dict) -> ft.Control:
         """部材表。元になる中間品の製品BOP があれば、その部材表も下に続ける（遡り）。"""
@@ -1234,28 +1251,41 @@ class Kousei:
             return self.p_katashiki(n["k"], s, ("s", u["bop_shiyou_kasho_id"], s["koutei_group_step_id"]))
         if kind == "hy":
             x = n["h"]
+            hy_draft = x["joutai_kbn"] == "DRAFT" and self.can_edit   # 直せるのは作成中の版だけ（DESIGN_NOTES 220）
             extra = [C.txt(f"手順（{len(x['tejun'])}）", T.FS_SMALL, color=T.SUB, bold=True)]
             for t in x["tejun"]:
                 extra.append(C.list_row(C.txt(f"{t['tejun_no']}　{t['tejun_naiyou']}", T.FS_SUB), subtitle=t["kanri_point"],
-                                        on_click=(lambda tt=t: self.f_tejun(x, tt)) if self.can_edit else None, height=44,
+                                        on_click=(lambda tt=t: self.f_tejun(x, tt)) if hy_draft else None, height=44,
                                         key=f"kb_tejun_{t['tejun_no']}"))
             btns = []
-            if self.can_edit:
+            if hy_draft:
                 btns += [C.primary_button("手順を足す", lambda: self.f_tejun(x), height=T.BTN_H, icon=ft.Icons.ADD, key="kb_tejun"),
                          ft.Row([ob("直す", lambda: self.f_hyoujun(b, s, x), expand=1, key="kb_henshuu"),
-                                 ob("新しい版", lambda: self.hyoujun_han(x), expand=1, key="kb_han")], spacing=8),
+                                 ob("承認", lambda: self.han_shounin("M_SAGYOU_HYOUJUN", x["sagyou_hyoujun_id"]), expand=1,
+                                    key="kb_shounin")], spacing=8),
                          C.button("この作業標準を削除", lambda: self.ask_sakujo(
                              "M_SAGYOU_HYOUJUN", x["sagyou_hyoujun_id"], f"作業標準 {_hin(x)} 版{x['han']}", ko="手順",
                              select=("s", u["bop_shiyou_kasho_id"], s["koutei_group_step_id"])), kind="danger", key="kb_sakujo")]
+            elif self.can_edit:
+                btns += [C.status_line(f"{label('HAN_JOUTAI_KBN', x['joutai_kbn'])}の版は直せません", "info", size=T.FS_SUB),
+                         C.primary_button("新しい版を作って直す", lambda: self.hyoujun_han(x), height=T.BTN_H, key="kb_han")]
             return self._panel(f"作業標準　{_hin(x)}", f"{s['koutei_mei']}　{x['hinmoku_mei']}（全製品に共通）", [
-                _kv("版", str(x["han"])),
+                _kv("版", ft.Row([C.txt(str(x["han"]), T.FS_BODY, bold=True), _joutai(x["joutai_kbn"])], spacing=8)),
                 _kv("標準作業時間", f"{C.fmt_qty(x['hyoujun_jikan_fun'])} 分" if x["hyoujun_jikan_fun"] is not None else None),
                 _kv("注意事項", x["chuui_jikou"]), _kv("作業標準書", x["bunsho_sanshou"])], btns, extra)
         if kind == "ke":
             x = n["x"]
+            btns = []
+            if self.can_edit and x["joutai_kbn"] == "DRAFT":
+                btns.append(C.primary_button("承認", lambda: self.han_shounin("M_KENSA_KIKAKU", x["kensa_kikaku_id"]),
+                                             height=T.BTN_H, key="kb_shounin"))
+            elif self.can_edit:
+                btns.append(ob("新しい版", lambda: self.han_shinki_ko("M_KENSA_KIKAKU", x["kensa_kikaku_id"]), key="kb_han"))
+            btns.append(ob("検査項目を見る", lambda: self.ctx.navigate("/master", tab="kensa"), key="kb_kensa",
+                           icon=ft.Icons.OPEN_IN_NEW))
             return self._panel(f"検査規格　{_hin(x)}", s["koutei_mei"], [
-                _kv("版", str(x["han"])), _kv("抜取方式", x["nukitori_houshiki_kbn"]), _kv("検査項目", f"{x['koumoku_suu']} 項目")],
-                [ob("検査項目を見る", lambda: self.ctx.navigate("/master", tab="kensa"), key="kb_kensa", icon=ft.Icons.OPEN_IN_NEW)])
+                _kv("版", ft.Row([C.txt(str(x["han"]), T.FS_BODY, bold=True), _joutai(x["joutai_kbn"])], spacing=8)),
+                _kv("抜取方式", x["nukitori_houshiki_kbn"]), _kv("検査項目", f"{x['koumoku_suu']} 項目")], btns)
         if kind == "seni":
             r = n["r"]
             btns = []
