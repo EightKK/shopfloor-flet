@@ -107,7 +107,10 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
     （メッセージIDで判定。会計だけは下の訂正版の決まりに従う）。
       販売管理 SAL-<出荷番号>：顧客への出荷（出荷済）とロット・数量。受注から出荷準備した出荷は、明細に受注番号・行番号・
                販売単価・金額（数量×単価を法人の機能通貨の桁で丸めたもの。単価が無ければ空）と通貨を足す（受注なしの出荷は今どおり）
-      購買     PUR-<受入番号>：仕入先からの受入
+      購買     PUR-<受入番号>：仕入先からの受入（取り消した受入は作らない）
+      取消     作った後で出荷・受入を取り消したら SAL-<出荷番号>-C・PUR-<受入番号>-C（torikeshi＝true・moto_message_id＝元の
+               メッセージID・取消理由）を作る。倉庫の出荷の確定の取消で準備中に戻した出荷は、新しい出荷番号で確定したときに
+               SAL を作る（DESIGN_NOTES 222）
       会計     ACC-<拠点>-<日付>：拠点・日ごとの受払の集計と工数。日は拠点のタイムゾーンの暦日で、拠点の前日までの日。
                過去日付の受払の登録などでその日の集計が変わったときは、その日の最後のメッセージと内容（teisei・moto_message_id
                を除く）を比べ、違えば訂正版 ACC-<拠点>-<日付>-R2、-R3…（差分でなくその日の全量。teisei＝版の番号、
@@ -161,11 +164,26 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
                                           u.shiiresaki_lot_no, t.gaibu_cd, i.itm_cd, l.genpinhyo_no
                                      FROM T_UKEIRE u LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = u.torihikisaki_id
                                      JOIN T_LOT l ON l.lot_id = u.lot_id JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
-                                    WHERE u.ukeiremoto_kbn = 'SUPPLIER' AND u.sakujo_flg = 0"""):
+                                    WHERE u.ukeiremoto_kbn = 'SUPPLIER' AND u.joutai_kbn = 'DONE' AND u.sakujo_flg = 0"""):
             await put(u["houjin_id"], f"PUR-{u['ukeire_no']}", "PURCHASING",
                       {"ukeire_no": u["ukeire_no"], "ukeire_nichiji": u["ukeire_nichiji"], "shiiresaki": u["gaibu_cd"],
                        "nouhinsho_no": u["gaibu_denpyou_no"], "hinmoku": u["itm_cd"], "suuryou": str(norm(u["suuryou"])),
                        "lot": u["genpinhyo_no"], "shiiresaki_lot": u["shiiresaki_lot_no"]})
+        # 取消（作ったメッセージの取消版。DESIGN_NOTES 222）
+        for s in await db.query("""SELECT shukka_no, houjin_id, torikeshi_riyuu, koushin_nichiji FROM T_SHUKKA
+                                    WHERE joutai_kbn = 'CANCELLED' AND shukkasaki_kbn = 'CUSTOMER' AND sakujo_flg = 0"""):
+            moto = f"SAL-{s['shukka_no']}"
+            if moto in have:
+                await put(s["houjin_id"], f"{moto}-C", "SALES",
+                          {"shukka_no": s["shukka_no"], "torikeshi": True, "moto_message_id": moto,
+                           "torikeshi_nichiji": s["koushin_nichiji"], "torikeshi_riyuu": s["torikeshi_riyuu"]})
+        for u in await db.query("""SELECT ukeire_no, houjin_id, torikeshi_riyuu, koushin_nichiji FROM T_UKEIRE
+                                    WHERE joutai_kbn = 'CANCELLED' AND ukeiremoto_kbn = 'SUPPLIER' AND sakujo_flg = 0"""):
+            moto = f"PUR-{u['ukeire_no']}"
+            if moto in have:
+                await put(u["houjin_id"], f"{moto}-C", "PURCHASING",
+                          {"ukeire_no": u["ukeire_no"], "torikeshi": True, "moto_message_id": moto,
+                           "torikeshi_nichiji": u["koushin_nichiji"], "torikeshi_riyuu": u["torikeshi_riyuu"]})
         # 会計：拠点・日ごと。日は拠点のタイムゾーンでの暦日（JST の 0:00〜9:00 も その日に入れる。DESIGN_NOTES 96）。
         # 送るのは拠点のその日が終わった日だけ（拠点の今日は除く）。
         kyoten = {r["kyoten_id"]: r for r in await db.query("SELECT kyoten_id, kyoten_cd, timezone FROM M_KYOTEN")}

@@ -227,16 +227,19 @@ async def ukeire_tanka_shuusei(db: Database, user: str, ukeire_no: str, tanka) -
     """受入の単価を入れ直す（締めていない月の受入だけ）。tanka＝単価（受入の単位あたり・機能通貨。空・None で未入力に戻す）。
 
     戻り値: {'ukeire_no','ukeire_tanka': Decimal|None,'mae_tanka': 直す前の値}
-    例外: MASTER_NASHI（受入が無い）、TANKA_FUSEI、TANKA_SHIME_ZUMI（締めた月に入っている）
+    例外: MASTER_NASHI（受入が無い）、TANKA_FUSEI、TANKA_SHIME_ZUMI（締めた月に入っている）、
+          UKEIRE_JOUTAI（取り消した受入）
     """
     t = tanka_ni(tanka)
     async with db.transaction():
         u = await one(db, """SELECT u.ukeire_id, u.ukeire_no, u.houjin_id, u.ukeire_tanka, u.ukeire_nichiji, u.touroku_nichiji,
-                                    k.timezone
+                                    u.joutai_kbn, k.timezone
                                FROM T_UKEIRE u JOIN M_KYOTEN k ON k.kyoten_id = u.kyoten_id
                               WHERE u.ukeire_no = $1 AND u.sakujo_flg = 0""", [ukeire_no])
         if not u:
             raise GyoumuError("MASTER_NASHI", taishou="受入", cd=ukeire_no)
+        if u["joutai_kbn"] == "CANCELLED":   # 打ち消しが同じ単価で入っているので変えない（DESIGN_NOTES 224）
+            raise GyoumuError("UKEIRE_JOUTAI", ukeire_no=ukeire_no, joutai="取消")
         s = await shime_zumi(db, u["houjin_id"], nengetsu(u["ukeire_nichiji"] or u["touroku_nichiji"], u["timezone"]),
                              u["touroku_nichiji"])
         if s:

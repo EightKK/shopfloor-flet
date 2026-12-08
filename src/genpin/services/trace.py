@@ -125,7 +125,8 @@ async def node_shousai(db: Database, genpinhyo_no: str) -> dict:
              'kensa_kekka': [{'kensa_kekka_no','hantei_kbn','kensasha','touroku_nichiji','meisai': [...] }],
              'horyuu': [...], 'ukeharai': [...], 'hakkou_rireki': [...], 'koutei_rireki': [...],
              'ukeire': None | {'ukeire_no','ukeire_nichiji','ukeiremoto_kbn','torihikisaki_cd','torihikisaki_mei',
-                               'aite_houjin_cd','gaibu_denpyou_no'（納品書番号など）,'shiiresaki_lot_no','suuryou'}}
+                               'aite_houjin_cd','gaibu_denpyou_no'（納品書番号など）,'shiiresaki_lot_no','suuryou',
+                               'joutai_kbn'（DONE／CANCELLED＝取り消した受入。DESIGN_NOTES 224）,'torikeshi_riyuu'}}
     """
     lot = await one(db, LOT_SELECT.replace("WHERE l.sakujo_flg = 0", "WHERE 1 = 1") + " AND l.genpinhyo_no = $1",
                     [genpinhyo_no])
@@ -180,7 +181,8 @@ async def node_shousai(db: Database, genpinhyo_no: str) -> dict:
                                 WHERE r.lot_id = $1 AND r.sakujo_flg = 0 ORDER BY r.hassei_nichiji, r.lot_koutei_rireki_id""", [lid])
     ukeire = await one(db, """SELECT u.ukeire_no, u.ukeire_nichiji, u.ukeiremoto_kbn, t.torihikisaki_cd, t.torihikisaki_mei,
                                      a.houjin_cd AS aite_houjin_cd, u.gaibu_denpyou_no,
-                                     COALESCE(u.shiiresaki_lot_no, $2) AS shiiresaki_lot_no, u.suuryou
+                                     COALESCE(u.shiiresaki_lot_no, $2) AS shiiresaki_lot_no, u.suuryou, u.joutai_kbn,
+                                     u.torikeshi_riyuu
                                 FROM T_UKEIRE u LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = u.torihikisaki_id
                                 LEFT JOIN M_HOUJIN a ON a.houjin_id = u.aite_houjin_id
                                WHERE u.lot_id = $1 AND u.sakujo_flg = 0 ORDER BY u.ukeire_id LIMIT 1""",

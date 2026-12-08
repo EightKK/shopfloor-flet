@@ -307,6 +307,24 @@ def han_joutai_sql(table: str) -> str:
             f"ALTER TABLE {table} ALTER COLUMN JOUTAI_KBN SET NOT NULL;\n" + table_checks_sql(table))
 
 
+def upg_check_sql(table: str, column: str, name: str) -> str:
+    """後から足した区分列の CHECK 制約を、別の名前（name）で足す SQL（定義は schema.sql のもの）。既存の DB では
+    CHECK の番号が SAKUJO_FLG などと重なるので、番号の名前は使わない。"""
+    m = re.search(rf"^CREATE TABLE {table} \(.*?\n\);", schema_sql(), re.S | re.M)
+    c = re.search(rf"CHECK \({column} IN \(.*?\)\)", m.group(0)) if m else None
+    if not c:
+        raise ValueError(f"schema.sql に {table}.{column} の CHECK がありません")
+    return f"ALTER TABLE {table} ADD CONSTRAINT {name} {c.group(0)};\n"
+
+
+def guard_sql() -> str:
+    """論理削除のガード（FN_SAKUJO_GUARD）を schema.sql の定義で作り直す SQL。"""
+    m = re.search(r"^CREATE OR REPLACE FUNCTION FN_SAKUJO_GUARD\(\).*?\nEND \$\$;\n", schema_sql(), re.S | re.M)
+    if not m:
+        raise ValueError("schema.sql に FN_SAKUJO_GUARD がありません")
+    return m.group(0)
+
+
 # 後から足した列・表（schema.sql と同じ定義）。(テーブル, 列, SQL[, 流した後に呼ぶ async 関数])。テーブル.列 が無ければ流す。
 # schema.sql を作り直したら、既存の DB 向けにここにも足す。
 UPGRADES = [
@@ -326,10 +344,10 @@ WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = v.s AND m.CODE 
     # 作業標準の表は今の定義（版の状態つき。DESIGN_NOTES 220）で足す
     ("m_sagyou_hyoujun", "sagyou_hyoujun_id", schema_ddl("M_SAGYOU_HYOUJUN", "M_SAGYOU_HYOUJUN_TEJUN"),
      _seed_sagyou_hyoujun),
-    # 原価：受入単価・仕入単価・賃率・月次締め（DESIGN_NOTES 97〜101）
+    # 原価：受入単価・仕入単価・賃率・月次締め（DESIGN_NOTES 97〜101）。CHECK の名前は今の schema.sql と同じ（受入の状態の列で _3→_4。DESIGN_NOTES 224）
     ("t_ukeire", "ukeire_tanka", """
 ALTER TABLE T_UKEIRE ADD COLUMN UKEIRE_TANKA NUMERIC(18,6);
-ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR UKEIRE_TANKA >= 0);
+ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_4 CHECK (UKEIRE_TANKA IS NULL OR UKEIRE_TANKA >= 0);
 """),
     ("m_shiire_tanka", "shiire_tanka_id", schema_ddl("M_SHIIRE_TANKA", "M_CHINRITSU"), _seed_genka),
     ("t_getsuji_shime", "getsuji_shime_id", schema_ddl("T_GETSUJI_SHIME", "T_GETSUJI_SHIME_MEISAI")),
@@ -374,6 +392,20 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
     # 同じ版で足した、製造指示の進み具合「良品なし」（DESIGN_NOTES 218）の M_CODE の行もここで足す
     ("m_kensa_kikaku", "joutai_kbn", han_joutai_sql("M_KENSA_KIKAKU") + code_sql("SEIZOU_SHINCHOKU")),
     ("m_sagyou_hyoujun", "joutai_kbn", han_joutai_sql("M_SAGYOU_HYOUJUN")),
+    # 出荷・受入・移動・分割統合の取消（DESIGN_NOTES 222〜226）。取消の前に戻す値（出荷前・出発前の状態と場所）、受入の状態、
+    # 取消の理由。移行前の出荷・出発は前の値が無く、取消では今の工程の位置から決める。受入は受入済。ロット対応の論理削除の
+    # ガードは受入の取消を通すよう作り直す
+    ("t_ukeire", "joutai_kbn", column_ddl("T_UKEIRE", "JOUTAI_KBN") + column_ddl("T_UKEIRE", "TORIKESHI_RIYUU")
+     + upg_check_sql("T_UKEIRE", "JOUTAI_KBN", "CK_T_UKEIRE_UPG1") + code_sql("T_UKEIRE.JOUTAI_KBN") + guard_sql()),
+    ("t_shukka", "torikeshi_riyuu", column_ddl("T_SHUKKA", "TORIKESHI_RIYUU") + column_ddl("T_SHUKKA", "MOTO_SHUKKA_ID")),
+    ("t_shukka_meisai", "mae_butsuri_joutai_kbn", column_ddl("T_SHUKKA_MEISAI", "MAE_BUTSURI_JOUTAI_KBN")
+     + column_ddl("T_SHUKKA_MEISAI", "MAE_KOUTEI_JOUTAI_KBN")
+     + upg_check_sql("T_SHUKKA_MEISAI", "MAE_BUTSURI_JOUTAI_KBN", "CK_T_SHUKKA_MEISAI_UPG1")
+     + upg_check_sql("T_SHUKKA_MEISAI", "MAE_KOUTEI_JOUTAI_KBN", "CK_T_SHUKKA_MEISAI_UPG2")),
+    ("t_idou_denpyou", "mae_butsuri_joutai_kbn", column_ddl("T_IDOU_DENPYOU", "MAE_BUTSURI_JOUTAI_KBN")
+     + column_ddl("T_IDOU_DENPYOU", "MAE_HOKAN_BASHO_ID") + column_ddl("T_IDOU_DENPYOU", "TORIKESHI_RIYUU")
+     + upg_check_sql("T_IDOU_DENPYOU", "MAE_BUTSURI_JOUTAI_KBN", "CK_T_IDOU_DENPYOU_UPG1")),
+    ("t_lot_henkan", "torikeshi_riyuu", column_ddl("T_LOT_HENKAN", "TORIKESHI_RIYUU")),
 ]
 
 
@@ -398,6 +430,9 @@ WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = 'JISHOU_KBN' AN
     ("ck_m_alert_rule_1", "SOUCHI_TEISHI", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
     # アラートの対象「かんばんの在庫切れ」（DESIGN_NOTES 194）
     ("ck_m_alert_rule_1", "KANBAN_KIRE", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
+    # 受払の発生元「出荷の取消・受入の取消」（DESIGN_NOTES 222）
+    ("ck_t_lot_ukeharai_2", "UKEIRE_TORIKESHI", check_sql("T_LOT_UKEHARAI", "HASSEIMOTO_SHUBETSU_KBN")
+     + code_sql("HASSEIMOTO_SHUBETSU_KBN")),
 ]
 
 

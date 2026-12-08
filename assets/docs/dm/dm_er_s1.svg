@@ -1,28 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="821.8" height="700" viewBox="0 0 821.8 700" font-family="NotoSansJP">
-<rect x="0" y="0" width="821.8" height="700" fill="#ffffff"/>
-<path d="M529.8 388 L585.8 388" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M410.9 362 L410.9 158" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M292 388 L236 388" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M529.8 404 L585.8 404" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M529.8 42 L550.8 42 L550.8 420 L585.8 420" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="855" height="780" viewBox="0 0 855 780" font-family="NotoSansJP">
+<rect x="0" y="0" width="855" height="780" fill="#ffffff"/>
+<path d="M563 428 L619 428" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M427.5 402 L427.5 198" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M292 428 L236 428" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M563 444 L619 444" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M563 42 L584 42 L584 460 L619 460" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
 <path d="M292 42 L236 42" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M126 362 L126 320 L695.8 320 L695.8 362" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M585.8 42 L564.8 42 L564.8 420 L529.8 420" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round" stroke-dasharray="5 4"/>
-<text x="534.8" y="383" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
-<text x="580.8" y="383" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">1</text>
-<text x="415.9" y="356" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
-<text x="415.9" y="173" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
-<text x="287" y="383" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">N</text>
-<text x="241" y="383" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
-<text x="534.8" y="399" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
-<text x="580.8" y="399" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">1</text>
-<text x="534.8" y="37" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
-<text x="580.8" y="415" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">1</text>
+<path d="M126 402 L126 360 L729 360 L729 402" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M619 42 L598 42 L598 460 L563 460" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round" stroke-dasharray="5 4"/>
+<text x="568" y="423" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="614" y="423" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">1</text>
+<text x="432.5" y="396" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="432.5" y="213" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<text x="287" y="423" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">N</text>
+<text x="241" y="423" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<text x="568" y="439" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="614" y="439" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">1</text>
+<text x="568" y="37" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="614" y="455" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">1</text>
 <text x="287" y="37" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">N</text>
 <text x="241" y="37" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
-<text x="131" y="356" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
-<text x="700.8" y="356" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
-<rect x="16" y="16" width="220" height="262" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
+<text x="131" y="396" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="734" y="396" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<rect x="16" y="16" width="220" height="302" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
 <rect x="16.7" y="16.7" width="218.6" height="51.3" rx="4" fill="#e3f1f2"/>
 <path d="M16 68 L236 68" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
 <text x="26" y="37" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">出荷</text>
@@ -43,9 +43,12 @@
 <text x="58" y="226" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">GAIBU_DENPYOU_NO</text>
 <text x="58" y="246" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SHUKKA_NICHIJI</text>
 <text x="58" y="266" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">JOUTAI_KBN</text>
-<rect x="292" y="16" width="237.8" height="142" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
-<rect x="292.7" y="16.7" width="236.4" height="51.3" rx="4" fill="#e3f1f2"/>
-<path d="M292 68 L529.8 68" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
+<text x="58" y="286" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TORIKESHI_RIYUU</text>
+<text x="26" y="306" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
+<text x="58" y="306" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">MOTO_SHUKKA_ID</text>
+<rect x="292" y="16" width="271" height="182" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
+<rect x="292.7" y="16.7" width="269.6" height="51.3" rx="4" fill="#e3f1f2"/>
+<path d="M292 68 L563 68" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
 <text x="302" y="37" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">出荷明細</text>
 <text x="302" y="57" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">T_SHUKKA_MEISAI</text>
 <text x="302" y="86" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
@@ -55,68 +58,72 @@
 <text x="302" y="126" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK/UK</text>
 <text x="360" y="126" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_ID</text>
 <text x="360" y="146" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SUURYOU</text>
-<rect x="585.8" y="16" width="220" height="182" rx="5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3" stroke-dasharray="2 3"/>
-<rect x="586.5" y="16.7" width="218.6" height="51.3" rx="4" fill="#f3f4f6"/>
-<path d="M585.8 68 L805.8 68" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
-<text x="595.8" y="37" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">ロット系譜の辺（ビュー）</text>
-<text x="595.8" y="57" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">V_LOT_KEIFU</text>
-<text x="595.8" y="86" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">OYA_LOT_ID</text>
-<text x="595.8" y="106" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KO_LOT_ID</text>
-<text x="595.8" y="126" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HEN_KBN</text>
-<text x="595.8" y="146" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SUURYOU</text>
-<text x="595.8" y="166" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HASSEIMOTO_ID</text>
-<text x="595.8" y="186" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HASSEI_NICHIJI</text>
-<rect x="16" y="362" width="220" height="322" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
-<rect x="16.7" y="362.7" width="218.6" height="51.3" rx="4" fill="#e3f1f2"/>
-<path d="M16 414 L236 414" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
-<text x="26" y="383" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">受入</text>
-<text x="26" y="403" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">T_UKEIRE</text>
-<text x="26" y="432" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
-<text x="58" y="432" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIRE_ID</text>
-<text x="26" y="452" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
-<text x="58" y="452" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HOUJIN_ID</text>
-<text x="26" y="472" font-family="NotoSansJP" font-size="12.5" fill="#a86200" text-anchor="start" font-weight="bold">UK</text>
-<text x="58" y="472" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIRE_NO</text>
-<text x="58" y="492" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIREMOTO_KBN</text>
-<text x="26" y="512" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
-<text x="58" y="512" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TORIHIKISAKI_ID</text>
-<text x="26" y="532" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
-<text x="58" y="532" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">AITE_HOUJIN_ID</text>
-<text x="58" y="552" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">GAIBU_DENPYOU_NO</text>
+<text x="360" y="166" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">MAE_BUTSURI_JOUTAI_KBN</text>
+<text x="360" y="186" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">MAE_KOUTEI_JOUTAI_KBN</text>
+<rect x="619" y="16" width="220" height="182" rx="5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3" stroke-dasharray="2 3"/>
+<rect x="619.7" y="16.7" width="218.6" height="51.3" rx="4" fill="#f3f4f6"/>
+<path d="M619 68 L839 68" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
+<text x="629" y="37" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">ロット系譜の辺（ビュー）</text>
+<text x="629" y="57" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">V_LOT_KEIFU</text>
+<text x="629" y="86" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">OYA_LOT_ID</text>
+<text x="629" y="106" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KO_LOT_ID</text>
+<text x="629" y="126" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HEN_KBN</text>
+<text x="629" y="146" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SUURYOU</text>
+<text x="629" y="166" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HASSEIMOTO_ID</text>
+<text x="629" y="186" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HASSEI_NICHIJI</text>
+<rect x="16" y="402" width="220" height="362" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
+<rect x="16.7" y="402.7" width="218.6" height="51.3" rx="4" fill="#e3f1f2"/>
+<path d="M16 454 L236 454" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
+<text x="26" y="423" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">受入</text>
+<text x="26" y="443" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">T_UKEIRE</text>
+<text x="26" y="472" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
+<text x="58" y="472" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIRE_ID</text>
+<text x="26" y="492" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
+<text x="58" y="492" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HOUJIN_ID</text>
+<text x="26" y="512" font-family="NotoSansJP" font-size="12.5" fill="#a86200" text-anchor="start" font-weight="bold">UK</text>
+<text x="58" y="512" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIRE_NO</text>
+<text x="58" y="532" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIREMOTO_KBN</text>
+<text x="26" y="552" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
+<text x="58" y="552" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TORIHIKISAKI_ID</text>
 <text x="26" y="572" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
-<text x="58" y="572" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_ID</text>
-<text x="26" y="592" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
-<text x="58" y="592" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KYOTEN_ID</text>
-<text x="58" y="612" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SUURYOU</text>
-<text x="58" y="632" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SHIIRESAKI_LOT_NO</text>
-<text x="58" y="652" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIRE_NICHIJI</text>
-<text x="58" y="672" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIRE_TANKA</text>
-<rect x="292" y="362" width="237.8" height="202" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
-<rect x="292.7" y="362.7" width="236.4" height="51.3" rx="4" fill="#e3f1f2"/>
-<path d="M292 414 L529.8 414" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
-<text x="302" y="383" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">法人間ロット対応</text>
-<text x="302" y="403" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">T_LOT_TAIOU</text>
-<text x="302" y="432" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
-<text x="360" y="432" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_TAIOU_ID</text>
-<text x="302" y="452" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK/UK</text>
-<text x="360" y="452" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SHUKKA_LOT_ID</text>
-<text x="302" y="472" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK/UK</text>
-<text x="360" y="472" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIRE_LOT_ID</text>
-<text x="360" y="492" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SUURYOU</text>
-<text x="360" y="512" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TAIOU_SHUBETSU_KBN</text>
-<text x="302" y="532" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
-<text x="360" y="532" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SHUKKA_MEISAI_ID</text>
-<text x="302" y="552" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
-<text x="360" y="552" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIRE_ID</text>
-<rect x="585.8" y="362" width="220" height="122" rx="5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3" stroke-dasharray="5 4"/>
-<rect x="586.5" y="362.7" width="218.6" height="51.3" rx="4" fill="#f3f4f6"/>
-<path d="M585.8 414 L805.8 414" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
-<text x="595.8" y="383" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">ロット（現品票）（参照）</text>
-<text x="595.8" y="403" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">T_LOT</text>
-<text x="595.8" y="432" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
-<text x="627.8" y="432" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_ID</text>
-<text x="595.8" y="452" font-family="NotoSansJP" font-size="12.5" fill="#a86200" text-anchor="start" font-weight="bold">UK</text>
-<text x="627.8" y="452" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">GENPINHYO_NO</text>
-<text x="595.8" y="472" font-family="NotoSansJP" font-size="12.5" fill="#a86200" text-anchor="start" font-weight="bold">UK</text>
-<text x="627.8" y="472" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_NO</text>
+<text x="58" y="572" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">AITE_HOUJIN_ID</text>
+<text x="58" y="592" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">GAIBU_DENPYOU_NO</text>
+<text x="26" y="612" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
+<text x="58" y="612" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_ID</text>
+<text x="26" y="632" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
+<text x="58" y="632" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KYOTEN_ID</text>
+<text x="58" y="652" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SUURYOU</text>
+<text x="58" y="672" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SHIIRESAKI_LOT_NO</text>
+<text x="58" y="692" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">JOUTAI_KBN</text>
+<text x="58" y="712" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TORIKESHI_RIYUU</text>
+<text x="58" y="732" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIRE_NICHIJI</text>
+<text x="58" y="752" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIRE_TANKA</text>
+<rect x="292" y="402" width="271" height="202" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
+<rect x="292.7" y="402.7" width="269.6" height="51.3" rx="4" fill="#e3f1f2"/>
+<path d="M292 454 L563 454" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
+<text x="302" y="423" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">法人間ロット対応</text>
+<text x="302" y="443" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">T_LOT_TAIOU</text>
+<text x="302" y="472" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
+<text x="360" y="472" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_TAIOU_ID</text>
+<text x="302" y="492" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK/UK</text>
+<text x="360" y="492" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SHUKKA_LOT_ID</text>
+<text x="302" y="512" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK/UK</text>
+<text x="360" y="512" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIRE_LOT_ID</text>
+<text x="360" y="532" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SUURYOU</text>
+<text x="360" y="552" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TAIOU_SHUBETSU_KBN</text>
+<text x="302" y="572" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
+<text x="360" y="572" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SHUKKA_MEISAI_ID</text>
+<text x="302" y="592" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
+<text x="360" y="592" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">UKEIRE_ID</text>
+<rect x="619" y="402" width="220" height="122" rx="5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3" stroke-dasharray="5 4"/>
+<rect x="619.7" y="402.7" width="218.6" height="51.3" rx="4" fill="#f3f4f6"/>
+<path d="M619 454 L839 454" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
+<text x="629" y="423" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">ロット（現品票）（参照）</text>
+<text x="629" y="443" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">T_LOT</text>
+<text x="629" y="472" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
+<text x="661" y="472" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_ID</text>
+<text x="629" y="492" font-family="NotoSansJP" font-size="12.5" fill="#a86200" text-anchor="start" font-weight="bold">UK</text>
+<text x="661" y="492" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">GENPINHYO_NO</text>
+<text x="629" y="512" font-family="NotoSansJP" font-size="12.5" fill="#a86200" text-anchor="start" font-weight="bold">UK</text>
+<text x="661" y="512" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_NO</text>
 </svg>

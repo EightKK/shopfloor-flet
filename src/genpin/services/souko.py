@@ -316,11 +316,11 @@ async def shukka_kakutei(db: Database, user: str, shukka_no: str) -> dict:
         k = await get_kyoten(db, kyoten_id=s["kyoten_id"])
         now = utcnow()
         out = []
-        for m in await db.query("SELECT lot_id, suuryou FROM T_SHUKKA_MEISAI WHERE shukka_id = $1 AND sakujo_flg = 0 "
-                                "ORDER BY shukka_meisai_id", [s["shukka_id"]]):
+        for m in await db.query("SELECT shukka_meisai_id, lot_id, suuryou FROM T_SHUKKA_MEISAI WHERE shukka_id = $1 "
+                                "AND sakujo_flg = 0 ORDER BY shukka_meisai_id", [s["shukka_id"]]):
             lot = await get_lot(db, lot_id=m["lot_id"])
             await idou.ship_lot(db, user, S_KAKUTEI, k, s["shukka_id"], lot, m["suuryou"], now,
-                                shukkasaki_kbn=s["shukkasaki_kbn"])
+                                shukkasaki_kbn=s["shukkasaki_kbn"], meisai_id=m["shukka_meisai_id"])
             out.append({"genpinhyo_no": lot["genpinhyo_no"], "suuryou": D(m["suuryou"])})
         await update(db, "T_SHUKKA", s["shukka_id"], {"joutai_kbn": "SHIPPED", "shukka_nichiji": now}, user, S_KAKUTEI)
         await H.shukka_kakutei(db, user, S_KAKUTEI, s["shukka_id"])
@@ -346,6 +346,18 @@ async def haibun_torikeshi(db: Database, user: str, shukka_no: str) -> dict:
         await update(db, "T_SHUKKA", s["shukka_id"], {"joutai_kbn": "CANCELLED"}, user, S_HAIBUN_TORIKESHI)
         kaijo = await H.junbi_torikeshi(db, user, S_HAIBUN_TORIKESHI, s["shukka_id"])
     return {"shukka_no": shukka_no, "lots": [l["genpinhyo_no"] for l in lots], "jidou_kaijo": kaijo}
+
+
+async def shukka_kakutei_torikeshi(db: Database, user: str, shukka_no: str, *, riyuu: str) -> dict:
+    """確定した出荷を取り消し、確定の前（準備中・ピッキング済み）に戻す（DESIGN_NOTES 223）。中身は idou.shukka_torikeshi：
+    元の出荷は取消になり、同じ明細の準備中の出荷（新しい出荷番号）ができる。受注の引当は出荷準備中に戻る。
+    もう一度 shukka_kakutei で確定するか、haibun_torikeshi で準備を取り消す。
+    戻り値・例外: idou.shukka_torikeshi と同じ（'shin_shukka_no'＝準備中に戻した出荷）。倉庫で確定した出荷でなければ
+    TORIKESHI_FUKA（直接の出荷は idou.shukka_torikeshi で取り消す）"""
+    s = await one(db, "SELECT touroku_shori FROM T_SHUKKA WHERE shukka_no = $1 AND sakujo_flg = 0", [shukka_no])
+    if s and s["touroku_shori"] == idou.S_SHUKKA:
+        raise GyoumuError("TORIKESHI_FUKA", torihiki="出荷", no=shukka_no, riyuu="倉庫で確定した出荷ではありません")
+    return await idou.shukka_torikeshi(db, user, shukka_no, riyuu=riyuu)
 
 
 # ---------------------------------------------------------------------------
@@ -517,7 +529,7 @@ async def tanaoroshi_kakutei(db: Database, user: str, tanaoroshi_no: str) -> dic
 # 仕入先からの受入（登録は idou.ukeire を ukeiremoto_kbn＝SUPPLIER で呼ぶ）
 # ---------------------------------------------------------------------------
 async def shiire_ukeire_ichiran(db: Database, kyoten_cd: str, limit: int = 30) -> list[dict]:
-    """拠点の仕入先からの受入（新しい順）。
+    """拠点の仕入先からの受入（新しい順。取り消した受入は出さない。DESIGN_NOTES 224）。
 
     戻り値: [{'ukeire_no','ukeire_nichiji','torihikisaki_mei','genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani',
               'shiiresaki_lot_no','gaibu_denpyou_no','ukeire_tanka'}]
@@ -527,5 +539,6 @@ async def shiire_ukeire_ichiran(db: Database, kyoten_cd: str, limit: int = 30) -
                                 FROM T_UKEIRE u JOIN M_KYOTEN k ON k.kyoten_id = u.kyoten_id
                                 JOIN T_LOT l ON l.lot_id = u.lot_id JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
                                 LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = u.torihikisaki_id
-                               WHERE u.ukeiremoto_kbn = 'SUPPLIER' AND u.sakujo_flg = 0 AND k.kyoten_cd = $1
+                               WHERE u.ukeiremoto_kbn = 'SUPPLIER' AND u.joutai_kbn = 'DONE' AND u.sakujo_flg = 0
+                                 AND k.kyoten_cd = $1
                                ORDER BY u.ukeire_nichiji DESC NULLS LAST, u.ukeire_no DESC LIMIT {int(limit)}""", [kyoten_cd])

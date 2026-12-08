@@ -172,6 +172,16 @@ MESSAGES: dict[str, dict] = {
     "SHUKKABA_NASHI": {"text": "拠点 {kyoten_cd} に出荷場（保管場所の区分＝出荷場）がありません。"},
     "TANAOROSHI_JISSHI_CHUU": {"text": "拠点 {kyoten_cd} では棚卸 {tanaoroshi_no} を実施中です。先に確定してください。"},
     "TANAOROSHI_TAISHOU_GAI": {"text": "{genpinhyo_no} はこの棚卸の拠点（{kyoten_cd}）のロットではありません。"},
+    # ---- 取消：出荷・受入・移動・分割統合（services/idou.py・souko.py・lot_henkan.py。DESIGN_NOTES 222〜226） ----
+    "TORIKESHI_RIYUU_NASHI": {"text": "取消の理由を入れてください。"},
+    "TORIKESHI_ATO_SHIYOU": {"text": "ロット {genpinhyo_no} はこの{torihiki}の後に{nani} {no} で使われているため、取り消せません。{tsugi}"},
+    "TORIKESHI_AITE_UKEIRE_ZUMI": {"text": "出荷 {shukka_no} のロット {genpinhyo_no} は相手が受け入れています（受入 {ukeire_no}）。"
+                                           "先に受入 {ukeire_no} を取り消してください。"},
+    "TORIKESHI_SHIME_ZUMI": {"text": "{torihiki} {no} は締めた月（{nengetsu}）に入っているため、取り消せません。"},
+    "TORIKESHI_SHOCHI_ZUMI": {"text": "ロット {genpinhyo_no} は不適合 {futekigou_no} で処置（{shochi}）が決まっているため、"
+                                      "取り消せません（処置は取り消せません）。"},
+    "TORIKESHI_FUKA": {"text": "{torihiki} {no} は取り消せません：{riyuu}。"},
+    "UKEIRE_JOUTAI": {"text": "受入 {ukeire_no} は{joutai}のため、この操作はできません。"},
     # ---- 受注：登録・引当・出荷準備（services/juchu.py。DESIGN_NOTES 120〜） ----
     "HIKIATE_ZUMI": {"text": "{genpinhyo_no} は受注 {juchu_no} に引き当てられています（引当 {hikiate}、ほかに使える数量 {aki}）。"
                              "先に受注の引当を外すか、引き当てていない数量の範囲で使ってください。"},

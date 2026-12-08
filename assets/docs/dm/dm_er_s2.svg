@@ -1,31 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="939.4" height="886" viewBox="0 0 939.4 886" font-family="NotoSansJP">
-<rect x="0" y="0" width="939.4" height="886" fill="#ffffff"/>
-<path d="M146.8 298 L146.8 382" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M170.8 298 L170.8 382" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="939.4" height="946" viewBox="0 0 939.4 946" font-family="NotoSansJP">
+<rect x="0" y="0" width="939.4" height="946" fill="#ffffff"/>
+<path d="M146.8 358 L146.8 442" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M170.8 358 L170.8 442" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
 <path d="M277.7 42 L333.7 42" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M783.8 278 L783.8 340 L122.8 340 L122.8 382" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M783.8 278 L783.8 400 L122.8 400 L122.8 442" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
 <path d="M644.1 42 L588.1 42" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M333.7 714 L146.8 714 L146.8 484" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M460.9 382 L460.9 138" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M460.9 564 L460.9 688" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M644.1 408 L616.1 408 L616.1 58 L588.1 58" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round" stroke-dasharray="5 4"/>
-<text x="151.8" y="313" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
-<text x="151.8" y="376" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
-<text x="175.8" y="313" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
-<text x="175.8" y="376" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<path d="M333.7 774 L146.8 774 L146.8 544" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M460.9 442 L460.9 138" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M460.9 624 L460.9 748" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M644.1 468 L616.1 468 L616.1 58 L588.1 58" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round" stroke-dasharray="5 4"/>
+<text x="151.8" y="373" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="151.8" y="436" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<text x="175.8" y="373" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="175.8" y="436" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
 <text x="282.7" y="37" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
 <text x="328.7" y="37" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">1</text>
 <text x="788.8" y="293" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
-<text x="127.8" y="376" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<text x="127.8" y="436" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
 <text x="639.1" y="37" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">N</text>
 <text x="593.1" y="37" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
-<text x="328.7" y="709" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">N</text>
-<text x="151.8" y="499" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">0..1</text>
-<text x="465.9" y="376" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="328.7" y="769" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">N</text>
+<text x="151.8" y="559" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">0..1</text>
+<text x="465.9" y="436" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
 <text x="465.9" y="153" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
-<text x="465.9" y="579" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
-<text x="465.9" y="682" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
-<rect x="16" y="16" width="261.7" height="282" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
+<text x="465.9" y="639" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="465.9" y="742" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">1</text>
+<rect x="16" y="16" width="261.7" height="342" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
 <rect x="16.7" y="16.7" width="260.3" height="51.3" rx="4" fill="#e3f1f2"/>
 <path d="M16 68 L277.7 68" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
 <text x="26" y="37" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">移動伝票</text>
@@ -48,6 +48,10 @@
 <text x="58" y="246" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SHUPPATSU_NICHIJI</text>
 <text x="58" y="266" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TOUCHAKU_NICHIJI</text>
 <text x="58" y="286" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">JOUTAI_KBN</text>
+<text x="58" y="306" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">MAE_BUTSURI_JOUTAI_KBN</text>
+<text x="26" y="326" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
+<text x="58" y="326" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">MAE_HOKAN_BASHO_ID</text>
+<text x="58" y="346" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TORIKESHI_RIYUU</text>
 <rect x="333.7" y="16" width="254.4" height="122" rx="5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3" stroke-dasharray="5 4"/>
 <rect x="334.4" y="16.7" width="253" height="51.3" rx="4" fill="#f3f4f6"/>
 <path d="M333.7 68 L588.1 68" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
@@ -81,55 +85,55 @@
 <text x="654.1" y="246" font-family="NotoSansJP" font-size="12.5" fill="#a86200" text-anchor="start" font-weight="bold">UK</text>
 <text x="712.1" y="246" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HASSEIMOTO_ID</text>
 <text x="712.1" y="266" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HASSEI_NICHIJI</text>
-<rect x="16" y="382" width="261.7" height="102" rx="5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3" stroke-dasharray="5 4"/>
-<rect x="16.7" y="382.7" width="260.3" height="51.3" rx="4" fill="#f3f4f6"/>
-<path d="M16 434 L277.7 434" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
-<text x="26" y="403" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">拠点（参照）</text>
-<text x="26" y="423" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">M_KYOTEN</text>
-<text x="26" y="452" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
-<text x="58" y="452" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KYOTEN_ID</text>
-<text x="26" y="472" font-family="NotoSansJP" font-size="12.5" fill="#a86200" text-anchor="start" font-weight="bold">UK</text>
-<text x="58" y="472" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KYOTEN_CD</text>
-<rect x="333.7" y="382" width="254.4" height="182" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
-<rect x="334.4" y="382.7" width="253" height="51.3" rx="4" fill="#e3f1f2"/>
-<path d="M333.7 434 L588.1 434" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
-<text x="343.7" y="403" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">棚卸明細</text>
-<text x="343.7" y="423" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">T_TANAOROSHI_MEISAI</text>
-<text x="343.7" y="452" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
-<text x="401.7" y="452" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TANAOROSHI_MEISAI_ID</text>
-<text x="343.7" y="472" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK/UK</text>
-<text x="401.7" y="472" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TANAOROSHI_ID</text>
-<text x="343.7" y="492" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK/UK</text>
-<text x="401.7" y="492" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_ID</text>
-<text x="401.7" y="512" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">CHOUBO_SUURYOU</text>
-<text x="401.7" y="532" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">JITSUDANA_SUURYOU</text>
-<text x="401.7" y="552" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SAI_SUURYOU</text>
-<rect x="644.1" y="382" width="279.4" height="222" rx="5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3" stroke-dasharray="2 3"/>
-<rect x="644.8" y="382.7" width="278" height="51.3" rx="4" fill="#f3f4f6"/>
-<path d="M644.1 434 L923.4 434" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
-<text x="654.1" y="403" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">在庫残高（ビュー）</text>
-<text x="654.1" y="423" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">V_ZAIKO_ZANDAKA</text>
-<text x="654.1" y="452" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SHOYUU_HOUJIN_ID</text>
-<text x="654.1" y="472" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SHOZAI_KYOTEN_ID</text>
-<text x="654.1" y="492" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HINMOKU_ID</text>
-<text x="654.1" y="512" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">BUTSURI_JOUTAI_KBN</text>
-<text x="654.1" y="532" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HINSHITSU_JOUTAI_KBN</text>
-<text x="654.1" y="552" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HORYUU_FLG</text>
-<text x="654.1" y="572" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SUURYOU</text>
-<text x="654.1" y="592" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_SUU</text>
-<rect x="333.7" y="688" width="254.4" height="182" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
-<rect x="334.4" y="688.7" width="253" height="51.3" rx="4" fill="#e3f1f2"/>
-<path d="M333.7 740 L588.1 740" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
-<text x="343.7" y="709" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">棚卸</text>
-<text x="343.7" y="729" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">T_TANAOROSHI</text>
-<text x="343.7" y="758" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
-<text x="375.7" y="758" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TANAOROSHI_ID</text>
-<text x="343.7" y="778" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
-<text x="375.7" y="778" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HOUJIN_ID</text>
-<text x="343.7" y="798" font-family="NotoSansJP" font-size="12.5" fill="#a86200" text-anchor="start" font-weight="bold">UK</text>
-<text x="375.7" y="798" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TANAOROSHI_NO</text>
-<text x="343.7" y="818" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
-<text x="375.7" y="818" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KYOTEN_ID</text>
-<text x="375.7" y="838" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KIJUN_NICHIJI</text>
-<text x="375.7" y="858" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">JOUTAI_KBN</text>
+<rect x="16" y="442" width="261.7" height="102" rx="5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3" stroke-dasharray="5 4"/>
+<rect x="16.7" y="442.7" width="260.3" height="51.3" rx="4" fill="#f3f4f6"/>
+<path d="M16 494 L277.7 494" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
+<text x="26" y="463" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">拠点（参照）</text>
+<text x="26" y="483" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">M_KYOTEN</text>
+<text x="26" y="512" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
+<text x="58" y="512" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KYOTEN_ID</text>
+<text x="26" y="532" font-family="NotoSansJP" font-size="12.5" fill="#a86200" text-anchor="start" font-weight="bold">UK</text>
+<text x="58" y="532" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KYOTEN_CD</text>
+<rect x="333.7" y="442" width="254.4" height="182" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
+<rect x="334.4" y="442.7" width="253" height="51.3" rx="4" fill="#e3f1f2"/>
+<path d="M333.7 494 L588.1 494" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
+<text x="343.7" y="463" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">棚卸明細</text>
+<text x="343.7" y="483" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">T_TANAOROSHI_MEISAI</text>
+<text x="343.7" y="512" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
+<text x="401.7" y="512" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TANAOROSHI_MEISAI_ID</text>
+<text x="343.7" y="532" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK/UK</text>
+<text x="401.7" y="532" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TANAOROSHI_ID</text>
+<text x="343.7" y="552" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK/UK</text>
+<text x="401.7" y="552" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_ID</text>
+<text x="401.7" y="572" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">CHOUBO_SUURYOU</text>
+<text x="401.7" y="592" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">JITSUDANA_SUURYOU</text>
+<text x="401.7" y="612" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SAI_SUURYOU</text>
+<rect x="644.1" y="442" width="279.4" height="222" rx="5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3" stroke-dasharray="2 3"/>
+<rect x="644.8" y="442.7" width="278" height="51.3" rx="4" fill="#f3f4f6"/>
+<path d="M644.1 494 L923.4 494" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
+<text x="654.1" y="463" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">在庫残高（ビュー）</text>
+<text x="654.1" y="483" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">V_ZAIKO_ZANDAKA</text>
+<text x="654.1" y="512" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SHOYUU_HOUJIN_ID</text>
+<text x="654.1" y="532" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SHOZAI_KYOTEN_ID</text>
+<text x="654.1" y="552" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HINMOKU_ID</text>
+<text x="654.1" y="572" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">BUTSURI_JOUTAI_KBN</text>
+<text x="654.1" y="592" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HINSHITSU_JOUTAI_KBN</text>
+<text x="654.1" y="612" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HORYUU_FLG</text>
+<text x="654.1" y="632" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SUURYOU</text>
+<text x="654.1" y="652" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_SUU</text>
+<rect x="333.7" y="748" width="254.4" height="182" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
+<rect x="334.4" y="748.7" width="253" height="51.3" rx="4" fill="#e3f1f2"/>
+<path d="M333.7 800 L588.1 800" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
+<text x="343.7" y="769" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">棚卸</text>
+<text x="343.7" y="789" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">T_TANAOROSHI</text>
+<text x="343.7" y="818" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
+<text x="375.7" y="818" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TANAOROSHI_ID</text>
+<text x="343.7" y="838" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
+<text x="375.7" y="838" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HOUJIN_ID</text>
+<text x="343.7" y="858" font-family="NotoSansJP" font-size="12.5" fill="#a86200" text-anchor="start" font-weight="bold">UK</text>
+<text x="375.7" y="858" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">TANAOROSHI_NO</text>
+<text x="343.7" y="878" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
+<text x="375.7" y="878" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KYOTEN_ID</text>
+<text x="375.7" y="898" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KIJUN_NICHIJI</text>
+<text x="375.7" y="918" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">JOUTAI_KBN</text>
 </svg>

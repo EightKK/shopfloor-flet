@@ -111,6 +111,13 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | SHUKKABA_NASHI |  | ERROR | 拠点 {kyoten_cd} に出荷場（保管場所の区分＝出荷場）がありません。 |
 | TANAOROSHI_JISSHI_CHUU |  | ERROR | 拠点 {kyoten_cd} では棚卸 {tanaoroshi_no} を実施中です。先に確定してください。 |
 | TANAOROSHI_TAISHOU_GAI |  | ERROR | {genpinhyo_no} はこの棚卸の拠点（{kyoten_cd}）のロットではありません。 |
+| TORIKESHI_RIYUU_NASHI |  | ERROR | 取消の理由を入れてください。 |
+| TORIKESHI_ATO_SHIYOU |  | ERROR | ロット {genpinhyo_no} はこの{torihiki}の後に{nani} {no} で使われているため、取り消せません。{tsugi} |
+| TORIKESHI_AITE_UKEIRE_ZUMI |  | ERROR | 出荷 {shukka_no} のロット {genpinhyo_no} は相手が受け入れています（受入 {ukeire_no}）。先に受入 {ukeire_no} を取り消してください。 |
+| TORIKESHI_SHIME_ZUMI |  | ERROR | {torihiki} {no} は締めた月（{nengetsu}）に入っているため、取り消せません。 |
+| TORIKESHI_SHOCHI_ZUMI |  | ERROR | ロット {genpinhyo_no} は不適合 {futekigou_no} で処置（{shochi}）が決まっているため、取り消せません（処置は取り消せません）。 |
+| TORIKESHI_FUKA |  | ERROR | {torihiki} {no} は取り消せません：{riyuu}。 |
+| UKEIRE_JOUTAI |  | ERROR | 受入 {ukeire_no} は{joutai}のため、この操作はできません。 |
 | HIKIATE_ZUMI |  | ERROR | {genpinhyo_no} は受注 {juchu_no} に引き当てられています（引当 {hikiate}、ほかに使える数量 {aki}）。先に受注の引当を外すか、引き当てていない数量の範囲で使ってください。 |
 | HIKIATE_ZUMI_IDOU |  | ERROR | {genpinhyo_no} は受注 {juchu_no} に引き当てられています。移動はロット全量で動くため、先に受注の引当を外してください。 |
 | JUCHU_MEISAI_NASHI |  | ERROR | 受注の明細（品目・数量・納期）を入れてください。 |
@@ -798,10 +805,30 @@ shochi_kbn:
       受注の引当は元のロットに残るので、元に残す数量は（引当中＋受注の出荷準備中）以上（HIKIATE_ZUMI）
 記録: T_LOT_HENKAN（分割・確定）、入力1行（元ロット×合計）、出力（新ロットごと）、新しい T_LOT と発行履歴（産出時発行）、
       T_LOT_UKEHARAI（元ロット 投入−合計、新ロット 産出＋）、T_LOT_KOUTEI_RIREKI（新ロットの到着）。
-      新しいロットは元ロットの製造日・使用期限を引き継ぐ（DESIGN_NOTES 170）
+      新しいロットは元ロットの製造日・使用期限を引き継ぐ（DESIGN_NOTES 170）。登録処理は LOT_HENKAN.BUNKATSU
+      （ピッキングで切り出すとき＝shukka_meisai_id ありは SOUKO.PICKING。henkan_torikeshi の対象外。DESIGN_NOTES 226）
 戻り値: {'lot_henkan_no', 'lot_henkan_id', 'moto_lot': lot_summary, 'shin_lots': [lot_summary]}
 例外: HENKAN_RIYUU_FUSEI, SUURYOU_FUSEI, BUNKATSU_SUURYOU_FUSEI, HORYUU_LOT_SOUSA_FUKA, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI,
       HIKIATE_ZUMI, REWORK_CHUU
+```
+
+### `lot_henkan.henkan_torikeshi(db: Database, user: str, lot_henkan_no: str, *, riyuu: str) -> dict`
+
+```text
+人が行った分割・統合（bunkatsu・tougou）を取り消す（DESIGN_NOTES 226）。
+
+分割の取消：切り出したロットがどれも手付かず（数量＝切り出した数量・後の取引に使っていない・品質と保留が元のロットと同じ）
+  で、元のロットも分割の後に使っていなければ、切り出した数量を元のロットに戻し、切り出したロットを無効（数量0・論理削除）にする。
+統合の取消：統合したロットが手付かず（数量＝合計・後の取引に使っていない・保留でない）なら、入力の各ロットを統合の前の数量と
+  物理状態に戻し、統合したロットを無効にする。
+対象外（TORIKESHI_FUKA）：工程実績の中の分割（完了の取消で戻す）・倉庫のピッキングで切り出した分割（出荷準備の取消・出荷の
+  取消で戻す）・取消の変換・取り消し済みの変換。月次締めは見ない（打ち消しは取消の日時。完了の取消と同じ）。
+記録: 取消のロット変換（TORIKESHI_TAISHOU_LOT_HENKAN_ID＝元の変換、TORIKESHI_RIYUU＝理由）、打ち消しの T_LOT_UKEHARAI
+      （発生元＝取消の変換）。元の変換＝取消（系譜・トレースから外れる）。無効にしたロットを指す処置前の不適合・保留・
+      検査結果・使用期限の変更履歴・棚卸の明細は完了の取消と同じに片付ける（DESIGN_NOTES 201）。受注の引当は自動で外す。
+戻り値: {'lot_henkan_no','torikeshi_lot_henkan_no','henkan_shubetsu_kbn','lots': [lot_summary]（戻したロット）,
+         'mukou_lots': [現品票番号]（無効にしたロット）,'jidou_kaijo': [..]}
+例外: TORIKESHI_RIYUU_NASHI, MASTER_NASHI, TORIKESHI_FUKA, TORIKESHI_ATO_SHIYOU, TORIKESHI_SHOCHI_ZUMI
 ```
 
 ### `lot_henkan.suuryou_icchi_kenshou(db: Database, lot_henkan_id: int) -> dict`
@@ -1074,7 +1101,8 @@ kingaku=True: 期間は1か月（初日〜末日）。genka_keisan.kingaku_meisa
 
 条件: 移動先拠点の管理元法人＝ロットの所有法人（違えば出荷と受入で登録する）。ロットは仕掛中か在庫で、着手中でない。
       受注の引当（引当中・出荷準備中）が1つでもあれば動かさない（移動はロット全量で動く。HIKIATE_ZUMI_IDOU）。
-記録: T_IDOU_DENPYOU（輸送中、出発日時）。T_LOT は物理状態＝輸送中、所在拠点＝移動先、所在場所＝移動先場所。
+記録: T_IDOU_DENPYOU（輸送中、出発日時、出発前の物理状態・場所＝出発の取消で戻す値。DESIGN_NOTES 225）。
+      T_LOT は物理状態＝輸送中、所在拠点＝移動先、所在場所＝移動先場所。
 戻り値: {'idou_denpyou_no','idou_denpyou_id','kubun': 'HOUJINNAI'|'GAICHUU_SHIKYUU'|'GAICHUU_MODORI','lot': lot_summary}
 例外: HOUJIN_CHIGAI_IDOU, IDOU_SAKI_ONAJI, LOT_SHIYOU_FUKA, HIKIATE_ZUMI_IDOU
 ```
@@ -1106,12 +1134,12 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 戻り値: [{'shukka_meisai_id','shukka_no','shukka_nichiji','shukka_houjin_cd','genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou'}]
 ```
 
-### `idou.ship_lot(db: Database, user: str, shori: str, k: dict, sid: int, lot: dict, q, now, *, shukkasaki_kbn: str | None = None) -> None`
+### `idou.ship_lot(db: Database, user: str, shori: str, k: dict, sid: int, lot: dict, q, now, *, shukkasaki_kbn: str | None = None, meisai_id: int | None = None) -> None`
 
 ```text
 1ロットの出荷（検証、受払の出荷−、ロットの数量・状態、法人間移動のステップの完了）。明細は呼び出し側。
 shukkasaki_kbn＝出荷先区分（省略時は出荷 sid から引く）。期限切れ・顧客向けの出荷前検査・顧客へは在庫だけの門（shukka_kenshou）を
-ここで最後に確かめる。
+ここで最後に確かめる。meisai_id＝出荷明細（渡せば出荷前の物理状態・工程状態を明細に残す。出荷の取消で戻す。DESIGN_NOTES 223）。
 ```
 
 ### `idou.shukka(db: Database, user: str, *, kyoten_cd: str, shukkasaki_kbn: str, meisai: list[dict], torihikisaki_cd: str | None = None, aite_houjin_cd: str | None = None, gaibu_denpyou_no: str | None = None) -> dict`
@@ -1132,6 +1160,40 @@ shukkasaki_kbn＝出荷先区分（省略時は出荷 sid から引く）。期�
       HIKIATE_ZUMI, KIGEN_GIRE, SHUKKA_KENSA_MI, KOKYAKU_SHUKKA_ZAIKO_NOMI, REWORK_CHUU（リワーク中。DESIGN_NOTES 206）
 ```
 
+### `idou.shukka_torikeshi(db: Database, user: str, shukka_no: str, *, riyuu: str) -> dict`
+
+```text
+出荷済の出荷を取り消す（顧客・グループ法人・外注先〈有償支給〉。DESIGN_NOTES 223）。
+
+直接の出荷（shukka・shuppatsu_touroku で作ったもの）は出荷を取消にし、ロットを出荷の前に戻す。
+倉庫の出荷（souko.shukka_kakutei で確定したもの。受注の出荷準備を含む）は出荷を取消にし、同じ出荷先・同じ明細の準備中の
+出荷（新しい出荷番号。MOTO_SHUKKA_ID＝元の出荷）を作る（ロットは出荷場のまま＝ピッキング済み）。受注の引当は出荷済から
+出荷準備中に戻して新しい明細を指し、受注明細・受注の状態を数え直す。もう一度 souko.shukka_kakutei で確定でき、
+souko.haibun_torikeshi で準備を取り消せる。
+条件: 出荷済。相手（グループ法人・外注先の戻り）がまだ受け入れていない（TORIKESHI_AITE_UKEIRE_ZUMI）。出荷の後にロットを
+      使っていない（TORIKESHI_ATO_SHIYOU）。受注の明細が打ち切り・取消でない（TORIKESHI_FUKA）。月次締めは見ない
+      （打ち消しは取消の日時に入る。完了の取消と同じ）。
+記録: T_LOT_UKEHARAI（出荷＋、発生元＝出荷の取消・出荷ID）、T_LOT（数量を戻し、出荷済になっていれば出荷前の物理状態・
+      工程状態に戻す）、法人間移動のステップを出荷で終えていれば T_LOT_KOUTEI_RIREKI（取消による戻り。工程実績なし）、
+      T_SHUKKA（取消・取消理由）。倉庫の出荷は新しい T_SHUKKA（準備）・T_SHUKKA_MEISAI・T_JUCHU_HIKIATE（出荷準備中）。
+戻り値: {'shukka_no','joutai_kbn': 'CANCELLED','shin_shukka_no': str|None（倉庫の出荷で作った準備中の出荷）,
+         'lots': [lot_summary],'juchu_nos': [受注番号],'jidou_kaijo': [..]}
+例外: TORIKESHI_RIYUU_NASHI, MASTER_NASHI, SHUKKA_JOUTAI, TORIKESHI_AITE_UKEIRE_ZUMI, TORIKESHI_ATO_SHIYOU, TORIKESHI_FUKA
+```
+
+### `idou.shuppatsu_torikeshi(db: Database, user: str, idou_denpyou_no: str, *, riyuu: str) -> dict`
+
+```text
+移動の出発を取り消す（法人内の拠点間移動・外注先への無償支給〈gaichuu_shikyuu〉・外注先からの戻り。DESIGN_NOTES 225）。
+
+条件: 移動伝票が輸送中で、ロットが輸送中のまま（出発の後に使っていない。TORIKESHI_ATO_SHIYOU）。出発が月次締めに入って
+      いない（移動は受払を作らず、受払表は伝票の日時から作るため。TORIKESHI_SHIME_ZUMI）。
+記録: T_IDOU_DENPYOU（取消・取消理由）。T_LOT は所在拠点＝移動元、所在場所・物理状態＝出発前の値（伝票に残した値。
+      移行前の伝票は場所なし、物理状態は工程が残っていれば仕掛中・ほかは在庫）。受払・工程遷移履歴は作らない。
+戻り値: {'idou_denpyou_no','joutai_kbn': 'CANCELLED','lot': lot_summary}
+例外: TORIKESHI_RIYUU_NASHI, MASTER_NASHI, IDOU_JOUTAI, TORIKESHI_SHIME_ZUMI, TORIKESHI_ATO_SHIYOU, TORIKESHI_FUKA
+```
+
 ### `idou.shuppatsu_touroku(db: Database, user: str, *, kyoten_cd: str, kubun: str, genpinhyo_nos: list[str], ikisaki_cd: str, aite_denpyou_no: str | None = None) -> dict`
 
 ```text
@@ -1143,6 +1205,47 @@ shukkasaki_kbn＝出荷先区分（省略時は出荷 sid から引く）。期�
       （HINMOKU_TAIOU_NASHI）。そのほかは idou_shuppatsu・shukka の条件。
 戻り値: {'kubun','denpyou_nos': [..],'lots': [lot_summary]（出発後）}
 例外: SHOZAI_CHIGAI, UKEIRE_MOTO_FUSEI（ロットが無い・区分が不正）ほか idou_shuppatsu・shukka の例外
+```
+
+### `idou.torikeshi(db: Database, user: str, shubetsu: str, no: str, *, riyuu: str) -> dict`
+
+```text
+種類を選んで取り消す（画面の「取消」ボタン用。shubetsu は torikeshi_kakunin と同じ）。
+戻り値・例外: shukka_torikeshi・ukeire_torikeshi・shuppatsu_torikeshi・touchaku_torikeshi・lot_henkan.henkan_torikeshi のもの
+```
+
+### `idou.torikeshi_kakunin(db: Database, shubetsu: str, no: str) -> dict`
+
+```text
+取消できるかを確かめる（取消を試して戻す。何も記録しない）。
+
+引数: shubetsu＝SHUKKA（出荷番号）/ UKEIRE（受入番号）/ SHUPPATSU・TOUCHAKU（移動伝票番号）/ HENKAN（ロット変換番号）
+戻り値: {'kanou': bool,'error': None | GyoumuError.to_dict()（止める理由と次にすること）,'kekka': 取消した場合の戻り値 | None}
+```
+
+### `idou.torikeshi_kouho(db: Database, kyoten_cd: str, *, shubetsu: str | None = None, kensuu: int = 20, kakunin: bool = True) -> list[dict]`
+
+```text
+拠点の取り消せる候補の取引（新しい順。種類ごとに kensuu 件まで）。出荷＝出荷済（出荷拠点）、受入＝受入済（受入拠点）、
+移動の出発＝輸送中（移動元）、移動の到着＝到着（移動先）、分割・統合＝人が分割・統合画面で行った確定の変換（入力ロットの
+今の拠点）。
+
+引数: shubetsu＝TORIKESHI_SHUBETSU のキーで絞る（省略時はすべて）、kakunin＝各行を torikeshi_kakunin で確かめる
+戻り値: [{'shubetsu','shubetsu_mei','no','nichiji','naiyou'（行き先・相手など）,'genpinhyo_nos': [..],
+          'kanou': bool|None（kakunin=False は None）,'error': None | dict}]（日時の新しい順）
+```
+
+### `idou.touchaku_torikeshi(db: Database, user: str, idou_denpyou_no: str, *, riyuu: str) -> dict`
+
+```text
+移動の到着を取り消す（輸送中に戻す。DESIGN_NOTES 225）。続けて shuppatsu_torikeshi で出発も取り消せる。
+
+条件: 移動伝票が到着で、到着の後にロットを使っていない（TORIKESHI_ATO_SHIYOU。受注の引当中は数えず、自動で外す）。
+      到着が月次締めに入っていない（TORIKESHI_SHIME_ZUMI）。
+記録: T_IDOU_DENPYOU（輸送中・到着日時を空・取消理由）。T_LOT は物理状態＝輸送中、所在場所＝伝票の移動先場所。
+      到着で足した工程遷移履歴（到着）は論理削除する（到着が無かったことにする。伝票の到着日時と同じ扱い）。
+戻り値: {'idou_denpyou_no','joutai_kbn': 'TRANSIT','lot': lot_summary,'jidou_kaijo': [..]}
+例外: TORIKESHI_RIYUU_NASHI, MASTER_NASHI, IDOU_JOUTAI, TORIKESHI_SHIME_ZUMI, TORIKESHI_ATO_SHIYOU, TORIKESHI_FUKA
 ```
 
 ### `idou.touchaku_ukeire(db: Database, user: str, *, denpyou_no: str, kyoten_cd: str, seihin_bop_id: int | None = None, hinmoku_id: int | None = None, suuryou=None, hokan_basho_cd: str | None = None, tanka=None, tanka_meisai: dict | None = None) -> dict`
@@ -1201,6 +1304,22 @@ shukkasaki_kbn＝出荷先区分（省略時は出荷 sid から引く）。期�
          'shukka_lot_genpinhyo_no': str|None}
 例外: UKEIRE_MOTO_FUSEI, UKEIRE_ZUMI, HINMOKU_TAIOU_NASHI, TANKA_FUSEI, SEIZOU_HIZUKE_FUSEI（日付の形）,
       KIGEN_FUSEI（期限が製造日より前）
+```
+
+### `idou.ukeire_torikeshi(db: Database, user: str, ukeire_no: str, *, riyuu: str) -> dict`
+
+```text
+受入を取り消す（仕入先・グループ法人・外注先〈有償支給の戻り〉。DESIGN_NOTES 224）。
+
+条件: 受入済。受け入れたロットに手を付けていない（数量＝受入数量で、受入の後の取引に使っていない。TORIKESHI_ATO_SHIYOU・
+      TORIKESHI_FUKA）。ロットの処置の決まった不適合が無い（TORIKESHI_SHOCHI_ZUMI）。月次締めは見ない（打ち消しは取消の日時）。
+記録: T_LOT_UKEHARAI（受入−、発生元＝受入の取消・受入ID）、T_LOT（数量0・論理削除）、T_UKEIRE（取消・取消理由）。
+      法人間・有償支給は T_LOT_TAIOU を論理削除する（出荷側は未受入に戻り、もう一度受け入れられる）。
+      ロットを指す処置前の不適合・保留・検査結果・使用期限の変更履歴・棚卸の明細は完了の取消と同じに片付ける（DESIGN_NOTES 201）。
+      ロットの受注の引当は自動で外す。
+戻り値: {'ukeire_no','joutai_kbn': 'CANCELLED','genpinhyo_no'（無効にしたロット）,'shukka_no': str|None（未受入に戻した出荷）,
+         'jidou_kaijo': [..]}
+例外: TORIKESHI_RIYUU_NASHI, MASTER_NASHI, UKEIRE_JOUTAI, TORIKESHI_ATO_SHIYOU, TORIKESHI_FUKA, TORIKESHI_SHOCHI_ZUMI
 ```
 
 ## souko.py
@@ -1279,7 +1398,7 @@ shukkasaki_kbn＝'CUSTOMER'（顧客向け）なら、出荷前検査が要る�
 ### `souko.shiire_ukeire_ichiran(db: Database, kyoten_cd: str, limit: int = 30) -> list[dict]`
 
 ```text
-拠点の仕入先からの受入（新しい順）。
+拠点の仕入先からの受入（新しい順。取り消した受入は出さない。DESIGN_NOTES 224）。
 
 戻り値: [{'ukeire_no','ukeire_nichiji','torihikisaki_mei','genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani',
           'shiiresaki_lot_no','gaibu_denpyou_no','ukeire_tanka'}]
@@ -1318,6 +1437,16 @@ shukkasaki_kbn＝'CUSTOMER'（顧客向け）なら、出荷前検査が要る�
 
 戻り値: {'shukka_no','meisai': [{'genpinhyo_no','suuryou'}]}
 例外: SHUKKA_JOUTAI、PICKING_MI、出荷の検証（保留・不合格など）
+```
+
+### `souko.shukka_kakutei_torikeshi(db: Database, user: str, shukka_no: str, *, riyuu: str) -> dict`
+
+```text
+確定した出荷を取り消し、確定の前（準備中・ピッキング済み）に戻す（DESIGN_NOTES 223）。中身は idou.shukka_torikeshi：
+元の出荷は取消になり、同じ明細の準備中の出荷（新しい出荷番号）ができる。受注の引当は出荷準備中に戻る。
+もう一度 shukka_kakutei で確定するか、haibun_torikeshi で準備を取り消す。
+戻り値・例外: idou.shukka_torikeshi と同じ（'shin_shukka_no'＝準備中に戻した出荷）。倉庫で確定した出荷でなければ
+TORIKESHI_FUKA（直接の出荷は idou.shukka_torikeshi で取り消す）
 ```
 
 ### `souko.tanaoroshi_ichiran(db: Database, kyoten_cd: str | None = None) -> list[dict]`
@@ -1983,7 +2112,8 @@ codes.TEISHI_TO_CHUUDAN、廃止は「その他」。再開は装置を稼働に
 受入の単価を入れ直す（締めていない月の受入だけ）。tanka＝単価（受入の単位あたり・機能通貨。空・None で未入力に戻す）。
 
 戻り値: {'ukeire_no','ukeire_tanka': Decimal|None,'mae_tanka': 直す前の値}
-例外: MASTER_NASHI（受入が無い）、TANKA_FUSEI、TANKA_SHIME_ZUMI（締めた月に入っている）
+例外: MASTER_NASHI（受入が無い）、TANKA_FUSEI、TANKA_SHIME_ZUMI（締めた月に入っている）、
+      UKEIRE_JOUTAI（取り消した受入）
 ```
 
 ## genka_keisan.py
@@ -2357,7 +2487,10 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
 （メッセージIDで判定。会計だけは下の訂正版の決まりに従う）。
   販売管理 SAL-<出荷番号>：顧客への出荷（出荷済）とロット・数量。受注から出荷準備した出荷は、明細に受注番号・行番号・
            販売単価・金額（数量×単価を法人の機能通貨の桁で丸めたもの。単価が無ければ空）と通貨を足す（受注なしの出荷は今どおり）
-  購買     PUR-<受入番号>：仕入先からの受入
+  購買     PUR-<受入番号>：仕入先からの受入（取り消した受入は作らない）
+  取消     作った後で出荷・受入を取り消したら SAL-<出荷番号>-C・PUR-<受入番号>-C（torikeshi＝true・moto_message_id＝元の
+           メッセージID・取消理由）を作る。倉庫の出荷の確定の取消で準備中に戻した出荷は、新しい出荷番号で確定したときに
+           SAL を作る（DESIGN_NOTES 222）
   会計     ACC-<拠点>-<日付>：拠点・日ごとの受払の集計と工数。日は拠点のタイムゾーンの暦日で、拠点の前日までの日。
            過去日付の受払の登録などでその日の集計が変わったときは、その日の最後のメッセージと内容（teisei・moto_message_id
            を除く）を比べ、違えば訂正版 ACC-<拠点>-<日付>-R2、-R3…（差分でなくその日の全量。teisei＝版の番号、
@@ -2476,7 +2609,8 @@ JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129�
          'kensa_kekka': [{'kensa_kekka_no','hantei_kbn','kensasha','touroku_nichiji','meisai': [...] }],
          'horyuu': [...], 'ukeharai': [...], 'hakkou_rireki': [...], 'koutei_rireki': [...],
          'ukeire': None | {'ukeire_no','ukeire_nichiji','ukeiremoto_kbn','torihikisaki_cd','torihikisaki_mei',
-                           'aite_houjin_cd','gaibu_denpyou_no'（納品書番号など）,'shiiresaki_lot_no','suuryou'}}
+                           'aite_houjin_cd','gaibu_denpyou_no'（納品書番号など）,'shiiresaki_lot_no','suuryou',
+                           'joutai_kbn'（DONE／CANCELLED＝取り消した受入。DESIGN_NOTES 224）,'torikeshi_riyuu'}}
 ```
 
 ### `trace.zenpou_trace(db: Database, genpinhyo_no: str, max_depth: int = 50) -> dict`
