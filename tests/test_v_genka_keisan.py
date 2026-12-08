@@ -208,7 +208,10 @@ async def test_idou_furikae(db):
     p = moto["heikin_tanka"]
     mm = await _meisai(db, moto)
     de = [x for x in mm["meisai"] if x["retsu_cd"] == "IDOU_DE"]
-    assert de and all(x["kingaku"] == genka.kingaku_marume(p * x["zougen"], 0) for x in de)
+    # 元の行は期末の数量が0になるので、端数を払の1つ（金額の最も大きいもの）に寄せる（DESIGN_NOTES 230）。ほかは単価×数量
+    sa = [x["kingaku"] - genka.kingaku_marume(p * x["zougen"], 0) for x in de]
+    assert de and sum(1 for s in sa if s) <= 1 and all(abs(s) <= 2 for s in sa)
+    assert moto["kimatsu_zan"] == 0 and moto["kimatsu_kingaku"] == 0
     ms = await _meisai(db, saki)
     iri = {x["hasseimoto_no"]: x["kingaku"] for x in ms["meisai"] if x["retsu_cd"] == "IDOU_IRI"}
     for x in de:
@@ -310,11 +313,11 @@ def test_hasuu():
 
 
 async def test_hasuu_kimatsu(db):
-    """端数は期末で吸収：数量が0になった行に金額が残っても式は合い、翌月の平均に入る（翌月の払出で吸収）。"""
+    """端数：期末の数量が0になった行は、端数をその月の払に寄せて金額0（DESIGN_NOTES 230。以前は期末に残して翌月の平均に
+    入れていた）。数量の残る行の期末は翌月の期首になる（締めていない月をつないで試算）。"""
     set_clock(jst(28, 9))
     h = await _hyou(db)
-    zan = [r for r in h["rows"] if r["kimatsu_zan"] == 0 and r["kimatsu_kingaku"] != 0]
-    assert zan and all(abs(r["kimatsu_kingaku"]) <= 2 for r in zan)
+    assert [r for r in h["rows"] if r["kimatsu_zan"] == 0 and r["kimatsu_kingaku"] != 0] == []
     hb = await _hyou(db, "B")
     assert any(r["kingaku"]["KIMATSU"].as_tuple().exponent == -2 for r in hb["rows"])
     # 翌月（12月）の試算は11月の期末を期首にする（締めていない月をつないで試算）
