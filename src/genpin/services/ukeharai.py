@@ -559,6 +559,36 @@ async def _shori(db: Database, *, houjin_id: int | None = None, kiten: dict | No
     return {"events": events, "kiten_zan": d["kiten_zan"], "kiten_de": d["kiten_de"], "toraeta": toraeta}
 
 
+IDOU_RETSU = ("IDOU_DE", "IDOU_IRI")   # 移動の列（会計向けの合計では、この列キーを受払区分の代わりに使う）
+
+
+async def kyoten_hi_ukeharai(db: Database) -> list[dict]:
+    """拠点・日・品目・受払区分ごとの数量の合計（会計向けの連携 ACC の中身。kanri.renkei_sakusei。DESIGN_NOTES 229）。
+    受払表と同じイベント（_shori。全期間から）を、受払表と同じ日（イベントの拠点のタイムゾーンの暦日）で足す。
+      - 実の受払は受払区分（RECEIPT・OUTPUT・INPUT・SHIP・SCRAP・ADJUST）。数量は増減（払は負）。
+      - 拠点間の移動（移動伝票。外注先への無償支給・戻りを含む）は IDOU_DE（出発した拠点・出発の日に −数量）と
+        IDOU_IRI（到着した拠点・到着の日に ＋数量）。数量は出発のときのロットの数量。取り消した伝票・出発していない伝票は
+        出さない。輸送中（出発の後、到着の前）はどの拠点の合計にも入らない（受払表の期末残と同じ）。
+      - 工程間の振替（前工程から・次工程へ）と分割・統合は同じ拠点・同じ品目の中で相殺するので出さない（受払表も列に出さない）。
+    戻り値: [{'houjin_id'（ロットの所有法人）,'kyoten_id','hizuke': date,'hinmoku_id','kbn','suuryou': Decimal}]
+            （法人・拠点・日・品目・区分でまとめたもの。合計が0の組も出す）
+    """
+    tz = {r["kyoten_id"]: r["timezone"] for r in await db.query("SELECT kyoten_id, timezone FROM M_KYOTEN")}
+    out: dict[tuple, Decimal] = {}
+    for e in (await _shori(db))["events"]:
+        if e["retsu_cd"] in IDOU_RETSU:
+            kbn = e["retsu_cd"]
+        elif e["ukeharai_kbn"] and KBN_RETSU.get(e["ukeharai_kbn"]) == e["retsu_cd"]:
+            kbn = e["ukeharai_kbn"]
+        else:
+            continue
+        k = (e["houjin_id"], e["kyoten_id"], to_local(e["hassei_nichiji"], tz.get(e["kyoten_id"])).date(),
+             e["hinmoku_id"], kbn)
+        out[k] = out.get(k, Decimal(0)) + e["suuryou"]
+    return [{"houjin_id": k[0], "kyoten_id": k[1], "hizuke": k[2], "hinmoku_id": k[3], "kbn": k[4], "suuryou": q}
+            for k, q in out.items()]
+
+
 _SHUKKA_TORIKESHI_SHORI = ("IDOU.SHUKKA_TORIKESHI", "SOUKO.SHUKKA_KAKUTEI_TORIKESHI")
 
 
