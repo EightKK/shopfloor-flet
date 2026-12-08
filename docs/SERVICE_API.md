@@ -1199,7 +1199,8 @@ shukkasaki_kbn＝出荷先区分（省略時は出荷 sid から引く）。期�
   （idou.shukka と同じ受払・状態の更新。法人間なら相手法人で受入できる）。受注なしの配分の参照番号（相手伝票番号）は文字列だけで
   照合しない。受注（services/juchu.py）の出荷準備も同じ準備中の出荷を作り、ピッキング・確定・取消はここで行う（確定で受注の出荷済数、
   取消で引当中に戻す。DESIGN_NOTES 126）。受注の引当中の数量は配分しない（DESIGN_NOTES 123）。
-棚卸：拠点の在庫・仕掛のロットの帳簿数量を写して始め、実棚数量を入れ、確定で差異を受払（棚卸調整、発生元＝棚卸）にする。
+棚卸：拠点の在庫・仕掛のロットを並べて始め、実棚数量を入れるたびにその時点のロットの数量を帳簿として取り直して
+差異（実棚−帳簿）を残し、確定で差異を今の数量に加える受払（棚卸調整、発生元＝棚卸）にする（DESIGN_NOTES 56・217）。
 
 ### `souko.haibun(db: Database, user: str, *, kyoten_cd: str, shukkasaki_kbn: str, gyou: list[dict], torihikisaki_cd: str | None = None, aite_houjin_cd: str | None = None, gaibu_denpyou_no: str | None = None) -> dict`
 
@@ -1239,8 +1240,11 @@ shukkasaki_kbn＝'CUSTOMER'（顧客向け）なら、出荷前検査が要る�
 ### `souko.jitsudana_nyuuryoku(db: Database, user: str, tanaoroshi_no: str, genpinhyo_no: str, suuryou) -> dict`
 
 ```text
-実棚数量を入れる（数え直しは上書き）。明細に無いロットでも、その拠点のロットなら行を足す（帳簿数量＝今の数量）。
+実棚数量を入れる（数え直しは上書き）。明細に無いロットでも、その拠点のロットなら行を足す。
+入れるたびに（数え直しも）、その時点のロットの数量を帳簿数量として取り直し、差異＝実棚−帳簿を残す
+（開始から数えるまでに動いた分は差異に入れない。DESIGN_NOTES 217）。
 
+記録: T_TANAOROSHI_MEISAI（帳簿数量・実棚数量・差異）
 戻り値: {'genpinhyo_no','choubo_suuryou','jitsudana_suuryou','sai_suuryou','tsuika': bool}
 例外: SHUKKA_JOUTAI に準じる TANAOROSHI 状態、TANAOROSHI_TAISHOU_GAI、SUURYOU_FUSEI
 ```
@@ -1310,9 +1314,10 @@ shukkasaki_kbn＝'CUSTOMER'（顧客向け）なら、出荷前検査が要る�
 ### `souko.tanaoroshi_kaishi(db: Database, user: str, kyoten_cd: str) -> dict`
 
 ```text
-棚卸を始める：拠点の在庫・仕掛のロット（数量あり、着手中でない）の帳簿数量を写す。拠点ごとに実施中は1つ。
+棚卸を始める：拠点の在庫・仕掛のロット（数量あり、着手中でない）を明細に並べる。拠点ごとに実施中は1つ。
+明細の帳簿数量は開始時の数量を仮に入れ、実棚を入れたときにその時点の数量で取り直す（DESIGN_NOTES 217）。
 
-記録: T_TANAOROSHI（実施中、基準日時＝今）、T_TANAOROSHI_MEISAI（帳簿数量）
+記録: T_TANAOROSHI（実施中、基準日時＝今）、T_TANAOROSHI_MEISAI（帳簿数量＝開始時の数量）
 戻り値: tanaoroshi_shousai と同じ形
 例外: TANAOROSHI_JISSHI_CHUU
 ```
@@ -1320,20 +1325,27 @@ shukkasaki_kbn＝'CUSTOMER'（顧客向け）なら、出荷前検査が要る�
 ### `souko.tanaoroshi_kakutei(db: Database, user: str, tanaoroshi_no: str) -> dict`
 
 ```text
-棚卸を確定する。実棚を入れた行は、ロットの今の数量との差を受払（棚卸調整、発生元＝棚卸）にしてロットを実棚数量にする
-（開始後に動いたロットも実棚に合わせる）。実棚を入れていない行は帳簿どおり（調整しない）。着手中・出荷済などに
-なったロットは調整しない（件数を返す）。減らしたロットの数量が受注の引当を下回れば、足りない分の引当を自動で外す。
+棚卸を確定する。実棚を入れた行は、入力時に残した差異（実棚−数えた時点の帳簿）をロットの今の数量に加え、
+差異を受払（棚卸調整、発生元＝棚卸）にする（実棚の値で上書きしない。数えた後に分割・消費・出荷・移動で動いた分は
+そのまま残る。DESIGN_NOTES 217）。差異 0 の行と実棚を入れていない行は調整しない。着手中・出荷済などになったロット、
+部材として読み込み中のロット、今の数量＋差異が負になるロット（数えた後に、数えた数より多く出て行った）は調整せず、
+理由つきで返す。減らしたロットの数量が受注の引当を下回れば、足りない分の引当を自動で外す。
 
-戻り値: {'tanaoroshi_no','chousei': [{'genpinhyo_no','zougen'}],'mi_nyuuryoku': 件数,'tobashi': [現品票番号],
+記録: T_LOT_UKEHARAI（棚卸調整）、T_LOT（数量）、T_TANAOROSHI（確定）
+戻り値: {'tanaoroshi_no','chousei': [{'genpinhyo_no','zougen'}],'mi_nyuuryoku': 件数,
+         'tobashi': [{'genpinhyo_no','sai_suuryou','riyuu'}],
          'jidou_kaijo': [{'juchu_no','gyou_no','genpinhyo_no','suuryou','riyuu'}]}
 ```
 
 ### `souko.tanaoroshi_shousai(db: Database, tanaoroshi_no: str) -> dict`
 
 ```text
-棚卸の明細。戻り値: {'tanaoroshi_no','kyoten_cd','joutai_kbn','kijun_nichiji',
+棚卸の明細。帳簿（choubo_suuryou）は、実棚を入れた行は入れた時点の数量、まだの行は実施中ならロットの今の数量
+（入れたときにこの値が帳簿になる。確定後は明細に残した値）。genzai_suuryou はロットの今の数量（DESIGN_NOTES 217）。
+
+戻り値: {'tanaoroshi_no','kyoten_cd','joutai_kbn','kijun_nichiji',
 'meisai': [{'genpinhyo_no','itm_cd','sub1','hinmoku_mei','tani','hokan_basho_mei','butsuri_joutai_kbn',
-            'choubo_suuryou','jitsudana_suuryou'|None,'sai_suuryou'|None}], 'lot_suu','nyuuryoku_zumi','sai_suu'}
+            'choubo_suuryou','genzai_suuryou','jitsudana_suuryou'|None,'sai_suuryou'|None}], 'lot_suu','nyuuryoku_zumi','sai_suu'}
 ```
 
 ## juchu.py

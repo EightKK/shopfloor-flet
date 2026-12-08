@@ -589,6 +589,8 @@ class Souko:
 
     async def tana_scan(self, v: str):
         no = v.strip().upper()
+        # 帳簿は数えた時点の数量なので、読むたびに明細を読み直す（DESIGN_NOTES 217）
+        self.tana = await souko.tanaoroshi_shousai(self.db, self.tana["tanaoroshi_no"])
         row = next((m for m in self.tana["meisai"] if m["genpinhyo_no"] == no), None)
         self.tana_err = None
         self.count = row or {"genpinhyo_no": no, "choubo_suuryou": None, "itm_cd": "", "sub1": "", "hinmoku_mei": "",
@@ -649,9 +651,14 @@ class Souko:
             r = await self.guarded(lambda: souko.tanaoroshi_kakutei(self.db, self.u["user_cd"], t["tanaoroshi_no"]),
                                    on_error=on_err)
             if r:
-                self.ctx.log("tana-kakutei", {"no": t["tanaoroshi_no"], "chousei": len(r["chousei"])})
-                self.ctx.notify(f"棚卸 {t['tanaoroshi_no']} を確定しました（調整 {len(r['chousei'])} 件）"
-                                + C.jidou_kaijo_bun(r.get("jidou_kaijo")), "warn" if r.get("jidou_kaijo") else "info")
+                self.ctx.log("tana-kakutei", {"no": t["tanaoroshi_no"], "chousei": len(r["chousei"]),
+                                              "tobashi": len(r["tobashi"])})
+                tb = r["tobashi"]
+                tobashi_bun = ("。調整しなかったロット：" + "、".join(f"{x['genpinhyo_no']}（{x['riyuu']}）" for x in tb[:3])
+                               + (f" ほか {len(tb) - 3} 件" if len(tb) > 3 else "")) if tb else ""
+                self.ctx.notify(f"棚卸 {t['tanaoroshi_no']} を確定しました（調整 {len(r['chousei'])} 件）" + tobashi_bun
+                                + C.jidou_kaijo_bun(r.get("jidou_kaijo")),
+                                "warn" if r.get("jidou_kaijo") or tb else "info")
                 self.tana, self.count, self.tana_last = None, None, None
                 self.tana_list = await souko.tanaoroshi_ichiran(self.db, self.kyoten)
                 self.draw()
@@ -669,7 +676,7 @@ class Souko:
                 body: list[ft.Control] = [C.list_toolbar("棚卸の記録", len(self.tana_list))]
                 if self.tana_err:
                     body.append(C.error_to_panel(self.tana_err))
-                body += [C.next_step("「棚卸を始める」を押すと、今の帳簿の数量を控えて数え始めます", key="tana_tsugi"),
+                body += [C.next_step("「棚卸を始める」を押すと、拠点のロットを並べて数え始めます", key="tana_tsugi"),
                          ft.Container(t.control, expand=True)]
                 return C.fcl(C.column_page(ft.Column(body, spacing=10, expand=True), scroll=False,
                                            footer=C.footer_bar([C.primary_button("棚卸を始める", self.tana_kaishi, width=220,
@@ -679,7 +686,7 @@ class Souko:
                                                                 key="btn_tana_kaishi")])]
             if self.tana_err:
                 ctrls.append(C.error_to_panel(self.tana_err))
-            ctrls.append(C.next_step("「棚卸を始める」を押すと、今の帳簿の数量を控えて数え始めます", key="tana_tsugi"))
+            ctrls.append(C.next_step("「棚卸を始める」を押すと、拠点のロットを並べて数え始めます", key="tana_tsugi"))
             ctrls.append(ft.Container(t.control, expand=True))
             return ft.Column(ctrls, spacing=12, expand=True)
         t = self.tana
@@ -703,7 +710,7 @@ class Souko:
                                           on_change=lambda v: setattr(self, "count_qty", v), on_submit=self.tana_submit)
             ctrls.append(ft.Container(ft.Row([
                 ft.Column([C.txt(c["genpinhyo_no"], T.FS_BODY + 2, bold=True),
-                           C.txt(f"{_hin(c)}　帳簿 {C.fmt_qty(c['choubo_suuryou'])} {c['tani']}"
+                           C.txt(f"{_hin(c)}　帳簿 {C.fmt_qty(c.get('genzai_suuryou', c['choubo_suuryou']))} {c['tani']}"
                                  if c.get("choubo_suuryou") is not None else "明細に無いロット（拠点のロットなら足します）",
                                  T.FS_SUB, color=T.SUB)], spacing=2, expand=True, tight=True),
                 self.qty_field,
