@@ -131,8 +131,10 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
                         ("UCHIKIRI", "打ち切り", "Closed"), ("TORIKESHI", "取消", "Cancelled")],
     # 製造指示の進み具合（services/seizou_shiji.py がロットから決める表示用の状態。DESIGN_NOTES 163）
     # 発行・引継ぎを合わせた「着手」で数える（コードは変えず表示名を改めた。DESIGN_NOTES 189）
+    # RYOUHIN_NASHI＝流し終えたのに良品が1つも出来ていない（未完了のまま。人が打切りで閉じる。DESIGN_NOTES 218）
     "SEIZOU_SHINCHOKU": [("MI_HAKKOU", "未着手", "Not started"), ("ICHIBU", "一部着手", "Partly started"),
-                         ("SHIKAKARI", "仕掛中", "In process"), ("KANRYOU", "完了", "Done"),
+                         ("SHIKAKARI", "仕掛中", "In process"), ("RYOUHIN_NASHI", "良品なし", "No good output"),
+                         ("KANRYOU", "完了", "Done"),
                          ("UCHIKIRI", "打切り", "Closed"), ("TORIKESHI", "取消", "Cancelled")],
     # 不良理由：共通の一覧。工程ごとの一覧は "FURYOU_RIYUU_CD:<工程コード>" に持ち、あればそちらを優先する。
     "FURYOU_RIYUU_CD": [("DAKON", "打痕", "Dent"), ("IBUTSU", "異物付着", "Foreign matter"), ("HENKEI", "変形", "Deformation"),

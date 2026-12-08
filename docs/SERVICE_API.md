@@ -140,6 +140,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | SEIZOU_NOUKI_OKURE |  | WARN | 納期 {nouki_bi} を過ぎています（未完了 {zan}）。 |
 | SEIZOU_OKURE_MIKOMI |  | WARN | {genpinhyo_no} は残りの工程の標準LTで {mikomi_bi} に終わる見込みで、納期 {nouki_bi} に遅れます。 |
 | SEIZOU_HAKKOU_OKURE |  | WARN | 着手期限 {kigen_bi}（納期 {nouki_bi} − 標準LT {lt} 日）を過ぎて、未着手が {mi_chakushu} 残っています。 |
+| SEIZOU_RYOUHIN_NASHI |  | WARN | 着手した {chakushu} を流し終えましたが、良品が出来ていません{ushinai}。作り直すときは新しい製造指示を登録し、この指示は理由を入れて打切りにしてください。 |
 | SOUCHI_JOUTAI_FUSEI |  | ERROR | 装置の状態 {joutai} は選べません。 |
 | SOUCHI_RIYUU_HITSUYOU |  | ERROR | {joutai}にする理由を選んでください。 |
 | SOUCHI_JOUTAI_ONAJI |  | ERROR | {souchi_cd} はすでに{joutai}です。 |
@@ -1561,13 +1562,14 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
   後で変わっても減らない）。着手分の合計は指示数量を超えられない（発行も引継ぎも）。
 - 進み具合は毎回数える（表に持たない）：着手分（発行分＋引継ぎ分）、未着手＝指示数量−着手分、
   内訳＝今紐づいているロット（数量あり・論理削除でない）を仕掛中・輸送中・在庫に分けた数（DESIGN_NOTES 187・189）。
-- 状態：未完了（OPEN）→ 完了（DONE。指示数量まで着手し、工程の残る仕掛＝仕掛中か輸送中で工程状態が待ち・着手中のロットが無い）
-  は joutai_minaoshi が自動で付け外しする（ロットの状態・数量・発行を変える処理がそれぞれ呼ぶ）。打切り（CLOSED）・取消（CANCELLED）は手で。
-  一覧・詳細はいまのロットから完了かを数え直して返す（保存した状態に頼らない）。
+- 状態：未完了（OPEN）→ 完了（DONE。指示数量まで着手し、工程の残る仕掛＝仕掛中か輸送中で工程状態が待ち・着手中のロットも、
+  処置待ちの不良＝数量のある不合格のロットも無く、良品が出来た）は joutai_minaoshi が自動で付け外しする（ロットの状態・数量・発行を
+  変える処理がそれぞれ呼ぶ）。良品が出来ないまま流し終えた指示は未完了のまま「良品なし」にする。打切り（CLOSED）・取消（CANCELLED）は手で。
+  一覧・詳細はいまのロットから完了かを数え直して返す（保存した状態に頼らない）。進み具合には良品の完成・処置待ちの不良・廃棄の数量も出す。
 - 警告（未完了のもの。GyoumuError WARN の to_dict）：納期遅れ（製造拠点の今日が納期の後）、遅れ見込み（仕掛のロットの残りの
   標準LTを拠点カレンダーの稼働日で今日に足すと納期の後）、着手遅れ（未着手が残っていて、着手期限＝納期−製品BOPの標準LTの合計
-  〈稼働日〉を過ぎた。コードは SEIZOU_HAKKOU_OKURE のまま）。
-判断は docs/DESIGN_NOTES.md 161〜168・186〜189。
+  〈稼働日〉を過ぎた。コードは SEIZOU_HAKKOU_OKURE のまま）、良品なし（SEIZOU_RYOUHIN_NASHI）。
+判断は docs/DESIGN_NOTES.md 161〜168・186〜189・218。
 
 ### `seizou_shiji.bop_kouho(db: Database, houjin_cd: str | None = None) -> list[dict]`
 
@@ -1614,6 +1616,10 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
           'chakushu_suu'（着手分＝発行分＋引継ぎ分）,'hakkou_suu'（発行分）,'hikitsugi_suu'（引継ぎ分）,
           'mi_chakushu_suu'（未着手。未完了のときだけ）,'mikanryou_lot_suu'（工程の残る仕掛のロット数）,
           'uchiwake': {'SHIKAKARI'|'YUSOU'|'ZAIKO': {'lot_suu','suuryou': [{'suuryou','tani'}]}},
+          'kansei'（良品の完成。工程をすべて終えた良品と次の製品へ引き継いだ分。出荷・消費の後も減らない）: [{'suuryou','tani'}],
+          'furyou'（処置待ちの不良＝不合格のロット）: {'lot_suu','suuryou': [{'suuryou','tani'}]},
+          'haiki'（廃棄した数量）: [{'suuryou','tani'}],
+          'kabusoku'（完成 − 指示数量。完成の単位が指示の単位だけのとき。ほかは None）,
           'juchu_no','gyou_no','gaibu_shiji_no','kanryou_riyuu','bikou','kyou'（製造拠点の今日）,'chakushu_kigen','mikomi_bi',
           'keikoku': [GyoumuError.to_dict()（WARN。detail に seizou_shiji_no）]}]
 ```
@@ -1624,7 +1630,8 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
 受注明細から製造指示を作るときの初期値（画面が使う。決めるのは人）。
 
 戻り値: {'juchu_no','gyou_no','houjin_cd','kyoten_cd'（受注の出荷拠点）,'hinmoku_id','itm_cd','sub1','hinmoku_mei','tani',
-         'nouki_bi','fusoku'（引当待ち − この行から作った未完了の指示の未着手・工程の残る仕掛のロット数量。0以上）,
+         'nouki_bi','fusoku'（引当待ち − この行から作った未完了の指示の未着手・工程の残る仕掛のロット数量〈不合格のロットは
+                               除く〉。0以上。良品なしの指示・処置待ちの不良は見込まない。DESIGN_NOTES 218）,
          'bop': [{'seihin_bop_id','itm_cd','sub1','han'}]（受注の品目を作る承認済の製品BOP）,
          'shiji': [この行から作った製造指示（juchu_meisai_betsu の形）]}
 例外: MASTER_NASHI, SEIZOU_JUCHU_FUSEI
@@ -1635,7 +1642,8 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
 ```text
 受注明細ごとの、その行から作った製造指示（取消を含む。番号順）。
 戻り値: {受注明細ID: [{'seizou_shiji_no','joutai_kbn','shinchoku','shiji_suuryou','tani','chakushu_suu','mi_chakushu_suu',
-                       'mikanryou_suu'（工程の残る仕掛のロットの数量。指示と同じ単位の分）,'nouki_bi'}]}
+                       'mikanryou_suu'（工程の残る仕掛のロットの数量。指示と同じ単位の分。不合格のロットは除く）,
+                       'kansei','furyou','haiki','kabusoku'（ichiran と同じ）,'nouki_bi'}]}
 ```
 
 ### `seizou_shiji.juutou_ikou(db: Database) -> None`
@@ -2272,7 +2280,7 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
   NOUKI_OKURE 納期遅れ（納期を過ぎて残数のある受注の行）／HIKIATE_FUSOKU 引当不足（条件 {"nissuu": N}：納期まで N 日以内
   〈過ぎたものも〉で引当待ちのある行。既定 3）／HIKIATE_KAIJO 引当の自動解除（自動で外れた引当があり、まだ引当待ちのある行）。
   受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定／SEIZOU_OKURE 製造指示の遅れ（未完了の製造指示のうち、
-  納期遅れ・遅れ見込み・着手遅れのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166・189）／
+  納期遅れ・遅れ見込み・着手遅れ・良品なしのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166・189・218）／
   KIGEN_GIRE 使用期限切れ（期限を過ぎて数量の残るロット）／KIGEN_MAJIKA 使用期限間近（条件 {"nissuu": N}：N 日以内に
   期限が来るロット。既定 30。どちらも zaiko.kigen_ichiran と同じ判定。DESIGN_NOTES 174）／
   SOUCHI_TEISHI 装置の長い停止（条件 {"jikan": N}：停止〈保全中は除く〉が N 時間を超えて続いている装置。既定 2。DESIGN_NOTES 183）／
