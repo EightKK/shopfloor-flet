@@ -74,6 +74,7 @@ python tools/check_web.py timing             # 起動（初回／2回目）と�
 python tools/check_web.py ticker             # 作業中の経過が1分ごとに進むこと
 python tools/check_web.py ukeharai           # 在庫照会の受払（数量・明細・金額・締めの帯・SAP Fiori風。--width 960 --height 768 でも）
 python tools/check_web.py juchu              # 受注（一覧→詳細→引当→出荷準備→倉庫・登録・取込・アラート・在庫照会・3テーマ。--width 960 --height 768 でも）
+python tools/check_web.py torikeshi          # 取引の取消（出荷→伝票の詳細の取消・理由必須・取り消せない候補・分割の取消タブ・トレースの取消／無効・倉庫の入口・2テーマ。--width 960 --height 768 でも）
 python tools/check_web.py custom --script x.py   # x.py の run(ui) を動かす
 ```
 

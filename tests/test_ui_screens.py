@@ -881,3 +881,32 @@ async def test_zaiko_hikiate_retsu(db, theme):
         assert "引当済" in tx and "引当可能" in tx and "使用箇所に入ってから" not in tx
     finally:
         T.apply("standard")
+
+
+@pytest.mark.parametrize("theme", ["standard", "smarthr"])
+def test_topbar_gamenmei_960(theme):
+    """標準の上部バー：画面名は残りの幅に収まり、入らなければ「…」で切る（960 幅で長い画面名〈移動・出荷・受入〉が
+    右の利用者を押し出していた）。パンくずの行が伸び縮みする枠に入り、画面名は1行・省略つきで伸び縮みする。"""
+    from genpin.ui import theme as T
+    from genpin.ui.app import Shell
+    from genpin.ui.context import AppContext
+
+    try:
+        T.apply(theme)
+        page = FakePage()
+        page.width = 960
+        sh = Shell(page, AppContext(page))
+        crumb = _find_key(sh.root, "crumb")
+        assert crumb is not None and crumb.expand
+        assert sh.title_text.expand and sh.title_text.max_lines == 1
+        assert sh.title_text.overflow == ft.TextOverflow.ELLIPSIS
+    finally:
+        T.apply("standard")
+
+
+def test_hoshu_hizuke_retsu_haba():
+    """マスタ保守の一覧：日付の列は px で固定（比率の列では日付が2行に折れていた）。文字・参照は比率2、ほかは比率1。"""
+    from genpin.ui.screens.master_hoshu import _col_w
+
+    assert _col_w({"kind": "date"}) >= 100
+    assert _col_w({"kind": "text"}) == 2 and _col_w({"kind": "ref"}) == 2 and _col_w({"kind": "int"}) == 1

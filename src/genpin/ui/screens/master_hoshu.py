@@ -40,6 +40,11 @@ def _picker(ctx, on_result=None) -> ft.FilePicker:
     return p
 
 
+def _col_w(c: dict) -> int:
+    """一覧の列の幅（C.Table の比率か px）。日付は1行に入る幅で固定する（比率では「2026-10」と「-08」に折れていた）。"""
+    return 2 if c["kind"] in ("text", "ref") else 104 if c["kind"] == "date" else 1
+
+
 def _show(c: dict, r: dict) -> str:
     v = r.get(c["col"])
     if v is None:
@@ -346,7 +351,7 @@ class Hoshu:
         cols = [c for c in m["columns"] if c["kind"] != "ts"]
         used = [c for c in cols if any(_show(c, r) for r in self.res["rows"])] or cols
         cols = used[:5]
-        t = C.SelTable([(c["jp"], 2 if c["kind"] in ("text", "ref") else 1) for c in cols], self.pick_row, key="hr")
+        t = C.SelTable([(c["jp"], _col_w(c)) for c in cols], self.pick_row, key="hr")
         t.set_rows([[C.txt(_show(c, r), T.FS_SUB, max_lines=2) for c in cols] for r in self.res["rows"]],
                    [r["id"] for r in self.res["rows"]], self.sel, empty_text="行がありません")
         search = C.text_input(self.kensaku, hint="検索（コード・名称など）", on_submit=self.on_search, expand=True,
@@ -462,7 +467,7 @@ class Hoshu:
         cols = [c for c in m["columns"] if c["kind"] != "ts"]
         used = [c for c in cols if any(_show(c, r) for r in self.res["rows"])] or cols
         cols = used[:5]
-        t = C.SelTable([(c["jp"], 2 if c["kind"] in ("text", "ref") else 1) for c in cols], self.pick_row, key="hr")
+        t = C.SelTable([(c["jp"], _col_w(c)) for c in cols], self.pick_row, key="hr")
         t.set_rows([[C.txt(_show(c, r), T.FS_SUB, max_lines=2) for c in cols] for r in self.res["rows"]],
                    [r["id"] for r in self.res["rows"]], self.sel, empty_text="行がありません")
         search = C.text_input(self.kensaku, hint="検索（コード・名称など）", on_submit=self.on_search, expand=True,

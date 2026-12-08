@@ -287,8 +287,10 @@ class TorikeshiPanel:
         out: list[ft.Control] = []
         if self.err is not None:
             out.append(C.error_to_panel(self.err))
-        elif self.result:
-            out.append(C.status_line(self.result, "ok", size=T.FS_SUB))
+        elif self.result:   # 何が戻ったかまで読めるよう折り返す（C.status_line は1行で、右の欄の幅で切れていた）
+            out.append(ft.Row([ft.Icon(ft.Icons.CHECK_CIRCLE_OUTLINE, color=T.GREEN, size=T.FS_SUB + 6),
+                               C.txt(self.result, T.FS_SUB, bold=True, expand=True, key="tk_result")],
+                              spacing=8, vertical_alignment=ft.CrossAxisAlignment.START))
         return out
 
     # ---------------------------------------------------------------- 標準・SmartHR風・SmartCraft風

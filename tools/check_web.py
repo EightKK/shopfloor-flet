@@ -10,6 +10,8 @@
     python3 tools/check_web.py ticker               # 作業中の経過が1分ごとに進むこと（約75秒待つ）
     python3 tools/check_web.py ukeharai             # 在庫照会の受払（数量・明細・金額・締めの帯・SAP Fiori風）
     python3 tools/check_web.py juchu                # 受注（一覧→詳細→引当→出荷準備→倉庫・登録・取込・SAP Fiori風・SmartCraft風）
+    python3 tools/check_web.py torikeshi            # 取引の取消（出荷→伝票の詳細から取消・理由必須・取り消せない候補・分割の取消・
+                                                    # トレースの取消／無効・倉庫の入口・SAP Fiori風・SmartCraft風）
     python3 tools/check_web.py custom --script x.py # x.py の run(ui) を動かす
 
 部品の探し方：Flutter のセマンティクス（読み上げ用の DOM）を有効にし、表示されている文字で部品の位置を探してクリックする
@@ -245,7 +247,8 @@ def open_app(ui: UI, route: str = "", timeout: float = 300) -> dict:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["e2e", "shots", "safety", "narrow", "timing", "ticker", "ukeharai", "juchu", "custom"])
+    ap.add_argument("what", choices=["e2e", "shots", "safety", "narrow", "timing", "ticker", "ukeharai", "juchu", "torikeshi",
+                                       "custom"])
     ap.add_argument("--site", default=str(ROOT / "dist"))
     ap.add_argument("--out")
     ap.add_argument("--port", type=int, default=8841)

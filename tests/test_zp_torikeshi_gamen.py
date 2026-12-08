@@ -241,3 +241,29 @@ async def test_torikeshi_rireki_ukeire_idou(db):
     jp1 = {(x["shubetsu"], x["no"]): x for x in await idou.torikeshi_rireki(db, "JP1", shubetsu=["SHUPPATSU"])}
     assert list(jp1) == [("SHUPPATSU", mv["idou_denpyou_no"])] and jp1[("SHUPPATSU", mv["idou_denpyou_no"])]["riyuu"] == "出発の誤り"
     await assert_balances(db)
+
+
+async def test_mukou_lot_wo_kiten_ni_trace(db):
+    """取り消した分割で無効にした現品票を、トレース照会の起点に読める（ブラウザの確認で「見つかりません」になり、
+    「無効」「取消」の表示に行き着けなかった）。図は起点だけ（取り消した変換は系譜から外れる）で、詳細に「無効」と取消の理由。"""
+    from genpin.ui.screens import trace_shoukai as ST
+
+    set_clock(jst(28, 11))
+    b = await lot_henkan.bunkatsu(db, "nakamura", "JP1-0004821808", [10], "JP1", henkan_riyuu_kbn="OTHER")
+    shin = b["shin_lots"][0]["genpinhyo_no"]
+    set_clock(jst(28, 12))
+    await idou.torikeshi(db, "nakamura", "HENKAN", b["lot_henkan_no"], riyuu=RIYUU)
+    z = await trace.keifu_zu(db, shin)
+    assert [n["genpinhyo_no"] for n in z["nodes"]] == [shin] and z["nodes"][0]["sakujo_flg"] == 1 and z["edges"] == []
+    ctx = await _ctx(db, "nakamura")
+    t = ST.TraceShoukai(ctx, {"genpinhyo_no": shin})
+    await t.load()
+    assert t.error is None and t.detail is not None
+    tx = " ".join(_texts(t.side_detail()))
+    assert "無効" in tx and "取消" in tx and f"理由：{RIYUU}" in tx
+    assert ST.state_text(z["nodes"][0])[0] == "無効" and "無効" in _texts(t.side_list())   # 図のノード・ロットの一覧も
+    # 無い番号は今までどおり LOT_NASHI
+    t2 = ST.TraceShoukai(ctx, {"genpinhyo_no": "JP1-9999999999"})
+    await t2.load()
+    assert t2.error is not None and t2.error.code == "LOT_NASHI"
+    await assert_balances(db)

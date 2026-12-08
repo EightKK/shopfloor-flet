@@ -20,7 +20,7 @@ python tools/build_web.py                   # build src/ -> dist/  (--base-url /
 python -m http.server -d dist 8000          # serve locally (file:// does not work)
 python -m pytest                            # all tests (~1 min; PGlite runs in a Node child process)
 python -m pytest tests/test_a_flow.py::test_full_flow_1802   # single test
-python tools/check_web.py e2e|shots|safety|narrow --width 960 --height 768|timing|ticker   # headless Chrome checks (needs playwright; e2e ~6 min)
+python tools/check_web.py e2e|shots|safety|narrow --width 960 --height 768|timing|ticker|torikeshi   # headless Chrome checks (needs playwright; e2e ~6 min)
 ```
 
 ## Architecture
