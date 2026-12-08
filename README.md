@@ -42,8 +42,9 @@ Windows では `start.bat`（初回は環境作成とビルドも行う）／`st
 
 - データはブラウザ（オリジン）ごとで、端末間で共有しません。残したいデータは設定画面でエクスポートしてください。
 - 確認したブラウザは Chrome だけです。配信物は約 75 MB で、初回起動に十数秒かかります。
-- 認証、ラベルの実際の印刷、外部システムとの連携、会計の仕訳・請求・消費税はありません。
-- 受払表・原価は開くたびに全期間の取引から計算します（取引が多いと重くなります）。
+- 認証、ラベルの実際の印刷、外部システムとの実際の連携（送るデータは作るが送信は模擬、受信の処理は無い）、会計の仕訳・請求・消費税はありません。
+- 位置づけは基幹システム（ERP）の下の MES です。受注と引当・製造指示の手登録・受払の金額と月次締めは、上位の ERP が無い工場向けの簡易機能です（[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §10）。
+- 受払表・原価は開くたびに最後の月次締めを起点に計算します（締めていない月が続くと重くなります）。
 
 詳細は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §8。本番で使う仕組みにするときの前提（サーバDB・認証と権限・競合制御と採番・ラベルとスキャナ・非機能）は [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md)。
 
@@ -51,7 +52,7 @@ Windows では `start.bat`（初回は環境作成とビルドも行う）／`st
 
 | 文書 | 内容 |
 |---|---|
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 構成、層、DB 契約と値の型、既知の制約、Flet 静的出力の制約 |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 構成、層、DB 契約と値の型、既知の制約、Flet 静的出力の制約、システム境界と連携一覧 |
 | [UI_GUIDELINES.md](docs/UI_GUIDELINES.md) | 画面の作り方・見た目・案内の出し方 |
 | [DEVELOPMENT.md](docs/DEVELOPMENT.md) | ビルド、テスト、画面の確認、生成物の作り直し |
 | [DEPLOY.md](docs/DEPLOY.md) | GitHub Pages・Amazon S3 への配置 |
