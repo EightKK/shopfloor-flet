@@ -384,9 +384,8 @@ class Hoshu:
         f = self.form
         title = C.txt(("新規：" if f["id"] is None else "") + self.meta["jp"], T.FS_H2 - 2, bold=True)
         ctrls = self.form_ctrls()
-        foot: list[ft.Control] = []
-        if self.err:
-            foot.append(C.error_to_panel(self.err))
+        if self.err:   # 入力欄と同じスクロールの先頭に置く（下に置くと低い画面で入力欄が押し縮められて見えた）
+            ctrls = [C.error_to_panel(self.err)] + ctrls
         btns: list[ft.Control] = [C.primary_button("保存", self.hozon, height=T.BTN_H, key="btn_hozon")]
         if f["id"] is not None:
             row2 = [C.outline_button("複製", self.fukusei, expand=1, key="btn_fukusei"),
@@ -402,7 +401,7 @@ class Hoshu:
                 btns.append(C.button("影響を確認（逆展開）", self.eikyou, kind="text", key="btn_eikyou",
                                      icon=ft.Icons.ACCOUNT_TREE_OUTLINED))
         return ft.Container(ft.Column([title, ft.Column(ctrls, spacing=10, scroll=ft.ScrollMode.AUTO, expand=True)]
-                                      + foot + btns, spacing=10),
+                                      + btns, spacing=10),
                             width=FORM_W, padding=16)
 
     def form_ctrls(self) -> list[ft.Control]:
