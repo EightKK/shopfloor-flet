@@ -30,11 +30,14 @@ async def _shime(db, houjin_cd, nengetsu, nichiji):
 
 async def test_seed_genka(db):
     """サンプル：受入はすべて単価を持つ（マスタの値。旧仕様の光沢剤だけ手入力 2650）。賃率はすべての作業区にある。締めは10月まで。"""
-    rows = await db.query("""SELECT u.ukeire_no, u.ukeire_tanka, i.itm_cd FROM T_UKEIRE u JOIN T_LOT l ON l.lot_id = u.lot_id
-                               JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id""")
+    rows = await db.query("""SELECT u.ukeire_no, u.ukeire_tanka, i.itm_cd, l.genpinhyo_no FROM T_UKEIRE u
+                               JOIN T_LOT l ON l.lot_id = u.lot_id JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
+                              ORDER BY u.ukeire_id""")
     assert rows and all(r["ukeire_tanka"] is not None for r in rows)
     by = {r["itm_cd"]: r["ukeire_tanka"] for r in rows}
-    assert by["PL-MAT-12"] == D("2650") and by["PL-MAT-11"] == D("1200") and by["TH-PIN-01"] == D("0.85")
+    lot = {r["genpinhyo_no"]: r["ukeire_tanka"] for r in rows}
+    # 旧仕様の光沢剤：期限切れの 4790455 は手入力 2650、期限間近の 4790456（DESIGN_NOTES 211）はマスタの 2600
+    assert lot["JP1-0004790455"] == D("2650") and lot["JP1-0004790456"] == D("2600") and by["PL-MAT-11"] == D("1200") and by["TH-PIN-01"] == D("0.85")
     assert by["TH-2040"] == D("28.5") and by["FG-7310-A"] == D("820") and by["SEMI-2040"] == D("95")
     nashi = await db.query("""SELECT s.sagyouku_cd FROM M_SAGYOUKU s WHERE NOT EXISTS
                                 (SELECT 1 FROM M_CHINRITSU c WHERE c.sagyouku_id = s.sagyouku_id AND c.kyoten_id = s.kyoten_id)""")

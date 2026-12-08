@@ -1,5 +1,7 @@
 """seed.py（サンプルデータの正本）を Node 上の PGlite で流し、その結果を INSERT 文に書き出して
 src/genpin/schema/seed.sql を作る。ブラウザでは seed.sql を1回の exec_script で流すだけで済む（速い）。
+マスタも履歴も固定の時刻で入れるので、同じ元からは同じ seed.sql になる（決定的）。ブラウザでは流す直前に日付を今日に合わせて
+整数の週だけずらす（schema/seed_zurashi.py。DESIGN_NOTES 208〜）。
 
 使い方: python3 tools/gen_seed_sql.py
 """
@@ -55,29 +57,35 @@ def lit(v) -> str:
     return "'" + str(v).replace("'", "''") + "'"
 
 
+async def render(db) -> str:
+    """空の DB にスキーマと seed.py を流し、seed.sql の中身を返す。マスタも履歴も固定の時刻で入れるので、同じ元からは
+    同じ中身になる（決定的。tests/test_zi_seed_zurashi.py が今の seed.sql と同じことを確かめる）。"""
+    sql = schema_sql()
+    await db.exec_script(sql)
+    await load_seed(db)
+    out = ["-- サンプルデータ。tools/gen_seed_sql.py が src/genpin/schema/seed.py を流した結果から生成。手で直さないこと。",
+           "SET TIME ZONE 'UTC';"]
+    for t in table_order(sql):
+        if t in SKIP:
+            continue
+        pk = t.split("_", 1)[1].lower() + "_id"
+        rows = await db.query(f"SELECT * FROM {t} ORDER BY {pk}")
+        if not rows:
+            continue
+        cols = list(rows[0].keys())
+        out.append(f"-- {t}（{len(rows)}行）")
+        for i in range(0, len(rows), 200):
+            chunk = rows[i:i + 200]
+            vals = ",\n".join("(" + ", ".join(lit(r[c]) for c in cols) + ")" for r in chunk)
+            out.append(f"INSERT INTO {t} ({', '.join(cols)}) VALUES\n{vals};")
+        out.append(f"SELECT setval(pg_get_serial_sequence('{t.lower()}', '{pk}'), (SELECT max({pk}) FROM {t}));")
+    return "\n".join(out) + "\n"
+
+
 async def main():
     db = await NodeBridgeDatabase.start()
     try:
-        sql = schema_sql()
-        await db.exec_script(sql)
-        await load_seed(db)
-        out = ["-- サンプルデータ。tools/gen_seed_sql.py が src/genpin/schema/seed.py を流した結果から生成。手で直さないこと。",
-               "SET TIME ZONE 'UTC';"]
-        for t in table_order(sql):
-            if t in SKIP:
-                continue
-            pk = t.split("_", 1)[1].lower() + "_id"
-            rows = await db.query(f"SELECT * FROM {t} ORDER BY {pk}")
-            if not rows:
-                continue
-            cols = list(rows[0].keys())
-            out.append(f"-- {t}（{len(rows)}行）")
-            for i in range(0, len(rows), 200):
-                chunk = rows[i:i + 200]
-                vals = ",\n".join("(" + ", ".join(lit(r[c]) for c in cols) + ")" for r in chunk)
-                out.append(f"INSERT INTO {t} ({', '.join(cols)}) VALUES\n{vals};")
-            out.append(f"SELECT setval(pg_get_serial_sequence('{t.lower()}', '{pk}'), (SELECT max({pk}) FROM {t}));")
-        OUT.write_text("\n".join(out) + "\n", encoding="utf-8")
+        OUT.write_text(await render(db), encoding="utf-8")
         print(f"wrote {OUT} ({OUT.stat().st_size} bytes)")
     finally:
         await db.close()

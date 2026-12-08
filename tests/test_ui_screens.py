@@ -14,6 +14,7 @@ CASES = [
     ("/zaiko", {}), ("/zaiko", {"view": "1"}), ("/zaiko", {"view": "2"}), ("/zaiko", {"view": "3"}),
     ("/zaiko", {"view": "4"}), ("/zaiko", {"view": "5"}), ("/zaiko", {"view": "5", "uh": "kingaku"}),
     ("/hinshitsu", {}), ("/hinshitsu", {"no": "JP1-0004821771"}), ("/hinshitsu", {"tab": "1"}), ("/hinshitsu", {"tab": "2"}),
+    ("/souchi", {}), ("/souchi", {"kyoten": "JP1", "cd": "CL-120-02"}), ("/souchi", {"kyoten": "JP1", "cd": "PL-300-08"}),
     ("/souko", {}), ("/souko", {"tab": "1"}), ("/souko", {"tab": "2"}),
     ("/idou", {}), ("/idou", {"no": "MV-JP1-261127-0001"}), ("/idou", {"tsumu": "JP1-0004821808"}),
     ("/trace", {}), ("/trace", {"genpinhyo_no": "JP1-0004821780"}),
@@ -31,6 +32,13 @@ CASES = [
     ("/genpinhyo-hakkou", {}), ("/bunkatsu-tougou", {"no": "JP1-0004821810"}),
     ("/juchu", {}), ("/juchu", {"no": "SO-JP1-261126-0002"}), ("/juchu", {"no": "SO-JP1-261126-0001"}),
     ("/juchu", {"tab": "1"}), ("/master-hoshu", {"table": "M_HANBAI_TANKA"}), ("/souko", {"no": "SH-JP1-261126-0002"}),
+    # 製造指示（一覧・詳細・受注から作る）と、指示を選んだ状態の現品票発行
+    ("/seizou-shiji", {}), ("/seizou-shiji", {"no": "MO-JP1-261122-0003"}), ("/seizou-shiji", {"no": "MO-JP1-261126-0001"}),
+    ("/seizou-shiji", {"juchu": "SO-JP1-261126-0003", "gyou": "1"}), ("/genpinhyo-hakkou", {"shiji": "MO-JP1-261122-0005"}),
+    # 引継ぎで指示を選ぶ（引き継げる在庫のある指示・指示を選んだ状態の工程実績入力）とかんばん（一覧・詳細・発行）
+    ("/seizou-shiji", {"no": "MO-JP1-261122-0006"}), ("/koutei-jisseki", {"no": "JP1-0004790911", "shiji": "MO-JP1-261122-0006"}),
+    ("/kanban", {}), ("/kanban", {"no": "1"}), ("/kanban", {"no": "2"}), ("/kanban", {"kyoten": ""}),
+    ("/genpinhyo-hakkou", {"kanban": "1"}),
 ]
 
 
@@ -260,6 +268,120 @@ async def test_smartcraft_sagyou_gamen(db):
             assert "終了する" in _texts(s.root) and "作業中" in _texts(s.root)
     finally:
         T.apply("standard")
+
+
+async def test_smartcraft_sagyou_shiji(db):
+    """SmartCraft風の作業カードに、ロットの製造指示・納期（過ぎていれば橙）・急ぎ・在庫切れを出す（標準の左の情報欄・
+    作業リストと同じ内容）。指示もかんばんの在庫切れも無いロットでは何も足さない。"""
+    from genpin.db.base import set_clock
+    from genpin.services import koutei_jisseki as kj
+    from genpin.ui import theme as T
+    from genpin.ui.app import load_screens
+    from genpin.ui.context import AppContext
+    from genpin.ui.screens import koutei_jisseki as SJ
+    from conftest import jst
+
+    set_clock(jst(27, 12))
+    ctx = AppContext(FakePage())
+    ctx.db = db
+    ctx.screens = load_screens()
+    await ctx.set_user("takahashi", "PL1")
+    rows = (await kj.sagyou_list(db, "JP1"))["chakushu_dekiru"]
+    okure = next(r for r in rows if r["nouki_okure"])
+    kire = next(r for r in rows if r["zaiko_kire"] and not r["seizou_shiji_no"])
+    isogi = next(r for r in rows if r["yuusendo_kbn"] == "HIGH")
+    nashi = next(r for r in rows if not r["seizou_shiji_no"] and not r["zaiko_kire"])
+    try:
+        T.apply("smartcraft")
+        s = SJ.Jisseki(ctx, {})
+        await s.open_lot(okure["genpinhyo_no"])
+        card = _find_key(s.root, "sc_work_card")
+        sj = _find_key(card, "sc_shiji")
+        assert okure["seizou_shiji_no"] in _texts(sj) and f"納期 {okure['nouki_bi']}" in _texts(sj)
+        nouki = next(c for c in _all(sj) if isinstance(c, ft.Text) and c.value == f"納期 {okure['nouki_bi']}")
+        assert nouki.color == T.ORANGE
+        # 1行（作業時間の下）に詰める。良品と不良も1行に並べる（960×768 でカードの下の操作を送らずに見せる）
+        assert isinstance(sj, ft.Row) and sj.wrap
+        assert any(isinstance(c, ft.Row) and {"良品", "不良"} <= set(_texts(c)) for c in _all(card))
+        await s.open_lot(isogi["genpinhyo_no"])
+        assert "急ぎ" in _texts(_find_key(s.root, "sc_shiji"))
+        await s.open_lot(kire["genpinhyo_no"])
+        assert _texts(_find_key(s.root, "sc_shiji")) == ["かんばん", "在庫切れ"]
+        await s.open_lot(nashi["genpinhyo_no"])
+        assert _find_key(s.root, "sc_shiji") is None and _find_key(s.root, "sc_work_card") is not None
+    finally:
+        T.apply("standard")
+
+
+def _all(c):
+    """部品の木のすべての部品。"""
+    yield c
+    for attr in ("content", "controls", "actions", "title"):
+        v = getattr(c, attr, None)
+        for x in (v if isinstance(v, list) else [v]):
+            if isinstance(x, ft.Control):
+                yield from _all(x)
+
+
+def test_close_all_dialogs():
+    """画面を移るときに開いているダイアログを閉じる（スナックバーと閉じたものには触らない。何も無くても例外にしない）。"""
+    from types import SimpleNamespace
+
+    from genpin.ui import components as C
+
+    class Dlg(ft.AlertDialog):
+        def update(self):
+            self.n_update = getattr(self, "n_update", 0) + 1
+
+    a, b, closed = Dlg(open=True), Dlg(open=True), Dlg(open=False)
+    sb = ft.SnackBar(content=ft.Text("通知"), open=True)
+    page = SimpleNamespace(_dialogs=SimpleNamespace(controls=[a, closed, b, sb]))
+    assert C.close_all_dialogs(page) == 2
+    assert (a.open, b.open, sb.open) == (False, False, True) and not hasattr(closed, "n_update")
+    assert C.close_all_dialogs(page) == 0                     # 二重に閉じない
+    assert C.close_all_dialogs(SimpleNamespace()) == 0        # ダイアログの束が無いページ
+    assert C.close_all_dialogs(SimpleNamespace(_dialogs=SimpleNamespace(controls=[]))) == 0
+
+
+def test_close_dialog_skips_snackbar():
+    """close_dialog は、いちばん上の「ダイアログ」を閉じる（後から出た通知のスナックバーは閉じない）。"""
+    from types import SimpleNamespace
+
+    from genpin.ui import components as C
+
+    class Dlg(ft.AlertDialog):
+        def update(self):
+            pass
+
+    lower, upper = Dlg(open=True), Dlg(open=True)
+    sb = ft.SnackBar(content=ft.Text("通知"), open=True)
+    ctx = SimpleNamespace(page=SimpleNamespace(_dialogs=SimpleNamespace(controls=[lower, upper, sb])))
+    C.close_dialog(ctx)
+    assert (lower.open, upper.open, sb.open) == (True, False, True)
+    C.close_dialog(ctx)
+    assert (lower.open, sb.open) == (False, True)
+    C.close_dialog(ctx)                                        # ダイアログが無ければ何もしない（通知は残す）
+    assert sb.open
+    popped = []                                                # ダイアログの束が無いページは Flet の pop_dialog に任せる
+    C.close_dialog(SimpleNamespace(page=SimpleNamespace(pop_dialog=lambda: popped.append(1))))
+    assert popped == [1]
+
+
+def test_footer_order():
+    """フッターの並び：壊す操作（danger・destructive）は左へ離し、強調ボタン（primary）は右端。ほかは渡した順。"""
+    from genpin.ui import components as C
+
+    p = C.primary_button("確定", lambda: None, key="p")
+    a = C.outline_button("変更", lambda: None, key="a")
+    d = C.button("取消", lambda: None, kind="danger", key="d")
+    t = C.button("廃止", lambda: None, kind="text", destructive=True, key="t")
+    b = C.outline_button("打切り", lambda: None, key="b")
+    for layout in ("row", "wrap"):
+        row = C.footer_bar([p, a, d, t, b], layout=layout).content
+        keys = [c.key for c in row.controls if c.key]
+        assert keys == ["d", "t", "a", "b", "p"], (layout, keys)
+        i_gap = 2   # 壊す操作の後に間（row は伸びる余白、wrap は決まった幅）
+        assert row.controls[i_gap].key is None and row.controls[i_gap].content is None
 
 
 def _find_key(c, key):

@@ -95,8 +95,8 @@ async def test_rework_from_kihyou_then_closes_on_return(db):
     assert (n["hinshitsu_joutai_kbn"], n["koutei_joutai_kbn"], n["horyuu_flg"]) == ("PENDING", "WAIT", 0)
     f = await _futekigou(db, NG_NO)
     assert [(x["shochi_kbn"], x["joutai_kbn"]) for x in f] == [("REWORK", "DECIDED")]   # 起票した不適合を使う
-    with pytest.raises(GyoumuError) as e:
-        await hs.shochi_kettei(db, "yamada", NG_NO, "SCRAP")
+    with pytest.raises(GyoumuError) as e:   # 廃棄（リワークをやめる）だけは選べる（DESIGN_NOTES 206）
+        await hs.shochi_kettei(db, "yamada", NG_NO, "CONCESSION")
     assert e.value.code == "FUTEKIGOU_SHOCHI_ZUMI"
     # 戻り先から復帰先まで流すと、不適合は完了になる
     for _ in range(5):

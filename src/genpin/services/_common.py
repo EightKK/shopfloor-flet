@@ -4,7 +4,7 @@ UI からは直接使わない（各サービスモジュールの公開関数�
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from genpin.db.base import D, Database, insert, one, to_local, update, utcnow
@@ -81,14 +81,18 @@ BUZAI_SHIYOU_CHUU_SQL = """SELECT min(bj.koutei_jisseki_no) FROM T_KOUTEI_JISSEK
 
 LOT_SELECT = """
 SELECT l.*, i.itm_cd, i.sub1, i.sub2, i.sub3, i.hinmoku_mei, i.kijun_tani, i.hinmoku_kbn,
+       i.yuukou_nissuu, i.shukka_kensa_flg,
        h.houjin_cd, k.kyoten_cd AS shozai_kyoten_cd, k.kyoten_mei AS shozai_kyoten_mei, k.kyoten_kbn AS shozai_kyoten_kbn,
+       k.timezone AS shozai_timezone,
        hb.hokan_basho_cd AS shozai_hokan_basho_cd, hb.hokan_basho_mei AS shozai_hokan_basho_mei,
+       ss.seizou_shiji_no, ss.nouki_bi AS seizou_nouki_bi, ss.yuusendo_kbn AS seizou_yuusendo_kbn,
        """ + "(" + BUZAI_SHIYOU_CHUU_SQL + ") AS buzai_shiyou_jisseki_no" + """
   FROM T_LOT l
   JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id
   JOIN M_HOUJIN h ON h.houjin_id = l.shoyuu_houjin_id
   JOIN M_KYOTEN k ON k.kyoten_id = l.shozai_kyoten_id
   LEFT JOIN M_HOKAN_BASHO hb ON hb.hokan_basho_id = l.shozai_hokan_basho_id
+  LEFT JOIN T_SEIZOU_SHIJI ss ON ss.seizou_shiji_id = l.seizou_shiji_id
  WHERE l.sakujo_flg = 0
 """
 
@@ -129,7 +133,78 @@ def lot_summary(lot: dict) -> dict:
         "butsuri_joutai_kbn": lot["butsuri_joutai_kbn"], "hinshitsu_joutai_kbn": lot["hinshitsu_joutai_kbn"],
         "horyuu_flg": lot["horyuu_flg"], "koutei_joutai_kbn": lot.get("koutei_joutai_kbn"),
         "shozai_kyoten_cd": lot.get("shozai_kyoten_cd"), "shozai_kyoten_mei": lot.get("shozai_kyoten_mei"),
+        "seizou_bi": lot.get("seizou_bi"), "shiyou_kigen_bi": lot.get("shiyou_kigen_bi"),
     }
+
+
+# ---------------------------------------------------------------------------
+# 製造日・使用期限・出荷前検査（DESIGN_NOTES 169〜）
+# ---------------------------------------------------------------------------
+# 先入れ先出しの並び：使用期限の早い順（期限なしは最後）→ 製造日の古い順 → 現品票番号（DESIGN_NOTES 171）
+FIFO_ORDER = "l.shiyou_kigen_bi NULLS LAST, l.seizou_bi, l.genpinhyo_no"
+
+# 出荷前検査が済んだ品質状態（DESIGN_NOTES 175）
+KENSA_SUMI = ("PASS", "COND")
+
+
+def kyoten_kyou(tz: str | None, now: datetime | None = None) -> str:
+    """拠点の今日（拠点のタイムゾーンの暦日 'YYYY-MM-DD'）。"""
+    return to_local(now or utcnow(), tz).date().isoformat()
+
+
+def hizuke_ni(v) -> str | None:
+    """日付の入力（'YYYY-MM-DD'・'YYYY/MM/DD'。空・None は None）を 'YYYY-MM-DD' にする。例外: SEIZOU_HIZUKE_FUSEI"""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return None
+    t = str(v).strip().replace("/", "-")[:10]
+    try:
+        return date.fromisoformat(t).isoformat()
+    except ValueError as ex:
+        raise GyoumuError("SEIZOU_HIZUKE_FUSEI", hizuke=v) from ex
+
+
+def kigen_keisan(seizou_bi: str, yuukou_nissuu) -> str | None:
+    """使用期限＝製造日＋有効日数（有効日数が None なら None＝期限なし）。"""
+    if yuukou_nissuu is None:
+        return None
+    return (date.fromisoformat(str(seizou_bi)[:10]) + timedelta(days=int(yuukou_nissuu))).isoformat()
+
+
+def kigen_gire(lot: dict, kyou: str | None = None) -> GyoumuError | None:
+    """ロットの使用期限が切れていれば KIGEN_GIRE を返す（無ければ None）。判定は「拠点の今日 > 使用期限」（期限当日は使える）。
+    lot は LOT_SELECT の行（shiyou_kigen_bi・shozai_timezone）。kyou を省くと所在拠点の今日。"""
+    k = lot.get("shiyou_kigen_bi")
+    if not k:
+        return None
+    kyou = kyou or kyoten_kyou(lot.get("shozai_timezone"))
+    if kyou > str(k)[:10]:
+        return GyoumuError("KIGEN_GIRE", genpinhyo_no=lot["genpinhyo_no"], kigen=str(k)[:10])
+    return None
+
+
+def kigen_joutai(kigen: str | None, kyou: str, majika_nissuu: int = 30) -> str | None:
+    """期限の状態：'GIRE'（切れ）・'MAJIKA'（majika_nissuu 日以内に切れる）・None。画面のバッジ用。"""
+    if not kigen:
+        return None
+    k = str(kigen)[:10]
+    if kyou > k:
+        return "GIRE"
+    if (date.fromisoformat(k) - date.fromisoformat(kyou)).days <= majika_nissuu:
+        return "MAJIKA"
+    return None
+
+
+def shukka_kensa_mi(lot: dict) -> bool:
+    """出荷前検査が要る品目（SHUKKA_KENSA_FLG＝1）で、品質状態が合格・条件付きでないロットか。"""
+    return bool(lot.get("shukka_kensa_flg")) and lot.get("hinshitsu_joutai_kbn") not in KENSA_SUMI
+
+
+def seizou_kigen_matome(lots: list[dict]) -> tuple[str, str | None]:
+    """複数のロットをまとめるとき（統合など）の製造日と使用期限：製造日は最も古いもの、期限は最も早いもの
+    （期限なしは「期限なし」として、期限ありが1つでもあればその最早。DESIGN_NOTES 170）。"""
+    seizou = min(str(x["seizou_bi"])[:10] for x in lots)
+    kigens = [str(x["shiyou_kigen_bi"])[:10] for x in lots if x.get("shiyou_kigen_bi")]
+    return seizou, (min(kigens) if kigens else None)
 
 
 # ---------------------------------------------------------------------------
@@ -365,12 +440,17 @@ async def saiban_genpinhyo(db: Database, user: str, shori: str, kyoten_id: int, 
 
 
 async def next_doc_no(db: Database, table: str, column: str, kind: str, kyoten: dict, now: datetime | None = None) -> str:
-    """伝票番号 {種別}-{拠点コード}-{拠点の現地日付 YYMMDD}-{連番4桁}（例 WR-JP1-261127-0024）。"""
+    """伝票番号 {種別}-{拠点コード}-{拠点の現地日付 YYMMDD}-{連番4桁}（例 WR-JP1-261127-0024）。
+    連番は接頭部に続く部分が数字だけの既存番号の数値としての最大値＋1（文字列の最大値では 9999 の次が重複する）。
+    9999 を超えたら桁が増える（…-10000）。"""
     now = now or utcnow()
     ymd = to_local(now, kyoten.get("timezone")).strftime("%y%m%d")
     prefix = f"{kind}-{kyoten['kyoten_cd']}-{ymd}-"
-    r = await one(db, f"SELECT max({column}) AS m FROM {table} WHERE {column} LIKE $1", [prefix + "%"])
-    seq = int(r["m"][len(prefix):]) + 1 if r and r["m"] else 1
+    # 接頭部に続く部分が数字だけの行だけを数値にして最大を取る（CASE で守るので数値にできない行は評価されない）
+    r = await one(db, f"""SELECT max(CASE WHEN substr({column}, $2::int) ~ '^[0-9]{{1,15}}$'
+                                     THEN substr({column}, $2::int)::bigint END) AS m
+                            FROM {table} WHERE {column} LIKE $1""", [prefix + "%", len(prefix) + 1])
+    seq = int(r["m"]) + 1 if r and r["m"] is not None else 1
     return f"{prefix}{seq:04d}"
 
 
@@ -400,18 +480,35 @@ async def hold_basho_id(db: Database, kyoten_id: int) -> int | None:
     return r["hokan_basho_id"] if r else None
 
 
+# create_lot の使用期限の既定（製造日＋品目の有効日数で決める）
+KIGEN_JIDOU = object()
+
+
+def hikitsugi(lot: dict) -> dict:
+    """元のロットの製造日・使用期限を引き継ぐときの create_lot の引数（分割・不良の切り出し・法人間の受入。DESIGN_NOTES 170）。"""
+    return {"seizou_bi": lot["seizou_bi"], "shiyou_kigen_bi": lot.get("shiyou_kigen_bi")}
+
+
 async def create_lot(db: Database, user: str, shori: str, *, houjin_id: int, hinmoku_id: int, suuryou, tani: str,
                      kyoten: dict, hakkou_kbn: str, butsuri: str = "WIP", hinshitsu: str = "PENDING",
                      seihin_bop_id: int | None = None, usage_id: int | None = None, step_id: int | None = None,
                      koutei_joutai: str | None = None, basho_id: int | None = None, gaibu_shiji_no: str | None = None,
                      shiiresaki_lot_no: str | None = None, youto: str = "NORMAL", genpinhyo_no: str | None = None,
                      modorisaki_step_id: int | None = None, fukkisaki_step_id: int | None = None,
+                     seizou_shiji_id: int | None = None, seizou_bi: str | None = None, shiyou_kigen_bi=KIGEN_JIDOU,
                      now: datetime | None = None) -> dict:
     """新しいロット（現品票）を作り、現品票発行履歴を追記する。受払は呼び出し側で追記する。
+    seizou_shiji_id＝製造指示（発行で付け、完了の産出・不良・分割・統合・引継ぎで元のロットから受け継ぐ。DESIGN_NOTES 162）
+    seizou_bi＝製造日（省略時は拠点の今日）、shiyou_kigen_bi＝使用期限（省略時は 製造日＋品目の有効日数。None＝期限なし。
+    引き継ぐときは元のロットの値をそのまま渡す。DESIGN_NOTES 169・170）
 
     戻り値: T_LOT の行（get_lot の形）に 'genpinhyo_hakkou_rireki_id' を足した dict
     """
     now = now or utcnow()
+    seizou_bi = str(seizou_bi)[:10] if seizou_bi else kyoten_kyou(kyoten.get("timezone"), now)
+    if shiyou_kigen_bi is KIGEN_JIDOU:
+        i = await one(db, "SELECT yuukou_nissuu FROM M_HINMOKU WHERE hinmoku_id = $1", [hinmoku_id])
+        shiyou_kigen_bi = kigen_keisan(seizou_bi, i["yuukou_nissuu"] if i else None)
     no, hani_id = await saiban_genpinhyo(db, user, shori, kyoten["kyoten_id"], kyoten["kyoten_cd"], genpinhyo_no)
     lot_id = await insert(db, "T_LOT", {
         "genpinhyo_no": no, "shoyuu_houjin_id": houjin_id, "lot_no": no, "hinmoku_id": hinmoku_id,
@@ -420,7 +517,8 @@ async def create_lot(db: Database, user: str, shori: str, *, houjin_id: int, hin
         "genzai_koutei_group_step_id": step_id, "koutei_joutai_kbn": koutei_joutai,
         "modorisaki_koutei_group_step_id": modorisaki_step_id, "fukkisaki_koutei_group_step_id": fukkisaki_step_id,
         "shozai_kyoten_id": kyoten["kyoten_id"], "shozai_hokan_basho_id": basho_id, "shiiresaki_lot_no": shiiresaki_lot_no,
-        "gaibu_shiji_no": gaibu_shiji_no, "youto_kbn": youto}, user, shori)
+        "gaibu_shiji_no": gaibu_shiji_no, "youto_kbn": youto, "seizou_shiji_id": seizou_shiji_id,
+        "seizou_bi": seizou_bi, "shiyou_kigen_bi": shiyou_kigen_bi}, user, shori)
     rid = await insert(db, "T_GENPINHYO_HAKKOU_RIREKI", {
         "houjin_id": houjin_id, "lot_id": lot_id, "genpinhyo_no": no, "hakkou_kbn": hakkou_kbn,
         "saiban_hani_id": hani_id, "kyoten_id": kyoten["kyoten_id"], "hakkou_nichiji": now}, user, shori)

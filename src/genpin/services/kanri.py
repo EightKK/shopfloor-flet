@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import calendar as _cal
 import json
+import re
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -103,11 +104,14 @@ async def calendar_tsuki_sakusei(db: Database, user: str, kyoten_cd: str, nen: i
 # ---------------------------------------------------------------------------
 async def renkei_sakusei(db: Database, user: str) -> dict:
     """送るデータを取引から作り、送信キュー（T_RENKEI_SOUSHIN、送信待ち）に入れる。作ったことのあるものは作らない
-    （メッセージIDで判定）。
+    （メッセージIDで判定。会計だけは下の訂正版の決まりに従う）。
       販売管理 SAL-<出荷番号>：顧客への出荷（出荷済）とロット・数量。受注から出荷準備した出荷は、明細に受注番号・行番号・
                販売単価・金額（数量×単価を法人の機能通貨の桁で丸めたもの。単価が無ければ空）と通貨を足す（受注なしの出荷は今どおり）
       購買     PUR-<受入番号>：仕入先からの受入
-      会計     ACC-<拠点>-<日付>：拠点・日ごとの受払の集計と工数。日は拠点のタイムゾーンの暦日で、拠点の前日までの日
+      会計     ACC-<拠点>-<日付>：拠点・日ごとの受払の集計と工数。日は拠点のタイムゾーンの暦日で、拠点の前日までの日。
+               過去日付の受払の登録などでその日の集計が変わったときは、その日の最後のメッセージと内容（teisei・moto_message_id
+               を除く）を比べ、違えば訂正版 ACC-<拠点>-<日付>-R2、-R3…（差分でなくその日の全量。teisei＝版の番号、
+               moto_message_id＝初回のID を足す）を作る。内容が同じなら作らない（DESIGN_NOTES 155）
     戻り値: {'sakusei': {宛先: 件数}}
     """
     out = {k: 0 for k in ATESAKI}
@@ -191,14 +195,32 @@ async def renkei_sakusei(db: Database, user: str) -> dict:
                                     GROUP BY j.koutei_jisseki_id, j.jisshi_kyoten_id, j.kanryou_nichiji"""):
             key = (kyoten[j["jisshi_kyoten_id"]]["kyoten_cd"], hi_of(j["jisshi_kyoten_id"], j["kanryou_nichiji"]))
             fun[key] = fun.get(key, Decimal(0)) + D(j["fun"])
-        for (kyoten_cd, hi), a in sorted(acc.items()):
-            mid = f"ACC-{kyoten_cd}-{hi.strftime('%Y%m%d')}"
-            if mid in have:
+        # 日ごとの最後のメッセージ（版の番号がいちばん大きいもの）。論理削除は have と同じく見ない
+        saigo: dict[str, tuple[int, dict]] = {}
+        for r in await db.query("""SELECT message_id, naiyou FROM T_RENKEI_SOUSHIN
+                                    WHERE atesaki_shubetsu = 'ACCOUNTING' AND sakujo_flg = 0 ORDER BY renkei_soushin_id"""):
+            m = re.fullmatch(r"(ACC-.+-\d{8})(?:-R(\d+))?", r["message_id"])
+            if not m:
                 continue
-            await put(min(a["houjin"])[2], mid, "ACCOUNTING",
-                      {"kyoten": kyoten_cd, "hi": hi.isoformat(), "kousuu_fun": str(norm(fun.get((kyoten_cd, hi), 0))),
-                       "ukeharai": [{"kbn": kbn, "hinmoku": itm, "suuryou": str(norm(q))}
-                                    for (kbn, itm), q in sorted(a["ukeharai"].items())]})
+            han = int(m.group(2) or 1)
+            if m.group(1) not in saigo or han >= saigo[m.group(1)][0]:
+                nai = r["naiyou"]
+                saigo[m.group(1)] = (han, json.loads(nai) if isinstance(nai, str) else nai)
+        for (kyoten_cd, hi), a in sorted(acc.items()):
+            moto = f"ACC-{kyoten_cd}-{hi.strftime('%Y%m%d')}"
+            naiyou = {"kyoten": kyoten_cd, "hi": hi.isoformat(), "kousuu_fun": str(norm(fun.get((kyoten_cd, hi), 0))),
+                      "ukeharai": [{"kbn": kbn, "hinmoku": itm, "suuryou": str(norm(q))}
+                                   for (kbn, itm), q in sorted(a["ukeharai"].items())]}
+            mid = moto
+            if moto in saigo:
+                han, mae = saigo[moto]
+                mae = {k: v for k, v in mae.items() if k not in ("teisei", "moto_message_id")}
+                if mae == json.loads(json.dumps(naiyou, ensure_ascii=False, default=str)):
+                    continue
+                han += 1
+                mid = f"{moto}-R{han}"
+                naiyou = {**naiyou, "teisei": han, "moto_message_id": moto}
+            await put(min(a["houjin"])[2], mid, "ACCOUNTING", naiyou)
     return {"sakusei": out}
 
 
@@ -268,7 +290,12 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
       いない保留）／STOCK_DIFF 棚卸差異（最後に確定した棚卸の差異）／INTEG_ERROR 連携エラー（送信の失敗）／
       NOUKI_OKURE 納期遅れ（納期を過ぎて残数のある受注の行）／HIKIATE_FUSOKU 引当不足（条件 {"nissuu": N}：納期まで N 日以内
       〈過ぎたものも〉で引当待ちのある行。既定 3）／HIKIATE_KAIJO 引当の自動解除（自動で外れた引当があり、まだ引当待ちのある行）。
-      受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定
+      受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定／SEIZOU_OKURE 製造指示の遅れ（未完了の製造指示のうち、
+      納期遅れ・遅れ見込み・着手遅れのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166・189）／
+      KIGEN_GIRE 使用期限切れ（期限を過ぎて数量の残るロット）／KIGEN_MAJIKA 使用期限間近（条件 {"nissuu": N}：N 日以内に
+      期限が来るロット。既定 30。どちらも zaiko.kigen_ichiran と同じ判定。DESIGN_NOTES 174）／
+      SOUCHI_TEISHI 装置の長い停止（条件 {"jikan": N}：停止〈保全中は除く〉が N 時間を超えて続いている装置。既定 2。DESIGN_NOTES 183）／
+      KANBAN_KIRE かんばんの在庫切れ（在庫の枚数が 0 のかんばん。kanban.ichiran と同じ数え方。DESIGN_NOTES 194）
     戻り値: [{'alert_rule_cd','taishou_kbn','taishou_mei','tsuuchisaki','houjin_cd','kensuu','items': [文字列]}]
     """
     from . import zaiko
@@ -314,10 +341,36 @@ async def alert_hantei(db: Database, houjin_cd: str | None = None) -> list[dict]
             code = {"NOUKI_OKURE": "JUCHU_NOUKI_OKURE", "HIKIATE_FUSOKU": "JUCHU_HIKIATE_FUSOKU",
                     "HIKIATE_KAIJO": "JUCHU_JIDOU_KAIJO"}[kbn]
             for j in await juchu.juchu_ichiran(db, houjin_cd=r["houjin_cd"], joutai_kbn="OPEN", keikoku_nomi=True,
-                                               fusoku_nissuu=int(jouken.get("nissuu", juchu.FUSOKU_NISSUU)), limit=1000):
+                                               fusoku_nissuu=int(jouken.get("nissuu", juchu.FUSOKU_NISSUU)), limit=None):
                 for e in j["keikoku"]:
                     if e["code"] == code:
                         items.append(f"{j['juchu_no']}-{e['detail']['gyou_no']}　{j['saki_mei']}　{e['message']}")
+        elif kbn == "SEIZOU_OKURE":
+            from . import seizou_shiji
+            mei = {"SEIZOU_NOUKI_OKURE": "納期遅れ", "SEIZOU_OKURE_MIKOMI": "遅れ見込み", "SEIZOU_HAKKOU_OKURE": "着手遅れ"}
+            for x in await seizou_shiji.ichiran(db, houjin_cd=r["houjin_cd"], joutai_kbn="OPEN", keikoku_nomi=True, limit=None):
+                hin = f"{x['itm_cd']} {x['sub1']}" if x["sub1"] else x["itm_cd"]
+                items.append(f"{x['seizou_shiji_no']}　{hin}　納期 {x['nouki_bi']}　"
+                             + "・".join(dict.fromkeys(mei.get(e["code"], e["code"]) for e in x["keikoku"])))
+        elif kbn in ("KIGEN_GIRE", "KIGEN_MAJIKA"):
+            n = int(jouken.get("nissuu", 30)) if kbn == "KIGEN_MAJIKA" else None
+            for x in await zaiko.kigen_ichiran(db, houjin_cd=r["houjin_cd"], nissuu=n):
+                hin = f"{x['itm_cd']} {x['sub1']}" if x["sub1"] else x["itm_cd"]
+                nokori = f"{-x['nokori_nissuu']}日超過" if x["nokori_nissuu"] < 0 else f"あと{x['nokori_nissuu']}日"
+                items.append(f"{x['genpinhyo_no']}　{hin}　{x['kyoten_cd']}　期限 {x['shiyou_kigen_bi']}（{nokori}）")
+        elif kbn == "SOUCHI_TEISHI":
+            from . import souchi
+            for x in await souchi.teishi_nagai(db, r["houjin_cd"], jouken.get("jikan", 2)):
+                riyuu = label("TEISHI_RIYUU_KBN", x["teishi_riyuu_kbn"]) if x["teishi_riyuu_kbn"] else "理由なし"
+                items.append(f"{x['kyoten_cd']} {x['souchi_cd']}　{x['souchi_mei'] or ''}　{riyuu}"
+                             f"　{x['keika_fun'] // 60}時間{x['keika_fun'] % 60}分停止")
+        elif kbn == "KANBAN_KIRE":
+            from . import kanban
+            for x in await kanban.ichiran(db, houjin_cd=r["houjin_cd"]):
+                if x["zaiko_kire"]:
+                    hin = f"{x['itm_cd']} {x['sub1']}" if x["sub1"] else x["itm_cd"]
+                    items.append(f"{hin}　{x['kyoten_cd']}　仕掛 {x['shikakari_maisuu']}／枚数 {x['maisuu']}　"
+                                 f"補充待ち {x['hojuu_machi']}")
         elif kbn == "INTEG_ERROR":
             for m in await db.query("SELECT message_id, saisou_kaisuu FROM T_RENKEI_SOUSHIN WHERE joutai_kbn = 'FAILED' "
                                     "AND houjin_id = $1 AND sakujo_flg = 0 ORDER BY message_id", [r["houjin_id"]]):

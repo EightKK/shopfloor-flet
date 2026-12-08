@@ -3,6 +3,9 @@
 - `await ensure_schema(db)` … スキーマ未適用なら schema.sql とサンプルデータを流す（起動時に呼ぶ）。戻り値 True＝今回適用した
 - `await reset_all(db)`     … public スキーマを消して作り直し、schema.sql とサンプルデータを流し直す（「初期化」）
 - `await apply_schema(db, with_seed=True)` … 空の DB にスキーマ（と任意でサンプルデータ）を流す
+  3つとも kyou（今日の日付）を渡すと、seed.sql の日付を今日に合わせて整数の週だけずらしてから流す（schema/seed_zurashi.py。
+  DESIGN_NOTES 208〜）。既定（None）はずらさない＝2026年11月のまま（テスト・seed.sql の生成）。アプリの起動と設定の初期化は今日を渡す
+- `await zurashi_shuusuu(db)` … サンプルを何週ずらして入れたか（マスタの登録日時から読む。分からなければ None）
 - `await upgrade(db)`       … 前の版のスキーマで作られた DB（ブラウザに残っているもの・前の版でエクスポートしたファイル）に、
                               後から足した列・表を足す（起動時とインポートの後に呼ぶ）。足したものの名前の list を返す
 - `await ensure_kansa(db)`  … 監査ログのトリガー（全表の登録・変更・論理削除を T_KANSA_LOG に記録）を付ける。
@@ -11,6 +14,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from pathlib import Path
 
 from .base import Database
@@ -45,20 +49,40 @@ def seed_sql() -> str | None:
         return p.read_text(encoding="utf-8") if p.exists() else None
 
 
-async def apply_schema(db: Database, with_seed: bool = True, use_seed_sql: bool = True) -> None:
-    """空の DB にスキーマを流し、with_seed ならサンプルデータも入れる。
+async def apply_schema(db: Database, with_seed: bool = True, use_seed_sql: bool = True, kyou: date | None = None) -> int:
+    """空の DB にスキーマを流し、with_seed ならサンプルデータも入れる。ずらした週数を返す（ずらさなければ 0）。
 
     use_seed_sql=True なら seed.sql（速い）を流し、無ければ seed.py（サービス関数で履歴を作る）を使う。
+    kyou を渡すと seed.sql の日付を「kyou − 基準日」の整数の週だけ後ろへずらす（seed.py で作るときはずらさない）。
     """
     await db.exec_script(schema_sql())
+    shuu = 0
     if with_seed:
         s = seed_sql() if use_seed_sql else None
         if s:
-            await db.exec_script(s)
+            from genpin.schema import seed_zurashi
+            shuu = seed_zurashi.shuusuu(kyou)
+            await db.exec_script(seed_zurashi.zurashi_sql(s, shuu))
         else:
             from genpin.schema.seed import load_seed
             await load_seed(db)
     await ensure_kansa(db)
+    return shuu
+
+
+async def zurashi_shuusuu(db: Database) -> int | None:
+    """サンプルデータを何週ずらして入れたか。マスタの登録日時は seed.MASTER_NICHIJI に固定してあり、一緒にずれるので、
+    法人A の登録日時との差から求める（DB の表を増やさずに控える）。サンプルでない・前の版の DB など、分からなければ None。"""
+    from genpin.db.base import parse_ts
+    from genpin.schema.seed import MASTER_NICHIJI
+    r = await db.query("SELECT touroku_nichiji FROM M_HOUJIN WHERE houjin_cd = 'A' AND tourokusha = 'SEED' "
+                       "ORDER BY houjin_id LIMIT 1")
+    if not r:
+        return None
+    sa = parse_ts(r[0]["touroku_nichiji"]) - MASTER_NICHIJI
+    if sa.total_seconds() < 0 or sa.total_seconds() % (7 * 86400):
+        return None
+    return int(sa.total_seconds() // (7 * 86400))
 
 
 # 監査ログ（DESIGN_NOTES 63）。誰が＝登録者・更新者（利用者コード）から M_USER を引く。何を＝表・主キー・変わった列（変更前後）。
@@ -133,6 +157,75 @@ async def _seed_juchu(db: Database) -> None:
     await seed_juchu_master(db)
 
 
+async def _seed_seizou_shiji(db: Database) -> None:
+    """製造指示の表を足した DB に、機能「製造指示」の権限（班長・営業・作業者のロールがあれば）と製造指示のアラート条件を
+    入れる。製造指示そのものは入れない（前の版の仕掛を指示に紐づけない）。"""
+    from genpin.schema.seed import seed_seizou_shiji_master
+    await seed_seizou_shiji_master(db)
+
+
+async def _seed_kigen(db: Database) -> None:
+    """使用期限の変更履歴の表を足した DB に、使用期限のアラート条件（法人A があれば）を入れる。品目の有効日数・出荷前検査は
+    入れない（前の版の品目は期限なし・出荷前検査なしのまま。DESIGN_NOTES 169・175）。"""
+    from genpin.schema.seed import seed_kigen_master
+    await seed_kigen_master(db)
+
+
+async def _souchi_ikou(db: Database) -> None:
+    """装置状態履歴の表を足した DB に、装置ごとに今の稼働状態の最初の行（開始＝移行した時刻、理由なし）を作り、設備の権限と
+    装置の長い停止のアラート条件（ロール・法人A があれば）を入れる（DESIGN_NOTES 185）。"""
+    from genpin.db.base import utcnow
+    from genpin.schema.seed import seed_souchi_master
+    from genpin.services import souchi
+    now = utcnow()
+    for r in await db.query("SELECT souchi_id FROM M_SOUCHI WHERE sakujo_flg = 0 ORDER BY souchi_id"):
+        await souchi.hajime(db, "SYSTEM", "MIGRATE.SOUCHI", r["souchi_id"], now)
+    await seed_souchi_master(db)
+
+
+def _tz_hours_sql(col: str) -> str:
+    """拠点のタイムゾーン（M_KYOTEN.TIMEZONE）を時間の差にする SQL の式（db.base._TZ_OFFSETS と同じ固定の差。無いものは 0＝UTC）。"""
+    from .base import _TZ_OFFSETS
+    return "CASE " + col + " " + " ".join(f"WHEN '{k}' THEN {v}" for k, v in _TZ_OFFSETS.items()) + " ELSE 0 END"
+
+
+# ロットの製造日・使用期限（DESIGN_NOTES 169〜）。前の版のロットの製造日は、最初の現品票発行の拠点（無ければ所在拠点）の
+# 暦日での登録日時。使用期限は入れない（期限なし。DESIGN_NOTES 177）
+LOT_SEIZOU_BI_SQL = f"""
+ALTER TABLE T_LOT ADD COLUMN SEIZOU_BI DATE;
+ALTER TABLE T_LOT ADD COLUMN SHIYOU_KIGEN_BI DATE;
+UPDATE T_LOT l SET SEIZOU_BI = (l.TOUROKU_NICHIJI + make_interval(hours => {_tz_hours_sql("k.TIMEZONE")}))::date
+  FROM M_KYOTEN k
+ WHERE k.KYOTEN_ID = COALESCE((SELECT r.KYOTEN_ID FROM T_GENPINHYO_HAKKOU_RIREKI r WHERE r.LOT_ID = l.LOT_ID
+                                ORDER BY r.HAKKOU_NICHIJI, r.GENPINHYO_HAKKOU_RIREKI_ID LIMIT 1), l.SHOZAI_KYOTEN_ID);
+UPDATE T_LOT SET SEIZOU_BI = TOUROKU_NICHIJI::date WHERE SEIZOU_BI IS NULL;
+ALTER TABLE T_LOT ALTER COLUMN SEIZOU_BI SET NOT NULL;
+"""
+async def _juutou_ikou(db: Database) -> None:
+    """製造指示充当の表を足した DB に、今の紐づけから発行の充当を作り、引継ぎで受け継いだ指示を外す（DESIGN_NOTES 187）。"""
+    from genpin.services.seizou_shiji import juutou_ikou
+    await juutou_ikou(db)
+
+
+async def _seed_kanban(db: Database) -> None:
+    """かんばんの表を足した DB に、機能「かんばん」の権限（班長・作業者のロールがあれば）とアラート条件を入れる。"""
+    from genpin.schema.seed import seed_kanban_master
+    await seed_kanban_master(db)
+
+
+def _shinchoku_mei() -> str:
+    """製造指示の進み具合（SEIZOU_SHINCHOKU）の表示名を codes.py に合わせる SQL（DESIGN_NOTES 189）。"""
+    from genpin.schema.codes import CODES
+
+    def q(x: str) -> str:
+        return "'" + x.replace("'", "''") + "'"
+    return "".join(f"UPDATE M_CODE SET HYOUJI_MEI_JA = {q(ja)}, HYOUJI_MEI_EN = {q(en)} WHERE CODE_SHUBETSU = 'SEIZOU_SHINCHOKU' "
+                   f"AND CODE = {q(c)} AND SAKUJO_FLG = 0;\n" for c, ja, en in CODES["SEIZOU_SHINCHOKU"])
+
+
+_SHINCHOKU_MEI = _shinchoku_mei()
+
+
 async def _shime_lot(db: Database) -> None:
     """月次締めロットの表を足した DB に、締めてある月ごとの起点（ロットの状態）を作る（DESIGN_NOTES 147）。"""
     from genpin.services.genka_keisan import shime_lot_saisakusei
@@ -161,6 +254,31 @@ def check_sql(table: str, column: str) -> str:
     if not c:
         raise ValueError(f"schema.sql に {table}.{column} の CHECK がありません")
     return f"ALTER TABLE {table} DROP CONSTRAINT {c.group(1)};\nALTER TABLE {table} ADD {c.group(0)};\n"
+
+
+def column_ddl(table: str, column: str) -> str:
+    """schema.sql にある表に後から足した列の SQL（ADD COLUMN と、その列の外部キー・検索用インデックス。定義は schema.sql のもの）。"""
+    sql = schema_sql()
+    m = re.search(rf"^CREATE TABLE {table} \(.*?\n\);", sql, re.S | re.M)
+    c = re.search(rf"^  {column} ([^\n]*?),?$", m.group(0), re.M) if m else None
+    if not c:
+        raise ValueError(f"schema.sql に {table}.{column} がありません")
+    out = [f"ALTER TABLE {table} ADD COLUMN {column} {c.group(1)};"]
+    out += [ln for ln in sql.splitlines()
+            if re.match(rf"^ALTER TABLE {table} ADD CONSTRAINT FK_{table}_{column} ", ln)
+            or re.match(rf"^CREATE INDEX IX_{table}_{column} ON ", ln)]
+    return "\n".join(out) + "\n"
+
+
+def table_checks_sql(table: str) -> str:
+    """schema.sql にある表の CHECK 制約をすべて作り直す SQL（同じ名前のものは消してから足す。定義は schema.sql のもの）。
+    フラグの列を足すと CHECK の番号がずれる（SAKUJO_FLG の CHECK の番号が1つ後ろになる）ので、表の CHECK をそろえ直すのに使う。"""
+    m = re.search(rf"^CREATE TABLE {table} \(.*?\n\);", schema_sql(), re.S | re.M)
+    if not m:
+        raise ValueError(f"schema.sql に {table} がありません")
+    cks = [c for c in (re.match(r"^  CONSTRAINT (\w+) (CHECK .*?),?$", ln) for ln in m.group(0).splitlines()) if c]
+    return "".join(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {c.group(1)};\n" for c in cks) + \
+        "".join(f"ALTER TABLE {table} ADD CONSTRAINT {c.group(1)} {c.group(2)};\n" for c in cks)
 
 
 def schema_ddl(*tables: str) -> str:
@@ -250,6 +368,37 @@ ALTER TABLE T_UKEIRE ADD CONSTRAINT CK_T_UKEIRE_3 CHECK (UKEIRE_TANKA IS NULL OR
                 "JUCHU_SHINCHOKU"), _seed_juchu),
     # 月次締めロット（締めの起点のロットの状態。DESIGN_NOTES 143〜）。締めてある月の分は作り直す
     ("t_getsuji_shime_lot", "getsuji_shime_lot_id", schema_ddl("T_GETSUJI_SHIME_LOT"), _shime_lot),
+    # 製造指示とロットの製造指示（DESIGN_NOTES 161〜）。権限・アラート条件のサンプルを入れる（受注の移行の後：ロール「営業」を使う）
+    ("t_seizou_shiji", "seizou_shiji_id", schema_ddl("T_SEIZOU_SHIJI")
+     + code_sql("T_SEIZOU_SHIJI.JOUTAI_KBN", "YUUSENDO_KBN", "SEIZOU_SHINCHOKU"), _seed_seizou_shiji),
+    ("t_lot", "seizou_shiji_id", column_ddl("T_LOT", "SEIZOU_SHIJI_ID")),
+    # 品目の有効日数・出荷前検査（DESIGN_NOTES 169・175）。フラグの CHECK が増えて番号がずれるので表の CHECK を作り直す
+    ("m_hinmoku", "shukka_kensa_flg", column_ddl("M_HINMOKU", "YUUKOU_NISSUU") + column_ddl("M_HINMOKU", "SHUKKA_KENSA_FLG")
+     + table_checks_sql("M_HINMOKU")),
+    # ロットの製造日・使用期限（DESIGN_NOTES 169〜）と使用期限の変更履歴（DESIGN_NOTES 173）
+    ("t_lot", "seizou_bi", LOT_SEIZOU_BI_SQL),
+    ("t_lot_kigen_rireki", "lot_kigen_rireki_id", schema_ddl("T_LOT_KIGEN_RIREKI"), _seed_kigen),
+    # 装置状態履歴（DESIGN_NOTES 178〜）。今の状態の最初の行（開始＝移行の時刻）、設備の権限、アラート条件を入れる
+    ("t_souchi_joutai_rireki", "souchi_joutai_rireki_id", schema_ddl("T_SOUCHI_JOUTAI_RIREKI") + code_sql("TEISHI_RIYUU_KBN"),
+     _souchi_ikou),
+    # 引継ぎで指示から外れる・製造指示充当（DESIGN_NOTES 186・187）。充当は今の紐づけから作り、前の版で引継ぎにより
+    # 指示を受け継いだロットは指示から外す。進み具合の表示名「未発行・一部発行」を「未着手・一部着手」に変える（189）
+    ("t_lot", "mae_seizou_shiji_id", column_ddl("T_LOT", "MAE_SEIZOU_SHIJI_ID")),
+    ("t_seizou_shiji_juutou", "seizou_shiji_juutou_id", schema_ddl("T_SEIZOU_SHIJI_JUUTOU")
+     + code_sql("T_SEIZOU_SHIJI_JUUTOU.JUUTOU_KBN") + _SHINCHOKU_MEI, _juutou_ikou),
+    # かんばん（DESIGN_NOTES 190〜）。権限・アラート条件のサンプルを入れる（設定そのものは入れない）
+    ("m_kanban", "kanban_id", schema_ddl("M_KANBAN"), _seed_kanban),
+    # 復帰先の完了の取消でリワークを戻す（DESIGN_NOTES 203）。移行前の完了は値が無く、取り消してもリワークは戻らない
+    ("t_koutei_jisseki", "mae_modorisaki_koutei_group_step_id",
+     column_ddl("T_KOUTEI_JISSEKI", "MAE_MODORISAKI_KOUTEI_GROUP_STEP_ID")),
+    # 完了の取消で対象ロットを完了の前の物理状態に戻す（DESIGN_NOTES 205）。移行前の完了は値が無く、仕掛中で戻す。
+    # 既存の DB では CHECK の番号が SAKUJO_FLG と重なるので、別の名前で足す
+    ("t_koutei_jisseki_lot", "mae_butsuri_joutai_kbn", column_ddl("T_KOUTEI_JISSEKI_LOT", "MAE_BUTSURI_JOUTAI_KBN")
+     + "ALTER TABLE T_KOUTEI_JISSEKI_LOT ADD CONSTRAINT CK_T_KOUTEI_JISSEKI_LOT_UPG1 "
+     + re.search(r"CHECK \(MAE_BUTSURI_JOUTAI_KBN IN \(.*?\)\)", schema_sql()).group(0) + ";\n"),
+    # 復帰先でないステップでリワークを終えた完了の取消（DESIGN_NOTES 207）。移行前の行は空で、復帰先＝その実績のステップ
+    ("t_koutei_jisseki", "mae_fukkisaki_koutei_group_step_id",
+     column_ddl("T_KOUTEI_JISSEKI", "MAE_FUKKISAKI_KOUTEI_GROUP_STEP_ID")),
 ]
 
 
@@ -266,6 +415,14 @@ WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = 'JISHOU_KBN' AN
 """),
     # アラートの対象「納期遅れ・引当不足・引当の自動解除」（DESIGN_NOTES 127）
     ("ck_m_alert_rule_1", "HIKIATE_KAIJO", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
+    # アラートの対象「製造指示の遅れ」（DESIGN_NOTES 166）
+    ("ck_m_alert_rule_1", "SEIZOU_OKURE", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
+    # アラートの対象「使用期限切れ・使用期限間近」（DESIGN_NOTES 174）
+    ("ck_m_alert_rule_1", "KIGEN_MAJIKA", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
+    # アラートの対象「装置の長い停止」（DESIGN_NOTES 183）
+    ("ck_m_alert_rule_1", "SOUCHI_TEISHI", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
+    # アラートの対象「かんばんの在庫切れ」（DESIGN_NOTES 194）
+    ("ck_m_alert_rule_1", "KANBAN_KIRE", check_sql("M_ALERT_RULE", "TAISHOU_KBN") + code_sql("M_ALERT_RULE.TAISHOU_KBN")),
 ]
 
 
@@ -295,16 +452,16 @@ async def upgrade(db: Database) -> list[str]:
     return done
 
 
-async def ensure_schema(db: Database, with_seed: bool = True) -> bool:
-    """スキーマ未適用なら schema.sql とサンプルデータを流す。適用したら True。"""
+async def ensure_schema(db: Database, with_seed: bool = True, kyou: date | None = None) -> bool:
+    """スキーマ未適用なら schema.sql とサンプルデータ（kyou を渡せば今日に合わせてずらす）を流す。適用したら True。"""
     if await is_applied(db):
         await upgrade(db)
         return False
-    await apply_schema(db, with_seed)
+    await apply_schema(db, with_seed, kyou=kyou)
     return True
 
 
-async def reset_all(db: Database, with_seed: bool = True) -> None:
-    """全消去して再投入する（public スキーマを作り直す）。"""
+async def reset_all(db: Database, with_seed: bool = True, kyou: date | None = None) -> int:
+    """全消去して再投入する（public スキーマを作り直す）。kyou を渡せばサンプルを今日に合わせてずらす。ずらした週数を返す。"""
     await db.exec_script("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; SET TIME ZONE 'UTC';")
-    await apply_schema(db, with_seed)
+    return await apply_schema(db, with_seed, kyou=kyou)

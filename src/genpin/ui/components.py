@@ -273,7 +273,7 @@ def button(text: str, on_click: Handler = None, *, kind: str = "outline", disabl
            height: float = T.BTN_H, width: float | None = None, expand: bool | int | None = None,
            sub: str | None = None, icon: str | None = None, size: float | None = None,
            selected: bool = False, key: str | None = None, tooltip: str | None = None,
-           action: Any = None) -> ft.Container:
+           action: Any = None, destructive: bool = False) -> ft.Container:
     """ボタン。kind: "primary"（主操作色の塗り）/ "outline"（白地に枠）/ "text"（枠なし）/ "danger"（赤の枠。テーマの DANGER_FILLED なら赤の塗り）。
 
     - 主ボタンは高さ 60（primary_button）、その他は 52 以上。
@@ -282,6 +282,7 @@ def button(text: str, on_click: Handler = None, *, kind: str = "outline", disabl
     - on_click は引数なしの関数か async 関数。処理中の2度押しは無視する。
     - action に ft.PickFiles(...) などの ClientAction を渡すと、押した操作の中でブラウザ側が実行する
       （ファイル選択はユーザー操作の中でしか開けないため。設定画面のインポートで使用）。
+    - destructive=True は見た目を変えずに「壊す操作」（廃止など）として扱う（footer_bar で主操作から離して左に置く）。
     """
     if action is not None and on_click is None and not disabled:
         on_click = lambda: None  # noqa: E731  (押せる見た目にするため)
@@ -318,6 +319,7 @@ def button(text: str, on_click: Handler = None, *, kind: str = "outline", disabl
         on_click=None if disabled or on_click is None else _guarded(on_click),
         ink=not disabled and on_click is not None, key=key, tooltip=tooltip,
         action=None if disabled else action,
+        data={"btn_kind": "danger" if destructive else kind},   # footer_bar が並びを決めるのに使う（主操作は右端、壊す操作は左へ離す）
     )
 
 
@@ -906,8 +908,16 @@ def select_list(items: Sequence[dict], selected: Any, on_select: Callable[[Any],
 def object_page(header: ft.Control, sections: Sequence[ft.Control], *, footer: ft.Control | None = None,
                 top: Sequence[ft.Control] | None = None) -> ft.Control:
     """詳細の列（Object page）：見出し（object_header）、セクション（obj_section）の並び、フッター（footer_bar）。
-    top はセクションの前に置くもの（次にすること・エラーの面など）。"""
-    return column_page(ft.Column(list(top or []) + list(sections), spacing=24, tight=True), header=header, footer=footer)
+    top はセクションの前に置くもの（次にすること・エラーの面など）。
+    見出しが object_header なら Fiori の Dynamic page の形にする：表題（と表題の右の操作）は列の上に残し、札・要点の項目は
+    セクションと一緒に送る（送ると見出しが畳まれる）。見出しとフッターで列の高さを使い切り、セクションが見えなくならないように。"""
+    secs = ft.Column(list(top or []) + list(sections), spacing=24, tight=True)
+    parts = header.data.get("obj_header") if isinstance(getattr(header, "data", None), dict) else None
+    if not parts or parts["content"] is None:
+        return column_page(secs, header=header, footer=footer)
+    return column_page(ft.Column([parts["content"], ft.Container(secs, padding=16)], spacing=0, tight=True,
+                                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+                       header=parts["title"], footer=footer, padding=0)
 
 
 def empty_page(text: str, *, hint: str | None = None) -> ft.Control:
@@ -948,16 +958,21 @@ def object_header(title: Any, *, sub: str | None = None, tags: Sequence[ft.Contr
     if actions:
         top.append(ft.Row(list(actions), spacing=8, tight=True))
     # 狭い列では操作を表題の下へ折り返す（表題を切らない）
-    rows: list[ft.Control] = [ft.Row(top, spacing=12, run_spacing=6, wrap=True,
-                                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                     vertical_alignment=ft.CrossAxisAlignment.START)]
+    title_row = ft.Row(top, spacing=12, run_spacing=6, wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                       vertical_alignment=ft.CrossAxisAlignment.START)
+    rows: list[ft.Control] = []
     if tags:
         rows.append(ft.Row(list(tags), spacing=6, wrap=True))
     if attrs:
         rows.append(ft.Row([_attr(l, v) for l, v in attrs], spacing=32, run_spacing=10, wrap=True,
                            vertical_alignment=ft.CrossAxisAlignment.START))
-    return ft.Container(ft.Column(rows, spacing=10, tight=True), bgcolor=T.SURFACE, border=T.border_bottom(),
-                        padding=ft.Padding.only(left=20, right=16, top=16, bottom=14))
+    # object_page は表題と残り（札・要点）を分けて使う（data の obj_header）。それ以外ではこの1枚の見出しのまま
+    split = {"title": ft.Container(title_row, bgcolor=T.SURFACE, border=None if rows else T.border_bottom(),
+                                   padding=ft.Padding.only(left=20, right=16, top=16, bottom=10 if rows else 14)),
+             "content": ft.Container(ft.Column(rows, spacing=10, tight=True), bgcolor=T.SURFACE, border=T.border_bottom(),
+                                     padding=ft.Padding.only(left=20, right=16, bottom=14)) if rows else None}
+    return ft.Container(ft.Column([title_row] + rows, spacing=10, tight=True), bgcolor=T.SURFACE, border=T.border_bottom(),
+                        padding=ft.Padding.only(left=20, right=16, top=16, bottom=14), data={"obj_header": split})
 
 
 def obj_section(title: str, content: ft.Control | Sequence[ft.Control], *, count: Any = None,
@@ -990,17 +1005,46 @@ def footer_bar(actions: Sequence[ft.Control], *, lead: Sequence[ft.Control] | No
                layout: str = "row") -> ft.Control:
     """フッターツールバー：終える操作（登録・確定・保存など）を右寄せで並べる。強調ボタン（primary）は右端に1つ。
     lead は左に置くもの（選んでいる対象の表示など）。layout：
-      "row"＝1行（既定）／"wrap"＝狭い列でボタンが多いとき右寄せのまま折り返す／"stack"＝縦に積む（行の操作が多い Object page）。"""
+      "row"＝1行（既定）／"wrap"＝狭い列でボタンが多いとき（ボタンを文字の幅に詰め、それでも入らなければ右寄せのまま折り返す）／"stack"＝縦に積む（行の操作が多い Object page）。
+    並び（row・wrap）は渡した順によらず部品の側で決める：取消・削除など壊す操作（kind="danger"）は左へ離し、
+    強調ボタン（kind="primary"）は右端。そのほかは渡した順のまま間に置く。"""
+    if layout != "stack":
+        actions = _footer_order(actions)
     if layout == "stack":
         inner: ft.Control = ft.Column(list(lead or []) + list(actions), spacing=8, tight=True)
     elif layout == "wrap":
-        inner = ft.Row(list(lead or []) + list(actions), spacing=8, run_spacing=8, wrap=True,
+        # Fiori のフッターのボタンは文字の幅（決め打ちの幅のままだと、狭い列で2段に折り返してセクションの高さを奪う）
+        for a in actions:
+            if isinstance(a, ft.Container) and a.width and not a.expand:
+                # alignment があると Flutter の Container は横に広がるので外す（高さは決めてあり、中の Row が縦の中央にそろえる）
+                a.width, a.alignment = None, None
+                a.padding = ft.Padding.symmetric(horizontal=18)
+        danger = [a for a in actions if _btn_kind(a) == "danger"]
+        rest = [a for a in actions if _btn_kind(a) != "danger"]
+        gap = [ft.Container(width=16)] if danger and rest else []   # 壊す操作と、ほかの操作の間を空ける
+        inner = ft.Row(list(lead or []) + danger + gap + rest, spacing=8, run_spacing=8, wrap=True,
                        alignment=ft.MainAxisAlignment.END, vertical_alignment=ft.CrossAxisAlignment.CENTER)
     else:
-        inner = ft.Row(list(lead or []) + [ft.Container(expand=True)] + list(actions), spacing=T.GAP,
+        danger = [a for a in actions if _btn_kind(a) == "danger"]
+        rest = [a for a in actions if _btn_kind(a) != "danger"]
+        inner = ft.Row(list(lead or []) + danger + [ft.Container(expand=True)] + rest, spacing=T.GAP,
                        vertical_alignment=ft.CrossAxisAlignment.CENTER)
     return ft.Container(inner, bgcolor=T.SURFACE, border=T.border_top(),
                         padding=ft.Padding.symmetric(horizontal=16, vertical=10))
+
+
+def _btn_kind(c: ft.Control) -> str | None:
+    """button() で作ったボタンの kind（ほかの部品は None）。"""
+    d = getattr(c, "data", None)
+    return d.get("btn_kind") if isinstance(d, dict) else None
+
+
+def _footer_order(actions: Sequence[ft.Control]) -> list[ft.Control]:
+    """フッターの並び：壊す操作 → そのほか（渡した順）→ 強調ボタン（右端）。"""
+    acts = list(actions)
+    return ([a for a in acts if _btn_kind(a) == "danger"]
+            + [a for a in acts if _btn_kind(a) not in ("danger", "primary")]
+            + [a for a in acts if _btn_kind(a) == "primary"])
 
 
 # ---------------------------------------------------------------------------
@@ -1317,12 +1361,46 @@ def _dialog(ctx, title: str, content: ft.Control, actions: list[ft.Control], wid
     return dlg
 
 
-def close_dialog(ctx) -> None:
-    """いちばん上のダイアログを閉じる。"""
+def _open_dialogs(page) -> list | None:
+    """開いているダイアログ（page.show_dialog で出したもの。スナックバーは除く）を下から順に。ダイアログの束
+    （Flet 1.1.4 の内部 Page._dialogs）が無いページでは None。"""
+    stack = getattr(page, "_dialogs", None)
+    if stack is None:
+        return None
+    return [d for d in list(getattr(stack, "controls", None) or [])
+            if getattr(d, "open", False) and not isinstance(d, ft.SnackBar)]
+
+
+def _close(dlg) -> bool:
+    """Page.pop_dialog と同じ閉じ方（open=False にして update。閉じ終えたら Flet が束から外す）。"""
     try:
-        ctx.page.pop_dialog()
+        dlg.open = False
+        dlg.update()
+        return True
+    except Exception:  # noqa: BLE001  (閉じ終えて外れたものなど)
+        return False
+
+
+def close_dialog(ctx) -> None:
+    """いちばん上のダイアログを閉じる。通知のスナックバーは対象にしない（Flet の pop_dialog は開いているものの
+    いちばん上を閉じるので、ダイアログの後に出た通知が先に閉じ、ダイアログが残ることがある）。"""
+    try:
+        dlgs = _open_dialogs(ctx.page)
+        if dlgs is None:   # ダイアログの束が無いページ（テストの代わりのページなど）
+            ctx.page.pop_dialog()
+        elif dlgs:
+            _close(dlgs[-1])
     except Exception:  # noqa: BLE001
         pass
+
+
+def close_all_dialogs(page) -> int:
+    """開いているダイアログ（page.show_dialog で出した AlertDialog・下部シート・日付選択など）をすべて閉じる。
+    画面を移るとき（シェルのルート処理）に呼ぶ。スナックバー（ctx.notify）は閉じない（遷移の直前・直後の通知を残す）。
+    閉じ方は Flet 1.1.4 の Page.pop_dialog と同じ（open=False にして update。Flutter が閉じ終えたら Flet が
+    ダイアログの束から外す）。すでに閉じたもの（open=False）には触らないので、ダイアログの中から遷移したあとで
+    close_dialog を呼んでも二重には閉じない。ダイアログの束は Flet の内部（Page._dialogs）。閉じた数を返す。"""
+    return sum(1 for dlg in reversed(_open_dialogs(page) or []) if _close(dlg))
 
 
 def confirm_dialog(ctx, title: str, message: str, on_ok: Handler, *, ok_text: str = "実行する",

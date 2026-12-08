@@ -82,7 +82,8 @@ async def hinmoku_list(db: Database, *, houjin_cd: str | None = None, hinmoku_kb
     """品目（グループ共通品目の対応つき）。kensaku は品目コード・品目名の部分一致。
 
     戻り値: [{'hinmoku_id','houjin_cd','itm_cd','sub1','sub2','sub3','hinmoku_mei','hinmoku_kbn','kijun_tani',
-              'lot_kanri_kbn','zumen_sanshou','kyoutsuu_hinmoku_cd','kyoutsuu_hinmoku_mei','kansan_keisuu'}]
+              'lot_kanri_kbn','zumen_sanshou','yuukou_nissuu'（有効日数。無ければ None）,'shukka_kensa_flg',
+              'kyoutsuu_hinmoku_cd','kyoutsuu_hinmoku_mei','kansan_keisuu'}]
     """
     conds, params = ["i.sakujo_flg = 0"], []
     if houjin_cd:
@@ -96,7 +97,8 @@ async def hinmoku_list(db: Database, *, houjin_cd: str | None = None, hinmoku_kb
         conds.append(f"(i.itm_cd ILIKE ${len(params)} OR i.hinmoku_mei ILIKE ${len(params)})")
     return await db.query(f"""
         SELECT i.hinmoku_id, h.houjin_cd, i.itm_cd, i.sub1, i.sub2, i.sub3, i.hinmoku_mei, i.hinmoku_kbn, i.kijun_tani,
-               i.lot_kanri_kbn, i.zumen_sanshou, g.kyoutsuu_hinmoku_cd, g.kyoutsuu_hinmoku_mei, x.kansan_keisuu
+               i.lot_kanri_kbn, i.zumen_sanshou, i.yuukou_nissuu, i.shukka_kensa_flg,
+               g.kyoutsuu_hinmoku_cd, g.kyoutsuu_hinmoku_mei, x.kansan_keisuu
           FROM M_HINMOKU i JOIN M_HOUJIN h ON h.houjin_id = i.houjin_id
           LEFT JOIN M_HINMOKU_TAIOU x ON x.hinmoku_id = i.hinmoku_id AND x.sakujo_flg = 0
           LEFT JOIN M_KYOUTSUU_HINMOKU g ON g.kyoutsuu_hinmoku_id = x.kyoutsuu_hinmoku_id

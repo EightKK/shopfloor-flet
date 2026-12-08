@@ -160,7 +160,8 @@ async def juchu_torikomi(db, user: str, name: str, data: bytes, *, hikiate: bool
           SUB1・販売単価（空は販売単価マスタ）・備考は任意。日付は YYYY-MM-DD・YYYY/MM/DD・Excel のシリアル値。
           （出荷拠点・受注先・顧客注文番号）が同じ行を1つの受注にまとめ、行の順に行番号 1〜 を付ける（受注日・備考は最初の行）。
           同じ取引先・顧客注文番号の受注（取消を除く）がすでにあれば JUCHU_NIJUU（同じファイルを二度取り込まない）。
-    1行でも失敗したら何も登録しない（受注ごとに SAVEPOINT で失敗を集め、最後に全体を戻す）。hikiate=True なら登録と同時に引き当てる。
+    1行でも失敗したら何も登録しない（受注ごとに SAVEPOINT で失敗を集め、最後に全体を戻す）。hikiate=True なら登録と同時に引き当てる
+    （ファイルの行順でなく、取り込んだ受注の行を納期の早い順〈同じなら受注日・受注番号・行番号〉に。juchu.saihikiate。DESIGN_NOTES 200）。
     戻り値: {'juchu': [{'juchu_no','kokyaku_chuumon_no','gyou_suu'}], 'kensuu': 受注の数, 'mushi': [無視した見出し]}
     例外: TORIKOMI_FILE_FUSEI、JUCHU_TORIKOMI_ERR（detail['errors']＝[{'gyou': ファイルの行番号,'message'}]）
     """
@@ -216,7 +217,7 @@ async def juchu_torikomi(db, user: str, name: str, data: bytes, *, hikiate: bool
                                                   torihikisaki_cd=tori or None, aite_houjin_cd=aite or None,
                                                   juchu_bi=_hizuke_cell(h.get("juchu_bi") or "") or None,
                                                   kokyaku_chuumon_no=chuumon, bikou=h.get("bikou") or None,
-                                                  meisai=g["gyou"], hikiate=hikiate)
+                                                  meisai=g["gyou"])
                 out.append({"juchu_no": r["juchu_no"], "kokyaku_chuumon_no": chuumon, "gyou_suu": len(g["gyou"])})
             except GyoumuError as e:
                 errors.append({"gyou": g["lines"][0], "message": f"{chuumon}：{e.message}"})
@@ -224,4 +225,6 @@ async def juchu_torikomi(db, user: str, name: str, data: bytes, *, hikiate: bool
             errors.sort(key=lambda x: x["gyou"])
             raise GyoumuError("JUCHU_TORIKOMI_ERR", kensuu=len(errors),
                               ichiran="／".join(f"{x['gyou']}行目 {x['message']}" for x in errors[:5]), errors=errors)
+        if hikiate and out:   # 取込の中の引当は納期の早い順（DESIGN_NOTES 200）。処理名は最初の引当＝JUCHU.HIKIATE（214）
+            await juchu._nouki_jun_hikiate(db, user, juchu.S_HIKIATE, juchu_nos=[x["juchu_no"] for x in out])
     return {"juchu": out, "kensuu": len(out), "mushi": mushi}

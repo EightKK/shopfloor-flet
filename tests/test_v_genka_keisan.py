@@ -71,7 +71,7 @@ async def test_seed_shisan(db):
         assert not st[hj]["tsugi_kanou"] and "まだ終わっていない" in st[hj]["tsugi_fuka_riyuu"]
     assert (await db.query("SELECT count(*) AS n FROM T_GETSUJI_SHIME_MEISAI"))[0]["n"] == 0
     oct_ = await _hyou(db, "A", "2026-10")
-    assert oct_["shisan"] is False and oct_["rows"] == [] and oct_["shime_nichiji"].startswith("2026-11-02")
+    assert oct_["shisan"] is False and oct_["rows"] == [] and oct_["shime_nichiji"].startswith("2026-11-15T22:00")   # 11/16 7:00 JST（DESIGN_NOTES 210）
     h = await _hyou(db)
     assert h["shisan"] is True and h["keikoku"] == [] and h["tsuuka_cd"] == "JPY" and h["keta"] == 0
     assert all(r["shisan"] and r["keikoku"] == [] for r in h["rows"])

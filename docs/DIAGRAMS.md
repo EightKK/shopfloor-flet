@@ -353,6 +353,14 @@ M_BOP_STEP_KYOTEN      M_BOP_SHIYOU_KASHO     M_BOP_SENI
 M_KOUTEI_GROUP_STEP*   M_BOP_HINMOKU_WARIATE  M_HINMOKU*
 ```
 
+### dm_er_m7 かんばん設定（master）
+
+マスタ（かんばん）。拠点×対象品目ごとに、枚数・収容数・発行数量を持つ。製品BOPの版は持たず、発行の時点で対象品目の承認済の版を選ぶ。仕掛・在庫の枚数はロットから毎回数え、表に持たない。
+
+```grid
+M_KYOTEN*  M_KANBAN  M_HINMOKU*
+```
+
 ### dm_er_m5 原価のマスタ（master）
 
 マスタ（原価）。仕入単価は取引先×品目×単位、賃率は拠点×作業区ごとに有効開始日で持つ。どちらも法人の機能通貨。
@@ -395,13 +403,37 @@ T_KOUTEI_JISSEKI_FURYOU  T_KOUTEI_JISSEKI*  T_KOUTEI_JISSEKI_KUKAN
 
 ### dm_er_e2 工程進行・品質・現品票（exec）
 
-実行（工程進行・品質・現品票）。仕掛は現品票の発行（発行区分＝仕掛開始）で始まる。戻り先・復帰先ステップはロットの列で持つ。
+実行（工程進行・品質・現品票）。仕掛は現品票の発行（発行区分＝仕掛開始）で始まる。戻り先・復帰先ステップはロットの列で持つ。製造日・使用期限もロットの列で持ち、使用期限を後から変えたときは理由とともに使用期限変更履歴に残す。
 
 ```grid
 M_SAIBAN_HANI*        T_GENPINHYO_HAKKOU_RIREKI  M_KENSA_KIKAKU*
 T_LOT_KOUTEI_RIREKI   T_LOT*                     T_KENSA_KEKKA
 T_LOT_HORYUU          T_FUTEKIGOU                T_KENSA_KEKKA_MEISAI
-.                     .                          M_KENSA_KIKAKU_KOUMOKU*
+T_LOT_KIGEN_RIREKI    .                          M_KENSA_KIKAKU_KOUMOKU*
+```
+
+### dm_er_e4 製造指示（exec）
+
+実行（製造指示）。何を（製品BOPの版と発行する品目）・どこで（製造拠点）・いつまでに・いくつ作るか。現品票の発行でロットが指示を指し、工程の産出・分割・統合（同じ指示どうし）で受け継ぐ。引継ぎでは前の指示から外れ、引継ぎ先の指示を選べば付け替える。指示に充てた数量（着手分）は製造指示充当に残し、仕掛・在庫の内訳はロットから毎回数える。受注明細は任意（受注から作ったとき）。
+
+```grid
+M_SEIHIN_BOP*  T_SEIZOU_SHIJI         T_JUCHU_MEISAI*
+M_HINMOKU*     T_SEIZOU_SHIJI_JUUTOU  M_KYOTEN*
+.              T_LOT*                 .
+```
+
+- 線を引かない T_LOT.MAE_SEIZOU_SHIJI_ID
+
+- 線を引かない T_LOT.HINMOKU_ID
+- 線を引かない T_LOT.SEIHIN_BOP_ID
+- 線を引かない T_LOT.SHOZAI_KYOTEN_ID
+
+### dm_er_e5 装置の状態の履歴（exec）
+
+実行（装置の状態の履歴）。装置の稼働・停止・保全中・廃止を追記で残し、終了日時が空の行が今の状態（装置の稼働状態と同じ）。工程実績の中断（装置異常）で止めたとき・その再開で戻したときは工程実績を持つ。停止の時間・回数・理由別の集計はこの表から、実作業の時間は工程実績装置と工程実績区間から数える。
+
+```grid
+M_SOUCHI*  T_SOUCHI_JOUTAI_RIREKI  T_KOUTEI_JISSEKI*
 ```
 
 ### dm_er_s1 出荷・受入・ロット対応（stock）

@@ -108,6 +108,8 @@ MESSAGES: dict[str, dict] = {
     "HIKITSUGI_SAKI_FUMEI": {"text": "選んだ製品は、このロットの次の製品の候補にありません。"},
     "HIKITSUGI_TORIKESHI_FUKA": {"text": "ロット {genpinhyo_no} は次の製品の工程に着手したか移動したため、"
                                          "次の製品を未定に戻せません。"},
+    "KANRYOU_TORIKESHI_SHOCHI_ZUMI": {"text": "ロット {genpinhyo_no} は不適合 {futekigou_no} で処置（{shochi}）が決まっているため、"
+                                              "この完了を取り消せません（処置は取り消せません）。"},
     "HIKITSUGI_ZUMI": {"text": "ロット {genpinhyo_no} は次の製品に引き継いでいます。先に次の製品を未定に戻してください。"},
     "SAIBAN_HANI_NASHI": {"text": "拠点 {kyoten_cd} に使える現品票番号の範囲がありません。システム管理者に範囲の割り当てを頼んでください。"},
     "GENPINHYO_NO_FUSEI": {"text": "現品票番号 {genpinhyo_no} はこの拠点の番号範囲に無いか、すでに使われています。"},
@@ -128,6 +130,10 @@ MESSAGES: dict[str, dict] = {
     "UKEIRE_MOTO_FUSEI": {"text": "受入元の指定が正しくありません：{riyuu}。"},
     "HINMOKU_TAIOU_NASHI": {"text": "品目 {itm_cd} に対応する受入法人の品目がありません（グループ共通品目の対応を登録してください）。"},
     "REWORK_SENI_NASHI": {"text": "このロットの工程にはリワークの遷移ルールがありません。"},
+    "REWORK_CHUU": {"text": "ロット {genpinhyo_no} はリワーク中のため{sousa}できません。復帰先の工程を終えてから行ってください"
+                            "（リワークをやめるときは廃棄します）。"},
+    "REWORK_RANK_FUKUSUU": {"text": "リワーク中のロットは復帰先まで1ロットで流すため、ランクを1つにまとめて完了してください"
+                                    "（{rank} に分かれています）。"},
     "HORYUU_NASHI": {"text": "解除できる保留がありません。"},
     "KENSA_KIKAKU_NASHI": {"text": "品目 {itm_cd} の工程 {koutei_cd} の検査規格がありません。"},
     # ---- 形態の変化（換算・一緒に加工する対象） ----
@@ -186,6 +192,52 @@ MESSAGES: dict[str, dict] = {
     "JUCHU_HIKIATE_FUSOKU": {"text": "納期 {nouki_bi}（{made}）で、引当が {fusoku} 足りません。", "level": "WARN"},
     "JUCHU_JIDOU_KAIJO": {"text": "{genpinhyo_no} の引当 {suuryou} を自動で外しました（{riyuu}）。再引当してください。",
                           "level": "WARN"},
+    # ---- 製造指示（services/seizou_shiji.py。DESIGN_NOTES 161〜） ----
+    "SEIZOU_SHIJI_JOUTAI": {"text": "製造指示 {seizou_shiji_no} は{joutai}のため、この操作はできません。"},
+    "SEIZOU_SHIJI_CHOUKA": {"text": "製造指示 {seizou_shiji_no} の残り（指示数量 − 着手分）は {nokori} {tani} です（指定 {suuryou}）。"
+                                    "数量を減らすか、指示数量を変えてください。"},
+    "SEIZOU_SHIJI_FUICCHI": {"text": "製造指示 {seizou_shiji_no} と{koumoku}が違います（指示：{shiji}、指定：{shitei}）。"},
+    "SEIZOU_SUURYOU_KAGEN": {"text": "指示数量を {suuryou} にできません。着手分（発行・引継ぎ）の {chakushu} より少なくできません。"},
+    "SEIZOU_TORIKESHI_FUKA": {"text": "製造指示 {seizou_shiji_no} はロットを充てた（発行・引継ぎ）ため取り消せません。残りを止めるときは打切りにしてください。"},
+    # 引継ぎで製造指示を選ぶ（DESIGN_NOTES 188）
+    "SEIZOU_HIKITSUGI_CHOUKA": {"text": "製造指示 {seizou_shiji_no} の残り（指示数量 − 着手分）は {nokori} {tani} で、{genpinhyo_no} の "
+                                        "{suuryou} {tani} を充てると作りすぎになります。ロットを分割するか、指示数量を変えてください。"},
+    "SEIZOU_RIYUU_NASHI": {"text": "打切りの理由を入れてください。"},
+    "SEIZOU_HIZUKE_FUSEI": {"text": "日付が正しくありません（{hizuke}）。年-月-日で入れてください。"},
+    "SEIZOU_KYOTEN_FUSEI": {"text": "拠点 {kyoten_cd} は製品BOPの法人の拠点ではないため、製造拠点にできません。"},
+    "SEIZOU_JUCHU_FUSEI": {"text": "受注 {juchu_no} の行 {gyou_no} から製造指示を作れません（{riyuu}）。"},
+    # 製造指示の一覧・詳細・アラートの警告（level は WARN）
+    "SEIZOU_NOUKI_OKURE": {"text": "納期 {nouki_bi} を過ぎています（未完了 {zan}）。", "level": "WARN"},
+    "SEIZOU_OKURE_MIKOMI": {"text": "{genpinhyo_no} は残りの工程の標準LTで {mikomi_bi} に終わる見込みで、納期 {nouki_bi} に遅れます。",
+                            "level": "WARN"},
+    "SEIZOU_HAKKOU_OKURE": {"text": "着手期限 {kigen_bi}（納期 {nouki_bi} − 標準LT {lt} 日）を過ぎて、未着手が {mi_chakushu} 残っています。",
+                            "level": "WARN"},
+    # ---- 設備：装置の状態（services/souchi.py。DESIGN_NOTES 178〜） ----
+    "SOUCHI_JOUTAI_FUSEI": {"text": "装置の状態 {joutai} は選べません。"},
+    "SOUCHI_RIYUU_HITSUYOU": {"text": "{joutai}にする理由を選んでください。"},
+    "SOUCHI_JOUTAI_ONAJI": {"text": "{souchi_cd} はすでに{joutai}です。"},
+    "SOUCHI_JOUTAI_HOSHU_FUKA": {"text": "{souchi_cd} の稼働状態はマスタ保守では変えられません（今は{joutai}）。設備の画面で変えてください。"},
+    "SOUCHI_KIKAN_FUSEI": {"text": "集計の期間が正しくありません。開始を終了より前にしてください。"},
+    # ---- 製造日・使用期限・出荷前検査（DESIGN_NOTES 169〜） ----
+    "KIGEN_GIRE": {"text": "ロット {genpinhyo_no} は使用期限（{kigen}）を過ぎています。"
+                           "品質管理に使用期限の見直しか処置（廃棄など）を頼んでください。"},
+    "KIGEN_FUSEI": {"text": "使用期限（{kigen}）が製造日（{seizou_bi}）より前です。日付を見直してください。"},
+    "KIGEN_RIYUU_NASHI": {"text": "使用期限を変える理由を入れてください。"},
+    "KIGEN_ONAJI": {"text": "使用期限が今と同じです（{kigen}）。"},
+    "KIGEN_HENKOU_FUKA": {"text": "ロット {genpinhyo_no} は{joutai}のため、使用期限を変えられません。"},
+    "SHUKKA_KENSA_MI": {"text": "ロット {genpinhyo_no} は出荷前検査が済んでいません（品質：{hinshitsu}）。"
+                                "品質・訂正で検査結果（合格・条件付き）を記録してから顧客へ出荷してください。"},
+    "KOKYAKU_SHUKKA_ZAIKO_NOMI": {"text": "ロット {genpinhyo_no} は{joutai}です。顧客へは工程を終えた在庫だけを出荷できます。"},
+    # ---- かんばん（services/kanban.py。DESIGN_NOTES 190〜） ----
+    "KANBAN_HOJUU_NASHI": {"text": "{hin}（{kyoten_cd}）のかんばんに補充待ちがありません（枚数 {maisuu}、仕掛 {shikakari}、在庫 {zaiko}）。"},
+    "KANBAN_FUICCHI": {"text": "{hin}（{kyoten_cd}）のかんばんと{koumoku}が違います（設定：{settei}、指定：{shitei}）。"},
+    "KANBAN_SHIJI_DOUJI": {"text": "かんばんと製造指示は同時に指定できません。どちらか一方で発行してください。"},
+    "KANBAN_BOP_NASHI": {"text": "{itm_cd} に今日使える承認済の製品BOP がありません。製品BOP を承認してください。"},
+    "KANBAN_HAKKOU_HINMOKU": {"text": "{itm_cd} の製品BOP（版{han}）の最初のステップの品目から、発行する品目が決まりません。発行する品目を選んでください。"},
+    "KANBAN_JUUFUKU": {"text": "拠点 {kyoten_cd} の {itm_cd} のかんばんはもう登録されています。登録済の設定を変えてください。"},
+    "KANBAN_KYOTEN_FUSEI": {"text": "拠点 {kyoten_cd} は品目の法人の自社拠点ではないため、かんばんを置けません。"},
+    "KANBAN_MAISUU_FUSEI": {"text": "枚数が正しくありません（{maisuu}）。1以上の整数を入れてください。"},
+    "KANBAN_HAKKOU_SUURYOU_NASHI": {"text": "発行する品目が対象品目と違うため、発行数量を入れてください。"},
     # ---- 原価：単価・賃率・月次締め（services/genka.py） ----
     "TANKA_FUSEI": {"text": "単価が正しくありません（{tanka}）。0以上の数を入れてください。"},
     "TANKA_SHIME_ZUMI": {"text": "受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。"},
@@ -220,12 +272,14 @@ MESSAGES: dict[str, dict] = {
     "HORYUU_KAIJO_FUKA": {"text": "ロット {genpinhyo_no} は不合格か、処置前の不適合があるため、保留だけを解除できません。"
                                   "処置（特別採用・リワーク・廃棄）を決めてください。"},
     "KENSA_MI_NYUURYOKU": {"text": "判定していない検査項目があります（項目 {koumoku}）。測定値か OK・NG を入れてください。"},
+    "KENSA_HANTEI_FUSEI": {"text": "NG の検査項目があるため、総合判定を合格にできません（項目 {koumoku}）。"
+                                   "不合格か条件付きを選ぶか、測定値・判定を見直してください。"},
 }
 
 
 # 着手時の検証で NG が複数あるときの重要度（前ほど重要）。画面は先頭の1つだけを見せる（DESIGN_NOTES の判断 34）。
 # ロットそのものの状態（不合格・保留＝現物を保留置場へ）→ 所在（輸送中・使えない状態）→ 場所（拠点違い）→ 工程の順番。
-JUUYOUDO = ["FUGOUKAKU", "HORYUU_CHUU", "YUSOU_CHUU", "LOT_SHIYOU_FUKA", "BUZAI_SHIYOU_CHUU", "HIKIATE_ZUMI", "JISSHI_KYOTEN_CHIGAI", "SHOZAI_CHIGAI",
+JUUYOUDO = ["FUGOUKAKU", "HORYUU_CHUU", "KIGEN_GIRE", "YUSOU_CHUU", "LOT_SHIYOU_FUKA", "BUZAI_SHIYOU_CHUU", "HIKIATE_ZUMI", "JISSHI_KYOTEN_CHIGAI", "SHOZAI_CHIGAI",
             "HOUJINKAN_STEP", "KOUTEI_MIKANRYOU", "KOUTEI_SUBETE_KANRYOU"]
 
 

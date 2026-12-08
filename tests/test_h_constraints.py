@@ -28,7 +28,8 @@ async def test_ichii_to_ronri_sakujo(db):
     l = await lot(db, "JP1-0004821802")
     with pytest.raises(DatabaseError) as e:
         await insert(db, "T_LOT", {"genpinhyo_no": "JP1-0004821802", "shoyuu_houjin_id": a, "lot_no": "X-1",
-                                   "hinmoku_id": l["hinmoku_id"], "tani": "個", "shozai_kyoten_id": l["shozai_kyoten_id"]},
+                                   "hinmoku_id": l["hinmoku_id"], "tani": "個", "shozai_kyoten_id": l["shozai_kyoten_id"],
+                                   "seizou_bi": "2026-11-17"},
                      "admin", "TEST")
     assert e.value.is_unique_violation
 
@@ -72,12 +73,12 @@ async def test_ddl_kyoutsuu_kiyaku(db):
                                 AND c.column_name IN ('tourokusha','touroku_nichiji','touroku_shori','koushinsha',
                                                       'koushin_nichiji','koushin_shori','sakujo_flg') AND c.is_nullable = 'NO'
                               WHERE t.table_schema = 'public' AND t.table_type = 'BASE TABLE' GROUP BY t.table_name""")
-    assert len(rows) == 71 and all(r["n"] == 7 for r in rows)
+    assert len(rows) == 76 and all(r["n"] == 7 for r in rows)   # 使用期限変更履歴・装置状態履歴・製造指示充当・かんばん設定を足した
     v = await db.query("SELECT table_name FROM information_schema.views WHERE table_schema = 'public' ORDER BY 1")
     assert [x["table_name"] for x in v] == ["v_lot_keifu", "v_zaiko_zandaka"]
     pk = await db.query("""SELECT count(*) AS n FROM information_schema.columns WHERE table_schema = 'public'
                             AND is_identity = 'YES' AND data_type = 'bigint'""")
-    assert pk[0]["n"] == 71
+    assert pk[0]["n"] == 76
     ix = await db.query("SELECT count(*) AS n FROM pg_indexes WHERE schemaname = 'public' AND indexdef LIKE '%WHERE (sakujo_flg = 0)%'")
     assert ix[0]["n"] > 50
     c = await db.query("SELECT count(*) AS n FROM M_CODE WHERE code_shubetsu = 'BUTSURI_JOUTAI_KBN'")

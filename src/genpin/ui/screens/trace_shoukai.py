@@ -711,7 +711,8 @@ class TraceShoukai:
                 sub=f"{lot['itm_cd']} {lot['sub1'] or ''}　{lot['hinmoku_mei']}", tags=tags,
                 attrs=[("数量", f"{C.fmt_qty(lot['genzai_suuryou'])} {lot['tani']}"),
                        ("所有", f"法人{lot['houjin_cd']}" + (f" {n.get('houjin_mei')}" if n.get("houjin_mei") else "")),
-                       ("所在", shozai)] + ([("受入", ukeire)] if ukeire else []),
+                       ("所在", shozai)] + ([("受入", ukeire)] if ukeire else [])
+                + ([("製造指示", lot["seizou_shiji_no"])] if lot.get("seizou_shiji_no") else []),
                 actions=[retrace])
             secs: list[ft.Control] = [C.obj_section("工程実績", jisseki, count=len(d["koutei_jisseki"])),
                                       C.obj_section("検査結果", kensa, count=len(d["kensa_kekka"]))]
@@ -728,6 +729,8 @@ class TraceShoukai:
         ]
         if ukeire:
             out.append(C.label_value("受入", ukeire))
+        if lot.get("seizou_shiji_no"):
+            out.append(C.label_value("製造指示", lot["seizou_shiji_no"]))
         if horyuu_line:
             out.append(horyuu_line)
         out.append(retrace)

@@ -113,7 +113,7 @@ async def test_seed_shiki_genzai_furikae(db):
     assert r["suuryou"]["KOUTEI_KARA"] == D(118) and r["kimatsu_zan"] == D(118)
     # 動きの無い行も出す：材料は 11/22 以降に動きが無くても期首残の行がある
     r = _row(h2, "JP1", "PL-MAT-12")
-    assert r and r["kishu_zan"] == D(2) and r["kimatsu_zan"] == D(2)
+    assert r and r["kishu_zan"] == D(5) and r["kimatsu_zan"] == D(5)   # 4790455（2）と期限間近の 4790456（3。DESIGN_NOTES 211）
     # 工程なしの行は工程の行より後
     jp1_11 = [x for x in h["rows"] if x["kyoten_cd"] == "JP1" and x["itm_cd"] == "MID-111"]
     assert jp1_11[-1]["koutei_cd"] == "" and all(x["koutei_cd"] for x in jp1_11[:-1])

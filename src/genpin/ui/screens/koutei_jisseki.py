@@ -7,7 +7,11 @@
             着手できないときのメッセージ、作業者の追加、中断・再開、作業中の不良、保留
 - "kanryou" 完了入力：左＝入力項目（良品・不良 または ランク・不良）、中央＝テンキーか不良理由の −／＋、右＝進捗と「完了を登録」
 - "result"  登録結果と行き先：新しい現品票ごとの行き先、移動が必要の表示、候補が複数なら選択
-            製品BOP の工程がすべて終わったロットは、次に作る製品（次の製品BOP）を選ぶ（選ぶまで在庫。DESIGN_NOTES 93）
+            製品BOP の工程がすべて終わったロットは、次に作る製品（次の製品BOP）を選ぶ（選ぶまで在庫。DESIGN_NOTES 93）。
+            候補ごとに充てる製造指示を選べる（既定は優先度→納期で残りが足りる先頭。「指示なし」にもできる。パラメータ
+            shiji で開くとその指示を選んでおく。DESIGN_NOTES 188）
+
+作業リストでは、在庫切れのかんばんの対象品目を作るロットを急ぎと同じ順位にし、「在庫切れ」の小札を付ける（DESIGN_NOTES 194）。
 
 スキャン欄に読んだ値の振り分け：現品票番号の形（英数字-10桁）ならロットか部材、作業者コードなら作業者の追加、それ以外は装置。
 """
@@ -56,6 +60,31 @@ def _hin(row: dict) -> str:
     return f"{row.get('itm_cd') or ''} {row.get('sub1') or ''}".strip()
 
 
+def _souchi_hyouji(souchi: list[dict]) -> str:
+    """使う装置の表示。稼働以外は状態を添える（中断（装置異常）で止めた装置など。DESIGN_NOTES 179）。"""
+    return "、".join(s["souchi_cd"] + (f"（{label('KADOU_JOUTAI_KBN', s['kadou_joutai_kbn'])}）"
+                                      if s.get("kadou_joutai_kbn") not in (None, "RUN") else "") for s in souchi)
+
+
+def _isogi_badges(r: dict) -> list[ft.Control]:
+    """急ぎ（製造指示の優先度）と在庫切れ（かんばん。橙）の小札（DESIGN_NOTES 166・194）。"""
+    return (([C.badge("急ぎ", "primary")] if r.get("yuusendo_kbn") == "HIGH" else [])
+            + ([C.badge("在庫切れ", "warn")] if r.get("zaiko_kire") else []))
+
+
+def _joutai_cell(r: dict) -> ft.Control:
+    """作業リストの「状態・納期」：状態の下に製造指示の納期（過ぎていれば橙の太字）と「急ぎ」・「在庫切れ」の小札
+    （DESIGN_NOTES 166・194）。指示もかんばんもなければ状態だけ（960px 幅でも工程名を詰めないよう、納期は別の列にしない）。"""
+    st = C.txt(r["joutai"], T.FS_BODY)
+    if not r.get("nouki_bi") and not r.get("zaiko_kire"):
+        return st
+    okure = r.get("nouki_okure")
+    d = [C.txt("納期 " + r["nouki_bi"][5:].replace("-", "/"), T.FS_SMALL, bold=okure, color=T.ORANGE if okure else T.SUB,
+               no_wrap=True)] if r.get("nouki_bi") else []
+    return ft.Column([st, ft.Row(_isogi_badges(r) + d, spacing=6, tight=True,
+                                 vertical_alignment=ft.CrossAxisAlignment.CENTER)], spacing=2, tight=True)
+
+
 class Jisseki:
     def __init__(self, ctx, params: dict):
         self.ctx = ctx
@@ -76,6 +105,8 @@ class Jisseki:
         self.res_y: dict | None = None      # 完了前の読込（登録結果の左に出す）
         self.ikisaki: dict[str, int] = {}   # 現品票番号 → 選んだ行き先のステップID
         self.hikitsugi_sel: dict[str, int] = {}   # 現品票番号 → 選んだ次の製品BOP（登録結果）
+        self.hk_shiji: dict[tuple[str, int], str] = {}   # (現品票番号, 次の製品BOP) → 充てる製造指示（"" は指示なし）
+        self.shiji_param: str | None = params.get("shiji") or None   # 製造指示の詳細の「引き継ぐ」から開いたときの指示
         self._sagyousha: list[dict] | None = None
         self._souchi_cds: set[str] | None = None
         self.start_no = params.get("no") or params.get("genpinhyo_no")
@@ -263,10 +294,14 @@ class Jisseki:
             info = ft.Column([
                 C.genpin_no(r["genpinhyo_no"], T.FS_BODY + 1),
                 C.txt(r["hinmoku_mei"], T.FS_BODY, max_lines=1),
-                ft.Row([C.badge(str(r["step_no"]), "primary"), C.txt(r["koutei_mei"], T.FS_SUB, max_lines=1, expand=True)],
+                ft.Row([C.badge(str(r["step_no"]), "primary"), C.txt(r["koutei_mei"], T.FS_SUB, max_lines=1, expand=True)]
+                       + _isogi_badges(r),
                        spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                C.txt(f"{C.fmt_qty(r['suuryou'])} {r.get('tani') or ''}　待ち {C.fmt_fun(r['machi_fun'])}", T.FS_SMALL,
-                      color=T.BAND_STOP if r.get("hyoujun_chouka") else T.SUB, max_lines=1),
+                ft.Row([C.txt(f"{C.fmt_qty(r['suuryou'])} {r.get('tani') or ''}　待ち {C.fmt_fun(r['machi_fun'])}", T.FS_SMALL,
+                              color=T.BAND_STOP if r.get("hyoujun_chouka") else T.SUB, max_lines=1, expand=True)]
+                       + ([C.txt(f"納期 {r['nouki_bi'][5:].replace('-', '/')}", T.FS_SMALL, bold=bool(r.get("nouki_okure")),
+                                 color=T.ORANGE if r.get("nouki_okure") else T.SUB, no_wrap=True)] if r.get("nouki_bi") else []),
+                       spacing=8),
             ], spacing=2, tight=True, expand=True)
             side = ft.Row([C.txt(state, T.FS_SUB, bold=True, color=T.BAND_STOP if tone == "stop" else T.PRIMARY_DARK),
                            ft.Icon(ft.Icons.CHEVRON_RIGHT, size=22, color=T.FAINT)], spacing=2, tight=True)
@@ -300,8 +335,8 @@ class Jisseki:
         rows = dekiru if self.tab == 0 else chuu
         scan = C.ScanField(self.ctx, "現品票をスキャン", self.on_scan_list, candidates=self.kouho_lots, key="scan_list")
         # 数量（右寄せ）と工程（左寄せ）が接して読み違えないよう、間に空きの列を置き、工程番号は小札にする
-        table = C.Table([("現品票番号", 220), ("品名", 3), ("数量", 100, "right"), ("", 20), ("工程", 3),
-                         ("状態", 110), ("待ち", 210, "right")], on_row_click=self.open_lot)
+        table = C.Table([("現品票番号", 200), ("品名", 3), ("数量", 100, "right"), ("", 20), ("工程", 3),
+                         ("状態・納期", 140), ("待ち", 180, "right")], on_row_click=self.open_lot)
         cells = []
         for r in rows:
             no = C.genpin_no(r["genpinhyo_no"], T.FS_BODY + 1)
@@ -317,7 +352,7 @@ class Jisseki:
                          vertical_alignment=ft.CrossAxisAlignment.END)
             koutei = ft.Row([C.badge(str(r["step_no"]), "neutral"), C.txt(r["koutei_mei"], T.FS_BODY, expand=True)],
                             spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
-            cells.append([no, name, qty, "", koutei, r["joutai"],
+            cells.append([no, name, qty, "", koutei, _joutai_cell(r),
                           ft.Row(wait, spacing=8, alignment=ft.MainAxisAlignment.END, tight=True)])
         table.set_rows(cells, keys=[r["genpinhyo_no"] for r in rows],
                        empty_text="着手できるロットはありません" if self.tab == 0 else "作業中のロットはありません")
@@ -374,9 +409,13 @@ class Jisseki:
             C.label_value("品名", lot["hinmoku_mei"], sub=_hin(lot)),
             C.label_value("工程", f"{kt['step_no']} {kt['koutei_mei']}"),
         ]
+        if lot.get("seizou_shiji_no"):   # 製造指示（納期・急ぎ。DESIGN_NOTES 166）
+            items.append(C.label_value("製造指示", lot["seizou_shiji_no"], size=T.FS_SUB,
+                                       sub=f"納期 {lot.get('seizou_nouki_bi') or '—'}"
+                                           + ("　急ぎ" if lot.get("seizou_yuusendo_kbn") == "HIGH" else "")))
         if y.get("souchi_hitsuyou") or (j and j.get("souchi")):
             if j and j.get("souchi"):
-                sv = "、".join(s["souchi_cd"] for s in j["souchi"])
+                sv = _souchi_hyouji(j["souchi"])
             elif self.souchi:
                 sv = self.souchi["souchi_cd"]
             else:
@@ -460,6 +499,8 @@ class Jisseki:
             if y["souchi_hitsuyou"] and not self.souchi:
                 return "使う装置をスキャンしてください"
             return "「開始」を押して着手します"
+        if st in ("SAGYOU_CHUU", "CHUUDAN") and y["errors"]:   # 作業中に保留などになった（DESIGN_NOTES 160）
+            return "解除を待つか、「その他」から着手を取り消します"
         if st == "SAGYOU_CHUU":
             if y.get("kansan_error"):
                 return None
@@ -556,6 +597,9 @@ class Jisseki:
                     acts.append(C.primary_button("作業に加わる", lambda: self.add_worker(self.u["sagyousha_cd"]),
                                                  height=T.BTN_H, width=180, key="btn_join"))
                 center.append(C.error_to_panel(c, actions=acts))
+            if st in ("SAGYOU_CHUU", "CHUUDAN"):
+                for e in y["errors"][:1]:   # 作業中に保留・不合格になった。再開・完了は止まる（DESIGN_NOTES 160）
+                    center.append(C.error_to_panel(e))
             if self.scan_err:
                 center.append(C.error_to_panel(self.scan_err))
             elif self.last:
@@ -606,7 +650,7 @@ class Jisseki:
         ]
         if y.get("souchi_hitsuyou") or (j and j.get("souchi")):
             if j and j.get("souchi"):
-                sv = "、".join(s["souchi_cd"] for s in j["souchi"])
+                sv = _souchi_hyouji(j["souchi"])
             else:
                 sv = self.souchi["souchi_cd"] if self.souchi else "未スキャン"
             items.append(("装置", sv))
@@ -628,19 +672,43 @@ class Jisseki:
             C.txt(name, 30, bold=True, color=big_color, no_wrap=True),
             ft.Row([C.txt("作業時間", T.FS_SUB, color=T.SUB), time_ctrl], spacing=10,
                    vertical_alignment=ft.CrossAxisAlignment.END),
+            *self.sc_shiji_rows(),
             ft.Container(height=1, bgcolor=T.LINE, margin=ft.Margin.symmetric(vertical=4)),
             C.kv_row("投入", sc["tounyuu"], unit=tani),
         ]
         if sc.get("keisuu") not in (None, 1) and sc.get("moto_tani") != tani:
             body.append(C.txt(f"（{C.fmt_qty(sc['tounyuu_moto'])} {sc['moto_tani']} を換算）", T.FS_SMALL, color=T.SUB))
-        body += [C.kv_row("良品", sc["ryouhin"], unit=tani),
-                 C.kv_row("不良", sc["furyou"], unit=tani, color=T.RED if sc["furyou"] else None),
+        # 良品と不良は1行に並べる（960×768 でも、カードの下の操作を送らずに見せるため）
+        body += [ft.Row([ft.Container(C.kv_row("良品", sc["ryouhin"], unit=tani), expand=1),
+                         ft.Container(C.kv_row("不良", sc["furyou"], unit=tani, color=T.RED if sc["furyou"] else None),
+                                      expand=1)], spacing=20),
                  C.kv_row("残り", sc["nokori"], unit=tani, size=26)]
         taishou = y.get("taishou") or []
         if len(taishou) > 1:
             body.append(C.txt("一緒に加工", T.FS_SMALL, color=T.SUB))
             body += [C.txt(f"{t['genpinhyo_no']}　{C.fmt_qty(t['suuryou'])}", T.FS_SUB) for t in taishou]
         return C.state_card("作業", body, tone=tone, state=name, key="sc_work_card")
+
+    def sc_shiji_rows(self) -> list[ft.Control]:
+        """作業カードの製造指示の1行（作業時間の下）：番号と「急ぎ」・「在庫切れ」の小札、右に納期（過ぎていれば橙）。
+        標準の左の情報欄・作業リストと同じ内容（DESIGN_NOTES 166・194）。指示の無いかんばんのロットは「かんばん」と
+        在庫切れの小札だけ。指示もかんばんの在庫切れも無いロットでは何も足さない。右の列は 320px なので1行に詰め、
+        入らないとき（急ぎと在庫切れが両方付くなど）だけ折り返す。"""
+        lot = self.y["lot"]
+        sn = lot.get("seizou_shiji_no")
+        badges = _isogi_badges({"yuusendo_kbn": lot.get("seizou_yuusendo_kbn"), "zaiko_kire": lot.get("zaiko_kire")})
+        if not sn and not badges:
+            return []
+        if sn:
+            okure = bool(lot.get("seizou_nouki_okure"))
+            left = ft.Row([C.txt(sn, T.FS_SMALL, bold=True, no_wrap=True)] + badges, spacing=6, tight=True,
+                          vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            parts = [left, C.txt(f"納期 {lot.get('seizou_nouki_bi') or '—'}", T.FS_SMALL, bold=True, no_wrap=True,
+                                 color=T.ORANGE if okure else T.TEXT)]
+        else:
+            parts = [C.txt("かんばん", T.FS_SMALL, color=T.SUB), ft.Row(badges, spacing=6, tight=True)]
+        return [ft.Row(parts, spacing=6, run_spacing=4, wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                       vertical_alignment=ft.CrossAxisAlignment.CENTER, key="sc_shiji")]
 
     def sc_buttons(self) -> ft.Control:
         """作業カードの下の丸ボタン（中断する・保留する は淡いオレンジ地。押せないときは灰色＋理由の1行）。"""
@@ -855,7 +923,9 @@ class Jisseki:
         async def go(code):
             r = await self.guarded(lambda: kj.chuudan(self.db, self.u["user_cd"], self.jid(), code))
             if r:
-                self.last = {"kind": "warn", "text": f"中断しました（{label('CHUUDAN_RIYUU_CD', code)}）"}
+                teishi = r.get("souchi_teishi")   # 装置異常なら装置も停止にした（DESIGN_NOTES 179）
+                self.last = {"kind": "warn", "text": f"中断しました（{label('CHUUDAN_RIYUU_CD', code)}）"
+                             + (f"　装置 {'、'.join(teishi)} を停止にしました" if teishi else "")}
                 await self.reload()
                 self.draw()
                 self.ctx.log("chuudan", code)
@@ -865,7 +935,8 @@ class Jisseki:
     async def saikai(self):
         r = await self.guarded(lambda: kj.saikai(self.db, self.u["user_cd"], self.jid()))
         if r:
-            self.last = {"kind": "ok", "text": "再開しました"}
+            fukki = r.get("souchi_fukki")
+            self.last = {"kind": "ok", "text": "再開しました" + (f"　装置 {'、'.join(fukki)} を稼働に戻しました" if fukki else "")}
             await self.reload()
             self.draw()
             self.ctx.log("saikai")
@@ -1082,14 +1153,30 @@ class Jisseki:
             self.ctx.notify("次の製品を変えられるのは、引き継いでまだ着手していないロットだけです", "warn")
             return
         kouho = r["kouho"]
-        items = [{"value": str(i), "label": c["hinmoku_mei"],
-                  "sub": f"{_hin(c)}　最初の工程 {c['step_no']} {c['koutei_mei']}　{c['jisshi_kyoten_mei']}",
-                  "trailing": "いま" if c["genzai"] else None, "disabled": c["genzai"]} for i, c in enumerate(kouho)]
+        for c in kouho:   # いまの製品の指示はいま充てている指示（選び直しの既定）
+            if c["genzai"]:
+                self.hk_shiji[(self.no, c["seihin_bop_id"])] = r.get("seizou_shiji_no") or ""
+
+        def shiji_sub(c):
+            if not c.get("shiji"):
+                return ""
+            sn = self.shiji_of(self.no, c)
+            return f"　製造指示 {sn}" if sn else "　製造指示なし"
+
+        # いまの製品は、充てる製造指示を選び直すときだけ選べる（指示の候補があるとき）
+        items = [{"value": str(i), "label": c["hinmoku_mei"] + ("（製造指示を変える）" if c["genzai"] and c.get("shiji") else ""),
+                  "sub": f"{_hin(c)}　最初の工程 {c['step_no']} {c['koutei_mei']}　{c['jisshi_kyoten_mei']}" + shiji_sub(c),
+                  "trailing": "いま" if c["genzai"] else None, "disabled": c["genzai"] and not c.get("shiji")}
+                 for i, c in enumerate(kouho)]
         items.append({"value": "mitei", "label": "未定に戻す", "sub": "在庫に戻し、次の製品待ちにします"})
 
         async def chosen(v):
             if v != "mitei":
-                await self.select_hikitsugi(self.no, kouho[int(v)])
+                c = kouho[int(v)]
+                if c["genzai"]:
+                    self.pick_hk_shiji(self.no, c, c["seihin_bop_id"])
+                else:
+                    await self.select_hikitsugi(self.no, c)
                 return
             r2 = await self.guarded(lambda: kj.hikitsugi_torikeshi(self.db, self.u["user_cd"], self.no))
             if r2:
@@ -1101,35 +1188,84 @@ class Jisseki:
 
         C.choice_dialog(self.ctx, "次の製品を変える", items, chosen)
 
+    def shiji_of(self, no: str, c: dict) -> str:
+        """候補 c に充てる製造指示の番号（"" は指示なし）。選び直したもの → 開いたときの指示 → 既定（残りが足りる先頭）。"""
+        k = (no, c["seihin_bop_id"])
+        if k in self.hk_shiji:
+            return self.hk_shiji[k]
+        p = self.shiji_param
+        if p and any(s["seizou_shiji_no"] == p and (s["tariru"] or s["genzai"]) for s in c.get("shiji") or []):
+            return p
+        return c.get("shiji_kitei") or ""
+
+    def pick_hk_shiji(self, no: str, c: dict, chosen: int | None):
+        """候補に充てる製造指示を選ぶ（優先度→納期の順。残りが足りないものは選べない）。選んだ製品ならすぐ引き継ぎ直す。"""
+        cur = self.shiji_of(no, c)
+        items = [{"value": s["seizou_shiji_no"], "label": s["seizou_shiji_no"],
+                  "sub": f"納期 {s['nouki_bi']}　残り {C.fmt_qty(s['nokori'])} {s['tani']}"
+                         + ("　急ぎ" if s["yuusendo_kbn"] == "HIGH" else "") + ("" if s["tariru"] else "　足りません"),
+                  "trailing": "いま" if s["seizou_shiji_no"] == cur else None,
+                  "disabled": not s["tariru"]} for s in c.get("shiji") or []]
+        items.append({"value": "", "label": "指示なし", "trailing": "いま" if not cur else None})
+
+        async def picked(v):
+            self.hk_shiji[(no, c["seihin_bop_id"])] = v or ""
+            self.ctx.log("hikitsugi-shiji", {"no": no, "seihin": c["itm_cd"], "shiji": v or None})
+            if c["seihin_bop_id"] == chosen or (self.scene == "work" and c.get("genzai")):
+                await self.select_hikitsugi(no, c, force=True)
+            else:
+                self.draw()
+
+        C.choice_dialog(self.ctx, f"{c['hinmoku_mei']} に充てる製造指示", items, picked)
+
     def hikitsugi_block(self, no: str, hk: dict, chosen: int | None, key: str) -> list[ft.Control]:
-        """次の製品の選択ボタン（2つずつの行）。不合格・保留中なら選べず、理由を出す。"""
+        """次の製品の選択ボタン（2つずつの行）と、その下の充てる製造指示（候補に指示があるとき）。不合格・保留中なら選べず、
+        理由を出す。"""
         ok = not hk.get("errors")
         out: list[ft.Control] = [C.txt("次の製品を選んでください（決まるまで在庫に置きます）", T.FS_SMALL, color=T.SUB,
                                        bold=True)]
-        btns = [C.button(c["hinmoku_mei"], (lambda c=c: self.select_hikitsugi(no, c)), disabled=not ok,
+        btns = []
+        for c in hk["kouho"]:
+            b = C.button(c["hinmoku_mei"], (lambda c=c: self.select_hikitsugi(no, c)), disabled=not ok,
                          selected=c["seihin_bop_id"] == chosen, expand=True, height=T.BTN_H_MAIN,
                          sub=f"{_hin(c)}　最初の工程 {c['step_no']} {c['koutei_mei']}"
                              + (f"（{c['jisshi_kyoten_mei']}）" if c["idou_hitsuyou"] else ""),
-                         key=f"hk_{key}_{c['seihin_bop_id']}") for c in hk["kouho"]]
+                         key=f"hk_{key}_{c['seihin_bop_id']}")
+            if c.get("shiji"):
+                sn = self.shiji_of(no, c)
+                s = next((x for x in c["shiji"] if x["seizou_shiji_no"] == sn), None)
+                b = ft.Column([b, C.button(f"製造指示 {sn}　納期 {s['nouki_bi'][5:].replace('-', '/')}" if s else "製造指示なし",
+                                           (lambda c=c: self.pick_hk_shiji(no, c, chosen)), kind="text", height=36,
+                                           size=T.FS_SUB, icon=ft.Icons.ASSIGNMENT_OUTLINED, disabled=not ok,
+                                           key=f"hks_{key}_{c['seihin_bop_id']}")],
+                              spacing=2, tight=True, expand=True)
+            btns.append(b)
         for i in range(0, len(btns), 2):
             row: list[ft.Control] = btns[i:i + 2]
             if len(row) == 1 and len(btns) > 1:
                 row.append(ft.Container(expand=True))
-            out.append(ft.Row(row, spacing=T.GAP))
+            # 片方だけに製造指示の行が付くと高さが変わるので、上端をそろえる
+            out.append(ft.Row(row, spacing=T.GAP, vertical_alignment=ft.CrossAxisAlignment.START))
         if not ok:
             out.append(C.error_to_panel(hk["errors"][0]))
         return out
 
-    async def select_hikitsugi(self, no: str, c: dict):
-        """次の製品を選ぶ（kj.hikitsugi）。作業画面なら読み直して、その製品の最初の工程の開始待ちを出す。"""
-        if self.scene == "result" and self.hikitsugi_sel.get(no) == c["seihin_bop_id"]:
+    async def select_hikitsugi(self, no: str, c: dict, force: bool = False):
+        """次の製品を選ぶ（kj.hikitsugi。充てる製造指示も渡す）。作業画面なら読み直して、その製品の最初の工程の開始待ちを出す。"""
+        if self.scene == "result" and self.hikitsugi_sel.get(no) == c["seihin_bop_id"] and not force:
             return
-        r = await self.guarded(lambda: kj.hikitsugi(self.db, self.u["user_cd"], no, c["seihin_bop_id"]))
+        sn = self.shiji_of(no, c) if c.get("shiji") else ""
+        r = await self.guarded(lambda: kj.hikitsugi(self.db, self.u["user_cd"], no, c["seihin_bop_id"],
+                                                    seizou_shiji_no=sn or None))
         if not r:
             return
         self.hikitsugi_sel[no] = c["seihin_bop_id"]
-        self.ctx.log("hikitsugi", {"no": no, "seihin": c["itm_cd"], "koutei": c["koutei_mei"]})
-        self.ctx.notify(f"{no} の次の製品を「{c['hinmoku_mei']}」にしました")
+        self.hk_shiji[(no, c["seihin_bop_id"])] = sn
+        self.ctx.log("hikitsugi", {"no": no, "seihin": c["itm_cd"], "koutei": c["koutei_mei"], "shiji": sn or None})
+        self.ctx.notify(f"{no} の次の製品を「{c['hinmoku_mei']}」にしました" + (f"（製造指示 {sn}）" if sn else ""))
+        if self.scene == "result":
+            # 充てた指示の残りが変わるので、結果の候補を読み直す（同じ製品の他のロットの「足りる」を正しくする）
+            await self.refresh_result_hikitsugi()
         if self.scene == "work" and no == self.no:
             self.last = None
             await self.reload()
@@ -1158,6 +1294,8 @@ class Jisseki:
                  ("保留", "保留中" if lot["horyuu_flg"] else "なし"),
                  ("所在", f"{lot['shozai_kyoten_cd']} {lot['shozai_kyoten_mei']}"
                           f"{('　' + lot['shozai_hokan_basho_mei']) if lot.get('shozai_hokan_basho_mei') else ''}")]
+        if lot.get("seizou_shiji_no"):
+            pairs.append(("製造指示", f"{lot['seizou_shiji_no']}　納期 {str(lot['seizou_nouki_bi'])[:10]}"))
         if lot.get("gaibu_shiji_no"):
             pairs.append(("外部指示番号", lot["gaibu_shiji_no"]))
         t = C.Table([("項目", 120), ("値", 3)], scroll=False, row_height=40)
@@ -1473,6 +1611,15 @@ class Jisseki:
                     ft.Container(ft.Column(center, spacing=12, expand=True), expand=True, padding=ft.Padding.all(16)),
                     right], spacing=0, expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH),
         ], spacing=0, expand=True)
+
+    async def refresh_result_hikitsugi(self):
+        """登録結果のロットの次の製品の候補（製造指示の残り）を読み直す。"""
+        for x in self.res["lots"]:
+            ik = x.get("ikisaki") or {}
+            if ik.get("hikitsugi"):
+                r = await self.guarded(lambda no=x["genpinhyo_no"]: kj.hikitsugi_kouho(self.db, no))
+                if r and r["kouho"]:
+                    ik["hikitsugi"] = {k: r[k] for k in ("joutai", "kouho", "errors", "torikeshi_dekiru")}
 
     def result_detail(self):
         nos = [self.res["moto_lot"]["genpinhyo_no"]] + [x["genpinhyo_no"] for x in self.res["lots"]]

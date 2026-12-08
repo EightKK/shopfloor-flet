@@ -56,6 +56,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | HIKITSUGI_FUKA |  | ERROR | ロット {genpinhyo_no} は工程の途中にあるため、次の製品を選べません。製品BOP の工程がすべて終わり、在庫になったロットで選んでください。 |
 | HIKITSUGI_SAKI_FUMEI |  | ERROR | 選んだ製品は、このロットの次の製品の候補にありません。 |
 | HIKITSUGI_TORIKESHI_FUKA |  | ERROR | ロット {genpinhyo_no} は次の製品の工程に着手したか移動したため、次の製品を未定に戻せません。 |
+| KANRYOU_TORIKESHI_SHOCHI_ZUMI |  | ERROR | ロット {genpinhyo_no} は不適合 {futekigou_no} で処置（{shochi}）が決まっているため、この完了を取り消せません（処置は取り消せません）。 |
 | HIKITSUGI_ZUMI |  | ERROR | ロット {genpinhyo_no} は次の製品に引き継いでいます。先に次の製品を未定に戻してください。 |
 | SAIBAN_HANI_NASHI |  | ERROR | 拠点 {kyoten_cd} に使える現品票番号の範囲がありません。システム管理者に範囲の割り当てを頼んでください。 |
 | GENPINHYO_NO_FUSEI |  | ERROR | 現品票番号 {genpinhyo_no} はこの拠点の番号範囲に無いか、すでに使われています。 |
@@ -76,6 +77,8 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | UKEIRE_MOTO_FUSEI |  | ERROR | 受入元の指定が正しくありません：{riyuu}。 |
 | HINMOKU_TAIOU_NASHI |  | ERROR | 品目 {itm_cd} に対応する受入法人の品目がありません（グループ共通品目の対応を登録してください）。 |
 | REWORK_SENI_NASHI |  | ERROR | このロットの工程にはリワークの遷移ルールがありません。 |
+| REWORK_CHUU |  | ERROR | ロット {genpinhyo_no} はリワーク中のため{sousa}できません。復帰先の工程を終えてから行ってください（リワークをやめるときは廃棄します）。 |
+| REWORK_RANK_FUKUSUU |  | ERROR | リワーク中のロットは復帰先まで1ロットで流すため、ランクを1つにまとめて完了してください（{rank} に分かれています）。 |
 | HORYUU_NASHI |  | ERROR | 解除できる保留がありません。 |
 | KENSA_KIKAKU_NASHI |  | ERROR | 品目 {itm_cd} の工程 {koutei_cd} の検査規格がありません。 |
 | TANI_KANSAN_NASHI |  | ERROR | {moto_tani} から {saki_tani} への換算がありません。品目 {itm_cd} の単位換算を登録してください。 |
@@ -124,6 +127,40 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | JUCHU_NOUKI_OKURE |  | WARN | 納期 {nouki_bi} を過ぎています（残 {zan}）。 |
 | JUCHU_HIKIATE_FUSOKU |  | WARN | 納期 {nouki_bi}（{made}）で、引当が {fusoku} 足りません。 |
 | JUCHU_JIDOU_KAIJO |  | WARN | {genpinhyo_no} の引当 {suuryou} を自動で外しました（{riyuu}）。再引当してください。 |
+| SEIZOU_SHIJI_JOUTAI |  | ERROR | 製造指示 {seizou_shiji_no} は{joutai}のため、この操作はできません。 |
+| SEIZOU_SHIJI_CHOUKA |  | ERROR | 製造指示 {seizou_shiji_no} の残り（指示数量 − 着手分）は {nokori} {tani} です（指定 {suuryou}）。数量を減らすか、指示数量を変えてください。 |
+| SEIZOU_SHIJI_FUICCHI |  | ERROR | 製造指示 {seizou_shiji_no} と{koumoku}が違います（指示：{shiji}、指定：{shitei}）。 |
+| SEIZOU_SUURYOU_KAGEN |  | ERROR | 指示数量を {suuryou} にできません。着手分（発行・引継ぎ）の {chakushu} より少なくできません。 |
+| SEIZOU_TORIKESHI_FUKA |  | ERROR | 製造指示 {seizou_shiji_no} はロットを充てた（発行・引継ぎ）ため取り消せません。残りを止めるときは打切りにしてください。 |
+| SEIZOU_HIKITSUGI_CHOUKA |  | ERROR | 製造指示 {seizou_shiji_no} の残り（指示数量 − 着手分）は {nokori} {tani} で、{genpinhyo_no} の {suuryou} {tani} を充てると作りすぎになります。ロットを分割するか、指示数量を変えてください。 |
+| SEIZOU_RIYUU_NASHI |  | ERROR | 打切りの理由を入れてください。 |
+| SEIZOU_HIZUKE_FUSEI |  | ERROR | 日付が正しくありません（{hizuke}）。年-月-日で入れてください。 |
+| SEIZOU_KYOTEN_FUSEI |  | ERROR | 拠点 {kyoten_cd} は製品BOPの法人の拠点ではないため、製造拠点にできません。 |
+| SEIZOU_JUCHU_FUSEI |  | ERROR | 受注 {juchu_no} の行 {gyou_no} から製造指示を作れません（{riyuu}）。 |
+| SEIZOU_NOUKI_OKURE |  | WARN | 納期 {nouki_bi} を過ぎています（未完了 {zan}）。 |
+| SEIZOU_OKURE_MIKOMI |  | WARN | {genpinhyo_no} は残りの工程の標準LTで {mikomi_bi} に終わる見込みで、納期 {nouki_bi} に遅れます。 |
+| SEIZOU_HAKKOU_OKURE |  | WARN | 着手期限 {kigen_bi}（納期 {nouki_bi} − 標準LT {lt} 日）を過ぎて、未着手が {mi_chakushu} 残っています。 |
+| SOUCHI_JOUTAI_FUSEI |  | ERROR | 装置の状態 {joutai} は選べません。 |
+| SOUCHI_RIYUU_HITSUYOU |  | ERROR | {joutai}にする理由を選んでください。 |
+| SOUCHI_JOUTAI_ONAJI |  | ERROR | {souchi_cd} はすでに{joutai}です。 |
+| SOUCHI_JOUTAI_HOSHU_FUKA |  | ERROR | {souchi_cd} の稼働状態はマスタ保守では変えられません（今は{joutai}）。設備の画面で変えてください。 |
+| SOUCHI_KIKAN_FUSEI |  | ERROR | 集計の期間が正しくありません。開始を終了より前にしてください。 |
+| KIGEN_GIRE |  | ERROR | ロット {genpinhyo_no} は使用期限（{kigen}）を過ぎています。品質管理に使用期限の見直しか処置（廃棄など）を頼んでください。 |
+| KIGEN_FUSEI |  | ERROR | 使用期限（{kigen}）が製造日（{seizou_bi}）より前です。日付を見直してください。 |
+| KIGEN_RIYUU_NASHI |  | ERROR | 使用期限を変える理由を入れてください。 |
+| KIGEN_ONAJI |  | ERROR | 使用期限が今と同じです（{kigen}）。 |
+| KIGEN_HENKOU_FUKA |  | ERROR | ロット {genpinhyo_no} は{joutai}のため、使用期限を変えられません。 |
+| SHUKKA_KENSA_MI |  | ERROR | ロット {genpinhyo_no} は出荷前検査が済んでいません（品質：{hinshitsu}）。品質・訂正で検査結果（合格・条件付き）を記録してから顧客へ出荷してください。 |
+| KOKYAKU_SHUKKA_ZAIKO_NOMI |  | ERROR | ロット {genpinhyo_no} は{joutai}です。顧客へは工程を終えた在庫だけを出荷できます。 |
+| KANBAN_HOJUU_NASHI |  | ERROR | {hin}（{kyoten_cd}）のかんばんに補充待ちがありません（枚数 {maisuu}、仕掛 {shikakari}、在庫 {zaiko}）。 |
+| KANBAN_FUICCHI |  | ERROR | {hin}（{kyoten_cd}）のかんばんと{koumoku}が違います（設定：{settei}、指定：{shitei}）。 |
+| KANBAN_SHIJI_DOUJI |  | ERROR | かんばんと製造指示は同時に指定できません。どちらか一方で発行してください。 |
+| KANBAN_BOP_NASHI |  | ERROR | {itm_cd} に今日使える承認済の製品BOP がありません。製品BOP を承認してください。 |
+| KANBAN_HAKKOU_HINMOKU |  | ERROR | {itm_cd} の製品BOP（版{han}）の最初のステップの品目から、発行する品目が決まりません。発行する品目を選んでください。 |
+| KANBAN_JUUFUKU |  | ERROR | 拠点 {kyoten_cd} の {itm_cd} のかんばんはもう登録されています。登録済の設定を変えてください。 |
+| KANBAN_KYOTEN_FUSEI |  | ERROR | 拠点 {kyoten_cd} は品目の法人の自社拠点ではないため、かんばんを置けません。 |
+| KANBAN_MAISUU_FUSEI |  | ERROR | 枚数が正しくありません（{maisuu}）。1以上の整数を入れてください。 |
+| KANBAN_HAKKOU_SUURYOU_NASHI |  | ERROR | 発行する品目が対象品目と違うため、発行数量を入れてください。 |
 | TANKA_FUSEI |  | ERROR | 単価が正しくありません（{tanka}）。0以上の数を入れてください。 |
 | TANKA_SHIME_ZUMI |  | ERROR | 受入 {ukeire_no} は {nengetsu} の月次締めに入っているため、単価を直せません。 |
 | TANKA_MASTER_SHIME_ZUMI |  | ERROR | {taishou}の有効開始日 {tekiyou_kaishi_bi} は月次締めが済んだ {nengetsu} 以前のため、登録・変更・削除できません。有効開始日を {tsugi} 以後にした行を足してください。 |
@@ -146,12 +183,13 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | SHOCHI_FUSEI |  | ERROR | 処置の区分が正しくありません（{shochi_kbn}）。 |
 | HORYUU_KAIJO_FUKA |  | ERROR | ロット {genpinhyo_no} は不合格か、処置前の不適合があるため、保留だけを解除できません。処置（特別採用・リワーク・廃棄）を決めてください。 |
 | KENSA_MI_NYUURYOKU |  | ERROR | 判定していない検査項目があります（項目 {koumoku}）。測定値か OK・NG を入れてください。 |
+| KENSA_HANTEI_FUSEI |  | ERROR | NG の検査項目があるため、総合判定を合格にできません（項目 {koumoku}）。不合格か条件付きを選ぶか、測定値・判定を見直してください。 |
 
 ## genpinhyo.py
 
 現品票：採番・発行（仕掛開始）・再発行。
 
-### `genpinhyo.hakkou(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int, suuryou, kyoten_cd: str | None = None, gaibu_shiji_no: str | None = None, genpinhyo_no: str | None = None, youto: str = NORMAL) -> dict`
+### `genpinhyo.hakkou(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int, suuryou, kyoten_cd: str | None = None, gaibu_shiji_no: str | None = None, genpinhyo_no: str | None = None, youto: str = NORMAL, seizou_shiji_no: str | None = None, kanban_id: int | None = None) -> dict`
 
 ```text
 現品票を発行して仕掛を始める（仕掛開始）。
@@ -164,11 +202,18 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
     gaibu_shiji_no… 外部指示番号（参照のみ。検証・集計に使わない）
     genpinhyo_no  … 事前印刷のラベル番号を使うとき（拠点の範囲内で未使用であること）
     youto         … 用途 NORMAL/SAMPLE/EVAL
-記録: T_LOT（仕掛中・未判定・最初のステップの待ち）、T_GENPINHYO_HAKKOU_RIREKI（仕掛開始）、
-      T_LOT_UKEHARAI（産出＋、発生元＝現品票発行）、T_LOT_KOUTEI_RIREKI（到着）
+    seizou_shiji_no … 製造指示（任意）。未完了で、製品BOP・品目・発行拠点が指示と同じで、着手分＋この数量が指示数量以下で
+                      あること（着手分＝発行・引継ぎ）。ロットを指示に紐づけ、充当（発行）を記録し、指示の完了を見直す
+                      （DESIGN_NOTES 162・164・187）
+    kanban_id     … かんばん（任意。製造指示と同時には指定できない）。製品BOP（今日使う版）・品目・発行拠点・数量が設定どおりで、
+                      同じトランザクションで数え直した補充待ちが 1 以上であること（DESIGN_NOTES 193）
+記録: T_LOT（仕掛中・未判定・最初のステップの待ち。製造指示）、T_GENPINHYO_HAKKOU_RIREKI（仕掛開始）、
+      T_LOT_UKEHARAI（産出＋、発生元＝現品票発行）、T_LOT_KOUTEI_RIREKI（到着）、T_SEIZOU_SHIJI_JUUTOU（製造指示のとき）
 戻り値: {'lot': lot_summary, 'genpinhyo_no', 'koutei': {'step_no','koutei_mei','jisshi_kyoten_cd','jisshi_kyoten_mei'},
-         'genpinhyo_hakkou_rireki_id'}
-例外: BOP_MI_SHOUNIN, BOP_HINMOKU_CHIGAI, SAIBAN_HANI_NASHI, GENPINHYO_NO_FUSEI
+         'genpinhyo_hakkou_rireki_id', 'seizou_shiji_no', 'kanban_id'}
+例外: BOP_MI_SHOUNIN, BOP_HINMOKU_CHIGAI, SAIBAN_HANI_NASHI, GENPINHYO_NO_FUSEI,
+      SEIZOU_SHIJI_JOUTAI, SEIZOU_SHIJI_FUICCHI, SEIZOU_SHIJI_CHOUKA（製造指示を指定したとき）、
+      KANBAN_SHIJI_DOUJI, KANBAN_FUICCHI, KANBAN_HOJUU_NASHI, KANBAN_BOP_NASHI, KANBAN_HAKKOU_HINMOKU（かんばんを指定したとき）
 ```
 
 ### `genpinhyo.hakkou_rireki(db: Database, genpinhyo_no: str) -> list[dict]`
@@ -224,7 +269,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
          'message': None | BUZAI_FUSOKU の to_dict（06章 No8「あと 0.39 L。もう1本スキャンしてください」）,
          'buzai_list': 全部材の行, 'nokori_tensuu': 未完了の品目数}
 例外: BUZAI_HINMOKU_CHIGAI（No7。記録しない）、BUZAI_SHIYOU_FUKA（保留中・不合格・消費済・着手中・
-      ほかの作業で使い切り など。No7）、HAIBUN_ZUMI（出荷の準備に配分済み）、HIKIATE_ZUMI（受注の引当を割る）、BUZAI_JUUFUKU、BUZAI_SUMI、BUZAI_HITSUYOU_NASHI、JISSEKI_JOUTAI、LOT_NASHI
+      ほかの作業で使い切り など。No7）、KIGEN_GIRE（使用期限切れ）、HAIBUN_ZUMI（出荷の準備に配分済み）、HIKIATE_ZUMI（受注の引当を割る）、BUZAI_JUUFUKU、BUZAI_SUMI、BUZAI_HITSUYOU_NASHI、JISSEKI_JOUTAI、LOT_NASHI
 ```
 
 ### `koutei_jisseki.chakushu_torikeshi(db: Database, user: str, koutei_jisseki_id: int) -> dict`
@@ -241,8 +286,10 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 
 ```text
 中断：作業中の区間を中断理由つきで閉じ、工程実績を中断にする（ロットは着手中のまま）。
+理由が装置異常なら、使っている装置（稼働のもの）を停止（理由＝故障）にし、装置状態履歴にこの工程実績を結ぶ。同じ装置で作業中の
+ほかの工程実績も中断になる（souchi.chuudan_teishi。DESIGN_NOTES 179）。
 
-戻り値: _jisseki_view の dict
+戻り値: _jisseki_view の dict ＋ 'souchi_teishi': [停止にした装置コード]
 例外: CHUUDAN_RIYUU_HITSUYOU、JISSEKI_JOUTAI
 ```
 
@@ -257,16 +304,22 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 例外: FURYOU_RIYUU_FUMEI、SUURYOU_FUSEI、JISSEKI_JOUTAI
 ```
 
-### `koutei_jisseki.hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: int) -> dict`
+### `koutei_jisseki.hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: int, *, seizou_shiji_no: str | None = None) -> dict`
 
 ```text
 ロットを次の製品BOP に引き継ぐ（選び直しも同じ）。同じロット・同じ現品票番号のまま、製品BOP を付け替えて
 その最初のステップの待ちにする。
 
-記録: T_LOT（製品BOP・現在の使用箇所・ステップ、工程状態＝待ち、物理状態＝仕掛中）、
-      T_LOT_KOUTEI_RIREKI（事象＝引継ぎ：引き継ぐ元の位置、続けて 到着：次の製品の最初のステップ）
-戻り値: {'lot': lot_summary, 'hikitsugi': 選んだ候補（hikitsugi_kouho の 'kouho' の1つ）}
-例外: HIKITSUGI_FUKA（対象外）、HIKITSUGI_SAKI_FUMEI（候補に無い）、FUGOUKAKU、HORYUU_CHUU、HIKIATE_ZUMI（受注の引当がある）
+製造指示（DESIGN_NOTES 186・188）：ロットは前の指示から外れる（前の指示は T_LOT.MAE_SEIZOU_SHIJI_ID に残し、取消で戻す）。
+seizou_shiji_no を指定すると、ロットをその指示に付け替え、ロットの数量を指示の着手分に数える（製造指示充当＝引継ぎ）。
+指示は候補の 'shiji' にあるもの（未完了・製品BOP・品目・製造拠点＝所在拠点・単位が同じ）で、着手分＋ロットの数量が
+指示数量以下であること。None は指示なしで引き継ぐ。引き継いだ直後のロットを同じ製品で呼ぶと指示だけを選び直す。
+記録: T_LOT（製品BOP・現在の使用箇所・ステップ、工程状態＝待ち、物理状態＝仕掛中、製造指示・引継ぎ前の製造指示）、
+      T_LOT_KOUTEI_RIREKI（事象＝引継ぎ：引き継ぐ元の位置、続けて 到着：次の製品の最初のステップ）、
+      T_SEIZOU_SHIJI_JUUTOU（引継ぎ。選び直しでは前の行を論理削除）
+戻り値: {'lot': lot_summary, 'hikitsugi': 選んだ候補（hikitsugi_kouho の 'kouho' の1つ）, 'seizou_shiji_no'}
+例外: HIKITSUGI_FUKA（対象外）、HIKITSUGI_SAKI_FUMEI（候補に無い）、FUGOUKAKU、HORYUU_CHUU、HIKIATE_ZUMI（受注の引当がある）、
+      SEIZOU_SHIJI_JOUTAI、SEIZOU_SHIJI_FUICCHI、SEIZOU_HIKITSUGI_CHOUKA（製造指示を指定したとき）、REWORK_CHUU
 ```
 
 ### `koutei_jisseki.hikitsugi_kouho(db: Database, genpinhyo_no: str) -> dict`
@@ -279,7 +332,11 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
          'kouho': [{'seihin_bop_id','han','itm_cd','sub1','hinmoku_mei','hinmoku_kbn'（次の製品）,
                     'bop_shiyou_kasho_id','koutei_group_step_id','step_no','koutei_cd','koutei_mei','koutei_group_mei',
                     'step_shubetsu_kbn','jisshi_kyoten_id','jisshi_kyoten_cd','jisshi_kyoten_mei'（最初の工程）,
-                    'idou_hitsuyou'（実施拠点が今の所在と違う）,'genzai'（いま引き継いでいる製品）}],
+                    'idou_hitsuyou'（実施拠点が今の所在と違う）,'genzai'（いま引き継いでいる製品）,
+                    'shiji': [{'seizou_shiji_no','nouki_bi','yuusendo_kbn','shiji_suuryou','chakushu_suu','nokori','tani',
+                               'tariru'（ロットの数量 ≤ 残り）,'genzai'（いま充てている指示）}]（選べる製造指示。優先度→納期）,
+                    'shiji_kitei'（最初に選んでおく指示の番号。無ければ None）}],
+         'seizou_shiji_no'（ロットのいまの製造指示）,
          'errors': [GyoumuError.to_dict()]（不合格・保留中＝候補は出すが選べない）, 'torikeshi_dekiru': bool}
 ```
 
@@ -297,8 +354,10 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 
 ```text
 引き継いだ直後のロットを、次の製品が未定の状態（引き継ぐ元の製品BOP の最後のステップを終えた在庫）に戻す。
+製造指示は引継ぎ前の指示に戻し、引継ぎで充てた分（製造指示充当）を取り消す（DESIGN_NOTES 188）。
 
-記録: T_LOT（元の製品BOP・使用箇所・ステップ、工程状態＝完了、物理状態＝在庫）、T_LOT_KOUTEI_RIREKI（取消による戻り）
+記録: T_LOT（元の製品BOP・使用箇所・ステップ、工程状態＝完了、物理状態＝在庫、製造指示）、T_LOT_KOUTEI_RIREKI（取消による戻り）、
+      T_SEIZOU_SHIJI_JUUTOU（論理削除）
 戻り値: {'lot': lot_summary}
 例外: HIKITSUGI_TORIKESHI_FUKA（着手・移動の後など、引き継いだ直後でない）
 ```
@@ -312,6 +371,13 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 引数: horyuu_riyuu_kbn＝QUALITY/CUSTOMER/INVEST/OTHER、bikou＝画面に出す説明（例「品質の調査」）
 戻り値: {'lot_horyuu_id', 'lot': lot_summary, 'chuudan_koutei_jisseki_id': int|None,
          'jidou_kaijo': [{'juchu_no','gyou_no','genpinhyo_no','suuryou','riyuu'}]（自動で外した引当）}
+```
+
+### `koutei_jisseki.horyuu_chuudan(db: Database, user: str, shori: str, lot_id: int, now) -> int | None`
+
+```text
+保留にしたロットを対象にした作業中（着手）の工程実績があれば、入力済みの内容で中断にする（区間を閉じる。作業時間に
+数えない）。保留（horyuu）とトレースの一括保留が使う（DESIGN_NOTES 159）。戻り値: 中断にした工程実績のID（無ければ None）
 ```
 
 ### `koutei_jisseki.horyuu_kaijo(db: Database, user: str, genpinhyo_no: str) -> dict`
@@ -358,7 +424,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 同じ tanmatsu_torihiki_id で2回呼ばれたら（オフライン再送）、作り直さず最初の結果を返す。
 戻り値: _jisseki_view の dict（koutei_jisseki_id, koutei_jisseki_no, joutai_kbn, chakushu_nichiji, sagyousha, souchi, keika_fun）
         ＋ 'saisou': bool（再送で既存を返したとき True）
-例外: 検証NGの GyoumuError（KOUTEI_MIKANRYOU, JISSHI_KYOTEN_CHIGAI, SHOZAI_CHIGAI, YUSOU_CHUU, HORYUU_CHUU, FUGOUKAKU）、
+例外: 検証NGの GyoumuError（KOUTEI_MIKANRYOU, JISSHI_KYOTEN_CHIGAI, SHOZAI_CHIGAI, YUSOU_CHUU, HORYUU_CHUU, FUGOUKAKU, KIGEN_GIRE）、
       TACHAKUSHU（他の作業者が作業中）、SOUCHI_MI_SCAN, SOUCHI_KATASHIKI_CHIGAI, SOUCHI_KADOU_FUKA, SAGYOUSHA_NASHI
 ```
 
@@ -371,7 +437,9 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
     ryouhin_suu … 良品数（品目が変わらない工程、または産出品目が1つの工程）
     rank_suu    … ランク別の数 {ランクコード: 数}（産出品目が複数＝ランク選別の工程。ランクコード＝産出品目の SUB1）
     furyou      … 不良の理由別の数 {理由コード: 数}。省略時は作業中に登録した数（furyou_touroku）を使う
-検証: 部材がすべて照合済み（BUZAI_MI_SCAN）、読み込んだ部材ロットがまだ使える（保留・不合格・状態・所在・数量。BUZAI_KANRYOU_FUKA）、良品（ランク計）＋不良＝投入数（超過 SUURYOU_CHOUKA＝06章 No9、不足 SUURYOU_FUSOKU）
+検証: 部材がすべて照合済み（BUZAI_MI_SCAN）、対象ロットのすべて（一緒に加工する対象を含む）がまだ使える
+    （保留 HORYUU_CHUU・不合格 FUGOUKAKU・使用期限切れ KIGEN_GIRE・状態や数量 LOT_SHIYOU_FUKA。文言の頭に現品票番号。DESIGN_NOTES 152）、
+    読み込んだ部材ロットがまだ使える（保留・不合格・状態・所在・数量。BUZAI_KANRYOU_FUKA）、良品（ランク計）＋不良＝投入数（超過 SUURYOU_CHOUKA＝06章 No9、不足 SUURYOU_FUSOKU）
 数量の単位: 品目が変わる工程は産出品目の基準単位で入れる。投入は単位換算マスタで換算する（例 3 フープ → 15000 個）。
     換算が無ければ TANI_KANSAN_NASHI。対象ロットが複数（taishou_tsuika）なら投入はその合計で、全部を変換の入力にする。
 品目が変わらないステップ: ロット変換を作らず、ロットの現在ステップを既定の行き先へ進める（工程状態＝待ち）。
@@ -379,6 +447,11 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
     部材を使ったときは種別＝加工の変換で部材→対象ロットの投入を記録する（DESIGN_NOTES）。
 品目が変わる・ランク選別のステップ: T_LOT_HENKAN（加工・組立・選別）と入力（対象ロット全量＋部材）・出力（産出ロットごと）、
     新ロット（仕掛中、既定の行き先の待ち）と現品票（産出時発行）、受払（投入−・産出＋）を記録。対象ロットは消費済・数量0。
+リワークの復帰先（どちらの種類の工程でも）か良品が0なら対象ロットの戻り先・復帰先を空にしてリワークの不適合を完了にし、
+    空にする前の戻り先・復帰先を工程実績の MAE_MODORISAKI_・MAE_FUKKISAKI_KOUTEI_GROUP_STEP_ID に残す（DESIGN_NOTES 203・204・207。
+    産出は受け継がない）。リワークの途中の品目が変わる工程では良品の産出1ロットが戻り先・復帰先を受け継ぎ、不適合をそのロットへ
+    付け替える（良品のランクが2つ以上なら REWORK_RANK_FUKUSUU）。切り出す不良はリワークを受け継がない（DESIGN_NOTES 206）。
+対象ロットの完了の前の物理状態を工程実績ロットの MAE_BUTSURI_JOUTAI_KBN に残す（DESIGN_NOTES 205）。
 戻り値:
   {'koutei_jisseki': _jisseki_view, 'lot_henkan_nos': [..], 'moto_lot': lot_summary,
    'kekka': {'tounyuu','ryouhin','furyou', 'rank': {ランク: 数}},
@@ -395,11 +468,17 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 
 記録: 取消のロット変換（TORIKESHI_TAISHOU_LOT_HENKAN_ID＝元の変換）、打ち消しの T_LOT_UKEHARAI、
       T_LOT_KOUTEI_RIREKI（取消による戻り）。元の変換＝取消、工程実績＝取消。
-      ロットの数量・状態・現在ステップを着手前（待ち）に戻す。この完了で作ったロットは数量0・論理削除。
+      ロットの数量・状態・現在ステップを着手前（待ち）に戻す（物理状態は完了の前の値。DESIGN_NOTES 205）。この完了で作ったロットは数量0・論理削除。
 受注に引き当てたロット（この完了で作ったロット・戻した対象）が使えなくなれば、その引当を自動で外す。
+この完了で作ったロットの処置前（起票だけ）の不適合は論理削除する（DESIGN_NOTES 198）。そのロットを指す記録も片付ける：
+保留は解除、検査結果と明細・使用期限の変更履歴・棚卸の明細は論理削除（DESIGN_NOTES 201）。
+この完了で対象ロットの戻り先・復帰先を空にしていれば戻し、この完了で閉じたリワークの不適合を処置決定に戻す
+（工程実績の MAE_MODORISAKI_・MAE_FUKKISAKI_KOUTEI_GROUP_STEP_ID。DESIGN_NOTES 203・207）。産出ロットへ付け替えた
+リワークの不適合は対象ロットへ戻す（DESIGN_NOTES 206）。
 戻り値: {'koutei_jisseki_id', 'torikeshi_lot_henkan_nos': [..], 'lot': lot_summary（対象ロット）,
          'mukou_lots': [現品票番号]（無効にした新ロット）,'jidou_kaijo': [..]（自動で外した引当）}
-例外: KASHU_SHIYOU_ZUMI（下流で使用済み）、HIKITSUGI_ZUMI（次の製品BOP へ引き継いだ）、JISSEKI_JOUTAI（完了でない）
+例外: KANRYOU_TORIKESHI_SHOCHI_ZUMI（この完了で作ったロットか、完了の後に起票した対象ロットの不適合の処置が決まっている）、
+      KASHU_SHIYOU_ZUMI（下流で使用済み。後の作業の一緒に加工する対象を含む）、HIKITSUGI_ZUMI（次の製品BOP へ引き継いだ）、JISSEKI_JOUTAI（完了でない）
 ```
 
 ### `koutei_jisseki.kensa_kekka_touroku(db: Database, user: str, genpinhyo_no: str, koutei_cd: str, hantei_kbn: str, *, meisai: list[dict] | None = None, nukitori_suu=None) -> dict`
@@ -409,8 +488,11 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 
 引数: hantei_kbn＝PASS/FAIL/COND、meisai＝[{'koumoku_no': int, 'sokuteichi': 数, 'hantei_kbn': 'OK'|'NG'}]
 検査規格はロットの品目×工程の最新版。
-戻り値: {'kensa_kekka_no', 'kensa_kekka_id', 'lot': lot_summary, 'jidou_kaijo': [..]（不合格で自動で外した受注の引当）}
-例外: KENSA_KIKAKU_NASHI
+品質状態: 不合格の判定は FAIL にする。いま不合格（FAIL）のロットは、合格・条件付きの判定では品質状態を変えない
+    （検査結果は記録する。不合格を戻すのは処置の特別採用・リワークだけ。DESIGN_NOTES 154）。
+戻り値: {'kensa_kekka_no', 'kensa_kekka_id', 'lot': lot_summary, 'jidou_kaijo': [..]（不合格で自動で外した受注の引当）,
+         'hinshitsu_sueoki': bool（不合格のため品質状態を据え置いた）}
+例外: KENSA_KIKAKU_NASHI、KENSA_HANTEI_FUSEI（項目に NG があるのに合格）
 ```
 
 ### `koutei_jisseki.lot_yomikomi(db: Database, genpinhyo_no: str, kyoten_cd: str, *, koutei_group_step_id: int | None = None, sagyousha_cd: str | None = None) -> dict`
@@ -420,11 +502,15 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 
 引数: koutei_group_step_id＝端末で選んだステップ（省略時はロットの現在ステップ）、sagyousha_cd＝ログイン中の作業者
 戻り値:
-  {'lot': lot_summary＋{'seihin_bop_id','gaibu_shiji_no'},
+  {'lot': lot_summary＋{'seihin_bop_id','gaibu_shiji_no','seizou_shiji_no','seizou_nouki_bi','seizou_yuusendo_kbn',
+           'seizou_nouki_okure': bool（拠点の今日が製造指示の納期の後）,'zaiko_kire': bool（この拠点の在庫切れの
+           かんばんの対象品目を作るロット。sagyou_list と同じ）},
    'koutei': {'bop_shiyou_kasho_id','koutei_group_step_id','step_no','koutei_cd','koutei_mei','koutei_kbn',
               'koutei_group_mei','step_shubetsu_kbn','jisshi_kyoten_cd','jisshi_kyoten_mei', ...},
    'joutai': 'KAISHI_MACHI'（開始待ち）| 'SAGYOU_CHUU' | 'CHUUDAN' | 'CHAKUSHU_FUKA',
-   'errors': [GyoumuError.to_dict()]（検証NG。空なら「開始」できる）, 'chuui': [..]（注意：他の作業者が作業中 など）,
+   'errors': [GyoumuError.to_dict()]（検証NG。空なら「開始」できる。作業中・中断中の工程実績があるロットは、保留などの
+             検証NGがあっても joutai は SAGYOU_CHUU／CHUUDAN のまま〈再開・完了は止まる。着手の取消はできる〉）,
+   'chuui': [..]（注意：他の作業者が作業中 など）,
    'souchi_hitsuyou': bool, 'souchi_katashiki': [{'souchi_katashiki_cd','souchi_katashiki_mei'}],
    'jisseki': None | {koutei_jisseki_id, koutei_jisseki_no, joutai_kbn, chakushu_nichiji, sagyousha:[..], souchi:[..], keika_fun},
    'shinchoku': {'tounyuu','ryouhin','furyou','nokori'}（Decimal。完了入力の単位＝'tani'。品目が変わる工程で単位が
@@ -452,7 +538,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 起票済み（処置前）の不適合があればそれを処置決定にし、無ければ新しく作る。保留が残っていれば解除する。
 戻り値: {'futekigou_no', 'lot': lot_summary, 'modorisaki': {'step_no','koutei_mei'}, 'fukkisaki': {'step_no','koutei_mei'},
          'jidou_kaijo': [..]（自動で外した受注の引当）}
-例外: REWORK_SENI_NASHI
+例外: REWORK_SENI_NASHI、REWORK_CHUU（もうリワーク中。DESIGN_NOTES 206）
 ```
 
 ### `koutei_jisseki.sagyou_list(db: Database, kyoten_cd: str, koutei_cds: list[str] | None = None) -> dict`
@@ -463,10 +549,14 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 引数: kyoten_cd＝端末の拠点、koutei_cds＝この作業区で扱う工程コード（省略時は拠点の全工程）
 着手できる: 所在＝この拠点、仕掛中、工程状態＝待ち、保留なし、不合格でない、現在ステップの実施拠点＝この拠点、
           法人間移動のステップ（INTERCO）でない（法人間の出荷で終える）
+並び: 製造指示の優先度（急ぎ → 通常と指示なし → 低）、納期の早い順（納期なしは後）、現品票番号（DESIGN_NOTES 166）。
+      在庫切れのかんばんの対象品目を作るロットは急ぎと同じ順位にする（DESIGN_NOTES 194）
 戻り値: {'chakushu_dekiru': [行], 'sagyouchuu': [行]}
   行 = {'lot_id','genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani','step_no','koutei_cd','koutei_mei',
         'joutai'（'開始待ち'/'リワーク'/'作業中'/'中断'）,'machi_fun'（現在ステップに着いてからの分）,
-        'hyoujun_chouka': bool（使用箇所に入ってからの稼働日数が標準LTを超えた）, 'koutei_jisseki_id'（作業中のみ）}
+        'hyoujun_chouka': bool（使用箇所に入ってからの稼働日数が標準LTを超えた）, 'koutei_jisseki_id'（作業中のみ）,
+        'seizou_shiji_no','nouki_bi'（製造指示の納期 'YYYY-MM-DD'。指示なしは None）,'yuusendo_kbn'（指示なしは None）,
+        'nouki_okure': bool（拠点の今日が納期の後）,'zaiko_kire': bool（この拠点の在庫切れのかんばんの対象品目を作るロット）}
 ```
 
 ### `koutei_jisseki.sagyousha_tsuika(db: Database, user: str, koutei_jisseki_id: int, sagyousha_cd: str) -> dict`
@@ -482,10 +572,12 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 ### `koutei_jisseki.saikai(db: Database, user: str, koutei_jisseki_id: int) -> dict`
 
 ```text
-再開：保留と装置（稼働状態）を再検証し、新しい区間を始めて工程実績を着手に戻す。
+再開：保留（対象ロットのすべて。一緒に加工する対象を含む）と装置（稼働状態）を再検証し、新しい区間を始めて
+工程実績を着手に戻す。装置がこの工程実績の中断（装置異常）で止めた停止のままなら、稼働に戻してから再開する。別の停止・
+保全中・廃止なら SOUCHI_KADOU_FUKA（souchi.saikai_fukki。DESIGN_NOTES 179）。
 
-戻り値: _jisseki_view の dict
-例外: HORYUU_CHUU、SOUCHI_KADOU_FUKA、JISSEKI_JOUTAI
+戻り値: _jisseki_view の dict ＋ 'souchi_fukki': [稼働に戻した装置コード]
+例外: HORYUU_CHUU・KIGEN_GIRE（文言の頭に対象ロットの現品票番号）、SOUCHI_KADOU_FUKA、JISSEKI_JOUTAI
 ```
 
 ### `koutei_jisseki.souchi_scan(db: Database, genpinhyo_no: str, souchi_cd: str, kyoten_cd: str, koutei_group_step_id: int | None = None) -> dict`
@@ -596,10 +688,31 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 
 meisai: [{'koumoku_no', 'sokuteichi'（計量）, 'hantei_kbn'（計数・目視の OK/NG）}]。計量は測定値から判定する。
 hantei_kbn: 総合判定 PASS/FAIL/COND。省略時は項目に NG が1つでもあれば FAIL、無ければ PASS。
-記録: koutei_jisseki.kensa_kekka_touroku（T_KENSA_KEKKA・明細、ロットの品質状態）、不合格なら futekigou_kihyou
+    項目に NG があるのに PASS は指定できない（KENSA_HANTEI_FUSEI。COND は指定できる）。
+記録: koutei_jisseki.kensa_kekka_touroku（T_KENSA_KEKKA・明細、ロットの品質状態）、不合格なら futekigou_kihyou。
+    いま不合格のロットは、合格・条件付きの判定では品質状態を変えない（処置で戻す。DESIGN_NOTES 154）。
 戻り値: {'kensa_kekka_no', 'hantei_kbn', 'ng_koumoku': [koumoku_no], 'futekigou_no'|None, 'lot': lot_summary,
-         'jidou_kaijo': [..]（不合格で自動で外した受注の引当）}
-例外: KENSA_KIKAKU_NASHI、KENSA_MI_NYUURYOKU（判定できない項目がある）
+         'jidou_kaijo': [..]（不合格で自動で外した受注の引当）, 'hinshitsu_sueoki': bool（不合格のまま据え置いた）}
+例外: KENSA_KIKAKU_NASHI、KENSA_MI_NYUURYOKU（判定できない項目がある）、KENSA_HANTEI_FUSEI
+```
+
+### `hinshitsu.kigen_henkou(db: Database, user: str, genpinhyo_no: str, shiyou_kigen_bi, riyuu: str) -> dict`
+
+```text
+ロットの使用期限を変える（再検査で延長・短縮など。期限切れのロットも変えられる）。理由は必須。
+shiyou_kigen_bi＝新しい期限 'YYYY-MM-DD'（空・None で期限なし）。
+
+記録: T_LOT_KIGEN_RIREKI（前の期限・後の期限・理由・日時）、T_LOT.SHIYOU_KIGEN_BI
+戻り値: {'lot': lot_summary, 'mae_kigen_bi', 'ato_kigen_bi'}
+例外: KIGEN_RIYUU_NASHI、SEIZOU_HIZUKE_FUSEI（日付の形）、KIGEN_FUSEI（製造日より前）、KIGEN_ONAJI、
+      KIGEN_HENKOU_FUKA（消費済・出荷済・廃棄のロット）
+```
+
+### `hinshitsu.kigen_rireki(db: Database, genpinhyo_no: str) -> list[dict]`
+
+```text
+ロットの使用期限の変更履歴（新しい順）。
+戻り値: [{'mae_kigen_bi','ato_kigen_bi','henkou_riyuu','henkou_nichiji','tourokusha'}]
 ```
 
 ### `hinshitsu.lot_hinshitsu(db: Database, genpinhyo_no: str) -> dict`
@@ -610,7 +723,8 @@ hantei_kbn: 総合判定 PASS/FAIL/COND。省略時は項目に NG が1つでも
 戻り値: {'lot': lot_summary, 'step': {'step_no','koutei_mei','koutei_group_mei'}|None,
          'horyuu': [{'horyuu_riyuu_kbn','bikou','horyuu_nichiji'}]（解除されていないもの）,
          'futekigou': 処置が終わっていない不適合|None, 'rework_dekiru': bool（リワークの遷移ルールがある）,
-         'sagyou_chuu': bool（着手中・中断中の工程実績がある）}
+         'sagyou_chuu': bool（着手中・中断中の工程実績がある）,
+         'kigen_joutai': 'GIRE'|'MAJIKA'|None（使用期限の状態）, 'kigen_rireki': kigen_rireki}
 ```
 
 ### `hinshitsu.shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: str, *, bikou: str | None = None) -> dict`
@@ -623,9 +737,10 @@ shochi_kbn:
   CONCESSION … 特別採用。品質＝条件付き、保留を解除、不適合＝完了。工程を終えた不良ロット（そのステップで完了）なら
                既定の行き先の待ちへ進め（行き先が無ければ在庫）、保留置場から出す
   SCRAP      … 廃棄。受払（廃棄−、発生元＝不適合）、ロット＝廃棄・数量0、保留を解除、不適合＝完了。受注の引当は自動で外す
+               処置決定のリワーク中のロットも廃棄できる（リワークをやめる。その不適合を廃棄で完了。DESIGN_NOTES 206）
 戻り値: {'futekigou_no', 'shochi_kbn', 'lot': lot_summary, 'ikisaki': {'step_no','koutei_mei'}|None,
          'modorisaki'・'fukkisaki'（リワークのとき）, 'jidou_kaijo': [..]（起票の保留・廃棄で自動で外した受注の引当）}
-例外: SHOCHI_FUSEI、SAGYOU_CHUU_SHOCHI（作業中の工程実績がある）、FUTEKIGOU_SHOCHI_ZUMI（処置決定済み）、
+例外: SHOCHI_FUSEI、SAGYOU_CHUU_SHOCHI（作業中の工程実績がある）、FUTEKIGOU_SHOCHI_ZUMI（処置決定済み。リワークの廃棄は除く）、
       REWORK_SENI_NASHI、LOT_SHOCHI_FUKA
 ```
 
@@ -664,13 +779,14 @@ shochi_kbn:
       henkan_riyuu_kbn＝分割の理由（REWORK 一部リワーク／SAMPLE サンプル抜き取り／SHIP_UNIT 出荷単位調整／OTHER その他）。
       T_LOT_HENKAN.HENKAN_RIYUU_KBN に記録する。shukka_meisai_id＝倉庫のピッキングで切り出すときの出荷明細（souko.picking が
       渡す。その明細の受注の出荷準備中の引当は切り出す側として数える）
-条件: 元ロットが仕掛中か在庫、着手中でない、保留中でない。切り出し合計 < 元の数量（元に残す数量が要る）。
+条件: 元ロットが仕掛中か在庫、着手中でない、保留中でない、リワーク中でない（REWORK_CHUU。DESIGN_NOTES 206）。切り出し合計 < 元の数量（元に残す数量が要る）。
       受注の引当は元のロットに残るので、元に残す数量は（引当中＋受注の出荷準備中）以上（HIKIATE_ZUMI）
 記録: T_LOT_HENKAN（分割・確定）、入力1行（元ロット×合計）、出力（新ロットごと）、新しい T_LOT と発行履歴（産出時発行）、
-      T_LOT_UKEHARAI（元ロット 投入−合計、新ロット 産出＋）、T_LOT_KOUTEI_RIREKI（新ロットの到着）
+      T_LOT_UKEHARAI（元ロット 投入−合計、新ロット 産出＋）、T_LOT_KOUTEI_RIREKI（新ロットの到着）。
+      新しいロットは元ロットの製造日・使用期限を引き継ぐ（DESIGN_NOTES 170）
 戻り値: {'lot_henkan_no', 'lot_henkan_id', 'moto_lot': lot_summary, 'shin_lots': [lot_summary]}
 例外: HENKAN_RIYUU_FUSEI, SUURYOU_FUSEI, BUNKATSU_SUURYOU_FUSEI, HORYUU_LOT_SOUSA_FUKA, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI,
-      HIKIATE_ZUMI
+      HIKIATE_ZUMI, REWORK_CHUU
 ```
 
 ### `lot_henkan.suuryou_icchi_kenshou(db: Database, lot_henkan_id: int) -> dict`
@@ -689,10 +805,11 @@ shochi_kbn:
 
 引数: henkan_riyuu_kbn＝統合の理由（SHIP_UNIT 出荷単位調整／OTHER その他）。T_LOT_HENKAN.HENKAN_RIYUU_KBN に記録する
 
-混載規則: 所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態が一致すること。
-         どれも保留中・着手中でないこと。受注の引当（引当中・出荷準備中）が無いこと（入力ロットは全量消費するので、
+混載規則: 所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態・用途が一致すること。
+         どれも保留中・着手中・リワーク中（戻り先・復帰先がある）でないこと。受注の引当（引当中・出荷準備中）が無いこと（入力ロットは全量消費するので、
          引当があれば HIKIATE_ZUMI。先に受注の引当を外す）。
-記録: T_LOT_HENKAN（統合）、入力（各ロット全量）、出力（新ロット1）、受払（投入−／産出＋）、新ロットの到着
+記録: T_LOT_HENKAN（統合）、入力（各ロット全量）、出力（新ロット1）、受払（投入−／産出＋）、新ロットの到着。
+      新しいロットの製造日は入力のうち最も古いもの、使用期限は最も早いもの（期限なしは数えない。DESIGN_NOTES 170）
 戻り値: {'lot_henkan_no','lot_henkan_id','shin_lot': lot_summary,'moto_lots':[lot_summary]}
 例外: HENKAN_RIYUU_FUSEI、KONSAI_FUKA（どの条件が違うかを riyuu に入れる）、HORYUU_LOT_SOUSA_FUKA、LOT_SHIYOU_FUKA、
       HIKIATE_ZUMI
@@ -704,7 +821,8 @@ shochi_kbn:
 統合の前に、スキャンした現品票の並びを tougou と同じ規則で確かめる（何も記録しない。統合画面で1枚読むたびに呼ぶ）。
 
 1枚目を基準にし、各ロットについて「使えるか」（仕掛中か在庫・着手中でない・保留中でない・所在＝kyoten_cd）と
-混載規則（所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態が1枚目と一致）を見る。
+混載規則（所有法人・品目・製品BOP（版）・品質状態・所在拠点・現在の使用箇所とステップ・物理状態・用途が1枚目と一致、
+リワーク中でない）を見る。
 同じ現品票を2回読んだら、2回目の行の error を KONSAI_FUKA（同じ現品票をすでに読みました）にする。
 戻り値: {'ok': bool（2枚以上で、どのロットにも error が無い）, 'goukei': Decimal（error の無いロットの合計）, 'tani',
          'lots': [lot_summary＋{'seihin_bop_id','bop_itm_cd','bop_han','step_no','koutei_mei','koutei_group_mei',
@@ -728,10 +846,20 @@ shochi_kbn:
 ### `zaiko.keika_kikan_betsu(db: Database, *, kyoten_cd: str | None = None, kugiri: tuple = (7, 30, 90)) -> list[dict]`
 
 ```text
-経過期間別の在庫（ロットの登録＝現品票発行からの経過日数で区切る）。
+経過期間別の在庫（ロットの製造日からの経過日数で区切る。DESIGN_NOTES 171）。
 
 引数: kugiri＝区切りの日数（既定 7・30・90 → 「0-7日」「8-30日」「31-90日」「91日超」）
 戻り値: [{'kyoten_cd','itm_cd','sub1','hinmoku_mei','tani','kikan','lot_suu','suuryou'}]
+```
+
+### `zaiko.kigen_ichiran(db: Database, *, houjin_cd: str | None = None, nissuu: int | None = None) -> list[dict]`
+
+```text
+使用期限が切れた（nissuu 省略）・nissuu 日以内に切れる（期限切れは含まない）ロット。数量が0でない、出荷・消費・廃棄の済んで
+いないもの（在庫・仕掛中・輸送中）。期限は所在拠点の今日で判定（期限当日は使える。DESIGN_NOTES 172・174）。
+
+戻り値: [{'genpinhyo_no','houjin_cd','kyoten_cd','itm_cd','sub1','hinmoku_mei','suuryou','tani','butsuri_joutai_kbn',
+          'shiyou_kigen_bi','nokori_nissuu': int（期限までの日数。切れていれば負）}]（期限の早い順）
 ```
 
 ### `zaiko.koutei_betsu_shikake(db: Database, *, kyoten_cd: str | None = None, houjin_cd: str | None = None) -> list[dict]`
@@ -782,9 +910,12 @@ shochi_kbn:
 戻り値: [{'lot_id','genpinhyo_no','houjin_cd','kyoten_cd','kyoten_mei','kyoten_kbn','itm_cd','sub1','hinmoku_mei',
           'suuryou','tani','butsuri_joutai_kbn','hinshitsu_joutai_kbn','horyuu_flg','koutei_joutai_kbn',
           'koutei_group_mei','step_no','koutei_mei','touroku_nichiji',
-          'keika_nissuu_touroku': int（現品票の登録からの日数）,'kikan': 経過期間の名前,
+          'seizou_bi','shiyou_kigen_bi'（無ければ None）,'kigen_joutai': 'GIRE'（期限切れ）|'MAJIKA'（30日以内）|None,
+          'shukka_kensa_mi': bool（出荷前検査が要る品目で、品質が合格・条件付きでない）,
+          'keika_nissuu_seizou': int（製造日からの日数）,'kikan': 経過期間の名前,
           'tairyuu': None | {'keika_nissuu','hyoujun_lt','chouka','machi_fun'}（現在ステップがある仕掛中・輸送中のみ。tairyuu_info）,
           'idou_denpyou_no','idou_moto_kyoten_cd','shuppatsu_nichiji'（輸送中の移動伝票。無ければ None）,
+          'seizou_shiji_no'（製造指示。無ければ None）,
           'hikiate_zumi'（受注の引当中＋出荷準備中）,'hikiate_kanou'（良品在庫なら 数量−引当中−準備中の出荷、ほかは0）}]
           （現品票番号順）
 ```
@@ -960,10 +1091,12 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 戻り値: [{'shukka_meisai_id','shukka_no','shukka_nichiji','shukka_houjin_cd','genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou'}]
 ```
 
-### `idou.ship_lot(db: Database, user: str, shori: str, k: dict, sid: int, lot: dict, q, now) -> None`
+### `idou.ship_lot(db: Database, user: str, shori: str, k: dict, sid: int, lot: dict, q, now, *, shukkasaki_kbn: str | None = None) -> None`
 
 ```text
 1ロットの出荷（検証、受払の出荷−、ロットの数量・状態、法人間移動のステップの完了）。明細は呼び出し側。
+shukkasaki_kbn＝出荷先区分（省略時は出荷 sid から引く）。期限切れ・顧客向けの出荷前検査・顧客へは在庫だけの門（shukka_kenshou）を
+ここで最後に確かめる。
 ```
 
 ### `idou.shukka(db: Database, user: str, *, kyoten_cd: str, shukkasaki_kbn: str, meisai: list[dict], torihikisaki_cd: str | None = None, aite_houjin_cd: str | None = None, gaibu_denpyou_no: str | None = None) -> dict`
@@ -975,11 +1108,13 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
       shukkasaki_kbn＝CUSTOMER（torihikisaki_cd 必須）/ GROUP（aite_houjin_cd 必須）/ SUBCON（torihikisaki_cd 必須）
 条件: 各ロットが出荷拠点にあり、仕掛中か在庫、保留中・不合格・着手中でない。数量はロットの現在数量以下で、
       受注の引当中を割らない（数量 ≤ ロットの数量 − 引当中。超えれば HIKIATE_ZUMI。受注の出荷は受注の出荷準備から）。
+      使用期限が切れていない（KIGEN_GIRE）。顧客向けは在庫のロットだけで（KOKYAKU_SHUKKA_ZAIKO_NOMI）、出荷前検査が要る品目は
+      品質が合格・条件付き（SHUKKA_KENSA_MI。DESIGN_NOTES 175・176）。
 記録: T_SHUKKA（出荷済）、T_SHUKKA_MEISAI、T_LOT_UKEHARAI（出荷−、発生元＝出荷）。
       ロットの数量を減らし、0 になれば物理状態＝出荷済。現在ステップが法人間移動のステップなら工程遷移履歴に完了を追記。
 戻り値: {'shukka_no','shukka_id','meisai': [{'shukka_meisai_id','genpinhyo_no','suuryou'}]}
 例外: SHUKKA_SAKI_FUMEI, SHUKKA_SUURYOU_CHOUKA, HORYUU_LOT_SOUSA_FUKA, FUGOUKAKU, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI,
-      HIKIATE_ZUMI
+      HIKIATE_ZUMI, KIGEN_GIRE, SHUKKA_KENSA_MI, KOKYAKU_SHUKKA_ZAIKO_NOMI, REWORK_CHUU（リワーク中。DESIGN_NOTES 206）
 ```
 
 ### `idou.shuppatsu_touroku(db: Database, user: str, *, kyoten_cd: str, kubun: str, genpinhyo_nos: list[str], ikisaki_cd: str, aite_denpyou_no: str | None = None) -> dict`
@@ -1028,7 +1163,7 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 その拠点から出せるロットの候補（デモ用の「候補」ボタン）。戻り値: [lot_summary]（現品票番号順）
 ```
 
-### `idou.ukeire(db: Database, user: str, *, kyoten_cd: str, ukeiremoto_kbn: str, suuryou=None, hinmoku_id: int | None = None, shukka_meisai_id: int | None = None, torihikisaki_cd: str | None = None, gaibu_denpyou_no: str | None = None, shiiresaki_lot_no: str | None = None, seihin_bop_id: int | None = None, genpinhyo_no: str | None = None, hinshitsu: str | None = None, hokan_basho_cd: str | None = None, tanka=None) -> dict`
+### `idou.ukeire(db: Database, user: str, *, kyoten_cd: str, ukeiremoto_kbn: str, suuryou=None, hinmoku_id: int | None = None, shukka_meisai_id: int | None = None, torihikisaki_cd: str | None = None, gaibu_denpyou_no: str | None = None, shiiresaki_lot_no: str | None = None, seihin_bop_id: int | None = None, genpinhyo_no: str | None = None, hinshitsu: str | None = None, hokan_basho_cd: str | None = None, tanka=None, seizou_bi: str | None = None, shiyou_kigen_bi: str | None = None) -> dict`
 
 ```text
 受入（受入法人で新しいロットを作る）。
@@ -1042,11 +1177,15 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
     hinshitsu      … 品質状態（省略時：GROUP は出荷側ロットを引き継ぎ、ほかは PASS）
     tanka          … 受入単価（受入の単位＝品目の基準単位あたり・受入法人の機能通貨）。省略（None・空）時は受入元の取引先の
                      仕入単価マスタ（受入の日に有効なもの）、それも無ければ NULL（DESIGN_NOTES 98）
+    seizou_bi・shiyou_kigen_bi … 製造日・使用期限（'YYYY-MM-DD'。SUPPLIER・SUBCON だけ。省略時は 製造日＝受入拠点の今日、
+                     期限＝製造日＋品目の有効日数）。GROUP は出荷側ロットの製造日・期限を引き継ぐ（品目コードが変わっても。
+                     渡しても使わない）。DESIGN_NOTES 170
 記録: T_UKEIRE（受入単価を含む）、新しい T_LOT と発行履歴（受入時発行）、T_LOT_UKEHARAI（受入＋、発生元＝受入）。
       GROUP・SUBCON は T_LOT_TAIOU（法人間／有償支給。出荷明細と受入の両側を持つ）で系譜をつなぐ。
 戻り値: {'ukeire_no','ukeire_id','ukeire_tanka': Decimal|None,'lot': lot_summary,'lot_taiou_id': int|None,
          'shukka_lot_genpinhyo_no': str|None}
-例外: UKEIRE_MOTO_FUSEI, UKEIRE_ZUMI, HINMOKU_TAIOU_NASHI, TANKA_FUSEI
+例外: UKEIRE_MOTO_FUSEI, UKEIRE_ZUMI, HINMOKU_TAIOU_NASHI, TANKA_FUSEI, SEIZOU_HIZUKE_FUSEI（日付の形）,
+      KIGEN_FUSEI（期限が製造日より前）
 ```
 
 ## souko.py
@@ -1069,20 +1208,23 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 
 引数: gyou＝[{'hinmoku_id', 'suuryou'}]（品目ごとの出荷数量）、shukkasaki_kbn＝CUSTOMER/GROUP/SUBCON（idou.shukka と同じ）、
       gaibu_denpyou_no＝参照番号（受注番号など。照合しない）
-配分: 拠点の配分できる在庫（haibun_kanou_zaiko の条件）を、ロットの登録（現品票発行・受入）が古い順に全量ずつ取り、
+配分: 拠点の配分できる在庫（haibun_kanou_zaiko の条件。顧客向けは出荷前検査が済んだロットだけ）を、先入れ先出し
+      （使用期限の早い順〈期限なしは最後〉→ 製造日の古い順 → 現品票番号。DESIGN_NOTES 171）に全量ずつ取り、
       最後のロットは必要な数量だけ（ピッキングで分割する）。受注の引当中の数量は使わない（ロットの数量−引当中まで）。
 記録: T_SHUKKA（準備、出荷日時なし）、T_SHUKKA_MEISAI（配分したロットと数量）。受払・ロットはまだ動かさない。
 戻り値: shukka_junbi_shousai と同じ形
 例外: HAIBUN_GYOU_NASHI、HAIBUN_ZAIKO_FUSOKU、SUURYOU_FUSEI、SHUKKA_SAKI_FUMEI、MASTER_NASHI
 ```
 
-### `souko.haibun_kanou_zaiko(db: Database, kyoten_cd: str) -> list[dict]`
+### `souko.haibun_kanou_zaiko(db: Database, kyoten_cd: str, shukkasaki_kbn: str | None = None) -> list[dict]`
 
 ```text
-拠点で配分できる在庫（在庫・数量あり・保留でも不合格でもない・ほかの出荷準備に配分されていない）を品目ごとに。
-受注の引当中の数量は除く（数量＝ロットの数量−引当中。引当で空きの無いロットは数えない）。
+拠点で配分できる在庫（在庫・数量あり・保留でも不合格でもない・使用期限が切れていない・ほかの出荷準備に配分されていない）を
+品目ごとに。受注の引当中の数量は除く（数量＝ロットの数量−引当中。引当で空きの無いロットは数えない）。
+shukkasaki_kbn＝'CUSTOMER'（顧客向け）なら、出荷前検査が要る品目で検査が済んでいない（品質が合格・条件付きでない）ロットも除き、
+その数量を 'kensa_mi_suuryou' に出す（それしか無い品目も 数量0 の行で出す。DESIGN_NOTES 175）。
 
-戻り値: [{'hinmoku_id','itm_cd','sub1','hinmoku_mei','tani','lot_suu','suuryou'}]（品目コード順）
+戻り値: [{'hinmoku_id','itm_cd','sub1','hinmoku_mei','tani','lot_suu','suuryou','kensa_mi_suuryou'}]（品目コード順）
 ```
 
 ### `souko.haibun_torikeshi(db: Database, user: str, shukka_no: str) -> dict`
@@ -1112,7 +1254,7 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 
 戻り値: {'genpinhyo_no'（出荷場へ移したロット。分割したら新しい現品票）,'bunkatsu_moto': 元の現品票|None,
          'suuryou','sumi': bool（すでにピッキング済みだった）,'shousai': shukka_junbi_shousai}
-例外: SHUKKA_JOUTAI、PICKING_TAISHOU_GAI、SHUKKABA_NASHI、分割の例外
+例外: SHUKKA_JOUTAI、PICKING_TAISHOU_GAI、SHUKKABA_NASHI、KIGEN_GIRE、SHUKKA_KENSA_MI（顧客向け）、分割の例外
 ```
 
 ### `souko.shiire_ukeire_ichiran(db: Database, kyoten_cd: str, limit: int = 30) -> list[dict]`
@@ -1142,7 +1284,9 @@ HOUJINKAN＝ほかのグループ法人、YUUSHOU_SHIKYUU＝外注先の取引�
 戻り値: {'shukka_no','joutai_kbn','shukkasaki_kbn','saki_mei','gaibu_denpyou_no','kyoten_cd',
          'juchu_nos': [受注番号]（受注から出荷準備した出荷。受注なしは空）,
          'meisai': [{'genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou'（配分）,'lot_suuryou'（ロットの現在数量）,'tani',
-                     'hokan_basho_mei','picking_zumi': bool,'bunkatsu': bool（一部の配分でピッキング時に分割する）}],
+                     'hokan_basho_mei','picking_zumi': bool,'bunkatsu': bool（一部の配分でピッキング時に分割する）,
+                     'kigen_gire': bool（準備中で使用期限が切れた）,
+                     'shukka_kensa_mi': bool（準備中の顧客向けで出荷前検査が済んでいない。DESIGN_NOTES 175）}],
          'picking_zumi': int, 'lot_suu': int, 'goukei': [{'itm_cd','sub1','hinmoku_mei','suuryou','tani'}]}
 ```
 
@@ -1247,11 +1391,12 @@ lots＝[{'genpinhyo_no','suuryou'}]：画面で選び直したロットと数量
 ### `juchu.hikiate_kouho(db: Database, juchu_no: str, gyou_no: int) -> dict`
 
 ```text
-行の引当の候補（今の配分と同じく、ロットの登録〈発行・受入〉の古い順）と提案の数量（引当待ちを古い順に埋める）。
+行の引当の候補（倉庫の配分と同じ先入れ先出しの順＝使用期限の早い順〈期限なしは最後〉→ 製造日の古い順。
+使用期限切れのロットは出さない）と提案の数量（引当待ちを候補の順に埋める）。
 
 戻り値: {'juchu_no','gyou_no','itm_cd','sub1','hinmoku_mei','tani','hitsuyou'（引当待ち）,'aki_goukei'（候補の空きの合計）,
          'kouho': [{'genpinhyo_no','suuryou'（ロットの数量）,'aki'（引当できる数量）,'teian'（提案の数量。0もある）,
-                    'touroku_nichiji','hokan_basho_mei'}]}
+                    'touroku_nichiji','seizou_bi','shiyou_kigen_bi','hokan_basho_mei'}]}
 ```
 
 ### `juchu.juchu_henkou(db: Database, user: str, juchu_no: str, *, juchu_bi=None, kokyaku_chuumon_no=MISHITEI, bikou=MISHITEI) -> dict`
@@ -1262,16 +1407,19 @@ lots＝[{'genpinhyo_no','suuryou'}]：画面で選び直したロットと数量
 戻り値: juchu_shousai
 ```
 
-### `juchu.juchu_ichiran(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None, torihikisaki_cd: str | None = None, joutai_kbn: str | None = None, keikoku_nomi: bool = False, fusoku_nissuu: int = 3, limit: int = 200) -> list[dict]`
+### `juchu.juchu_ichiran(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None, torihikisaki_cd: str | None = None, joutai_kbn: str | None = None, keikoku_nomi: bool = False, fusoku_nissuu: int = 3, limit: int | None = 200) -> list[dict]`
 
 ```text
 受注の一覧（受注日の新しい順）。進み具合・金額・警告つき。
 
 引数: joutai_kbn＝T_JUCHU.JOUTAI_KBN（OPEN 未完了／DONE 完了／CANCELLED 取消。省略は全部）、keikoku_nomi＝警告のある受注だけ、
-      fusoku_nissuu＝「引当不足」を出す納期までの日数
+      fusoku_nissuu＝「引当不足」を出す納期までの日数、
+      limit＝返す件数（None は切らない）。keikoku_nomi=True のときは警告で絞ってから limit 件に切る
+      （警告のある受注を新しい順に limit 件。SQL では切らない。DESIGN_NOTES 158）
 戻り値: [{'juchu_no','juchusaki_kbn','saki_mei','torihikisaki_cd','aite_houjin_cd','kyoten_cd','juchu_bi','kokyaku_chuumon_no',
           'joutai_kbn','shinchoku'（JUCHU_SHINCHOKU のコード）,'nouki_bi'（未完了の行の最も早い納期。無ければ全行の最も早い納期）,
-          'gyou_suu','hinmoku'（品目の要約）,'kingaku'（単価の無い行は数えない）,'tsuuka_cd',
+          'gyou_suu','hinmoku'（品目の要約）,'kingaku'（単価の無い行は数えない。全行に単価が無ければ None）,
+          'tanka_nashi_suu'（金額から除いた単価の無い行の数。取消の行は数えない。DESIGN_NOTES 199）,'tsuuka_cd',
           'mi_hikiate_suu'（引当待ちの合計）,'keikoku': [GyoumuError.to_dict()（WARN。detail に gyou_no）]}]
 ```
 
@@ -1282,13 +1430,15 @@ lots＝[{'genpinhyo_no','suuryou'}]：画面で選び直したロットと数量
 
 戻り値: {'juchu_no','houjin_cd','tsuuka_cd','juchusaki_kbn','torihikisaki_cd','saki_mei','gaibu_cd','aite_houjin_cd',
          'kyoten_cd','kyoten_mei','juchu_bi','kokyaku_chuumon_no','bikou','joutai_kbn','shinchoku',
-         'kingaku','shukka_kingaku','keikoku': [..],
+         'kingaku','shukka_kingaku'（どちらも単価の無い行は数えない）,
+         'tanka_nashi_suu'（金額から除いた単価の無い行の数。取消の行は数えない。DESIGN_NOTES 199）,'keikoku': [..],
          'meisai': [{'gyou_no','hinmoku_id','itm_cd','sub1','hinmoku_mei','tani','juchu_suuryou','nouki_bi','hanbai_tanka',
                      'joutai_kbn','kanryou_riyuu','hikiate_suu','junbi_suu','shukka_suu','zan_suu','mi_hikiate_suu',
                      'kingaku','shukka_kingaku','shinchoku','keikoku',
                      'hikiate': [{'genpinhyo_no','suuryou','joutai_kbn'（引当中・出荷準備中・出荷済）,'shukka_no','lot_suuryou',
                                   'hokan_basho_mei'}],
-                     'kaijo': [{'genpinhyo_no','suuryou','joutai_kbn'（解除・自動解除）,'kaijo_nichiji','kaijo_riyuu'}]}],
+                     'kaijo': [{'genpinhyo_no','suuryou','joutai_kbn'（解除・自動解除）,'kaijo_nichiji','kaijo_riyuu'}],
+                     'seizou_shiji': [この行から作った製造指示（seizou_shiji.juchu_meisai_betsu の形）]}],
          'shukka': [{'shukka_no','joutai_kbn','shukka_nichiji'}]}
 ```
 
@@ -1383,6 +1533,317 @@ tanka＝販売単価（None・空で未入力に戻す。省略で変えない�
 引当中は外す（理由「打ち切り」）。状態＝打ち切り、完了理由＝riyuu。
 戻り値: {'shousai': juchu_shousai, 'kaijo': [{'gyou_no','genpinhyo_no','suuryou'}]}
 例外: JUCHU_JUNBI_CHUU、JUCHU_JOUTAI
+```
+
+## seizou_shiji.py
+
+製造指示：登録・変更・取消・打切り、一覧・詳細（進み具合と警告）、現品票発行の候補、受注からの作成、完了の見直し。
+
+- 製造指示（T_SEIZOU_SHIJI）＝何を（製品BOPの版と、現品票で発行する品目）・どこで（製造拠点＝発行拠点）・いつまでに（納期）・
+  いくつ（指示数量。発行する品目の基準単位。完成品の数への換算はしない）作るか。優先度（急ぎ・通常・低）と、任意の受注明細・
+  外部指示番号を持つ。生産計画・所要量計算・負荷計算・日程の自動計画は持たない。
+- 現品票の発行（genpinhyo.hakkou の seizou_shiji_no）でロットが指示に紐づき（T_LOT.SEIZOU_SHIJI_ID）、工程の完了の産出・不良、
+  分割、統合（入力がすべて同じ指示のとき）で受け継ぐ。次の製品への引継ぎ（koutei_jisseki.hikitsugi）では前の指示から外れ、
+  引継ぎ先の製品BOP の指示を選べばそれに付け替わる（DESIGN_NOTES 186・188）。
+- 指示に充てたロットは製造指示充当（T_SEIZOU_SHIJI_JUUTOU。区分＝発行・引継ぎ）に残す。着手分＝その数量の合計（ロットの紐づけが
+  後で変わっても減らない）。着手分の合計は指示数量を超えられない（発行も引継ぎも）。
+- 進み具合は毎回数える（表に持たない）：着手分（発行分＋引継ぎ分）、未着手＝指示数量−着手分、
+  内訳＝今紐づいているロット（数量あり・論理削除でない）を仕掛中・輸送中・在庫に分けた数（DESIGN_NOTES 187・189）。
+- 状態：未完了（OPEN）→ 完了（DONE。指示数量まで着手し、工程の残る仕掛＝仕掛中か輸送中で工程状態が待ち・着手中のロットが無い）
+  は joutai_minaoshi が自動で付け外しする（ロットの状態・数量・発行を変える処理がそれぞれ呼ぶ）。打切り（CLOSED）・取消（CANCELLED）は手で。
+  一覧・詳細はいまのロットから完了かを数え直して返す（保存した状態に頼らない）。
+- 警告（未完了のもの。GyoumuError WARN の to_dict）：納期遅れ（製造拠点の今日が納期の後）、遅れ見込み（仕掛のロットの残りの
+  標準LTを拠点カレンダーの稼働日で今日に足すと納期の後）、着手遅れ（未着手が残っていて、着手期限＝納期−製品BOPの標準LTの合計
+  〈稼働日〉を過ぎた。コードは SEIZOU_HAKKOU_OKURE のまま）。
+判断は docs/DESIGN_NOTES.md 161〜168・186〜189。
+
+### `seizou_shiji.bop_kouho(db: Database, houjin_cd: str | None = None) -> list[dict]`
+
+```text
+登録の画面で選べる製品BOP（承認済）と、発行できる品目・既定の製造拠点。
+戻り値: [{'seihin_bop_id','itm_cd','sub1','hinmoku_mei','han','kitei_kyoten_cd',
+          'hinmoku': [{'hinmoku_id','itm_cd','sub1','hinmoku_mei','kijun_tani'}]}]
+```
+
+### `seizou_shiji.hakkou_kouho(db: Database, kyoten_cd: str) -> list[dict]`
+
+```text
+現品票発行の画面で選べる製造指示：この拠点の未完了で未着手が残るもの（優先度→納期→番号の順）。
+戻り値: ichiran の行と同じ形
+```
+
+### `seizou_shiji.henkou(db: Database, user: str, seizou_shiji_no: str, *, suuryou=None, nouki_bi=None, yuusendo: str | None = None, bikou=MISHITEI) -> dict`
+
+```text
+指示数量・納期・優先度・備考を変える（未完了・完了のとき。None は変えない。備考は None で空にする）。
+数量は着手分（発行・引継ぎ）より少なくできない。数量を変えたら完了を見直す。
+戻り値: shousai と同じ形。例外: SEIZOU_SHIJI_JOUTAI, SEIZOU_SUURYOU_KAGEN, SUURYOU_FUSEI, SEIZOU_HIZUKE_FUSEI
+```
+
+### `seizou_shiji.hikitsugi_dekiru_lots(db: Database, r: dict) -> list[dict]`
+
+```text
+製造指示（_BASE_SQL の行＋進み具合）に引継ぎで充てられる在庫のロット：製造拠点にある、指示の品目・単位の在庫で、
+前の製品BOP の工程がすべて終わり（次の製品が未定）、次の製品の候補に指示の製品BOP があるもの（DESIGN_NOTES 188）。
+戻り値: [{'genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani','horyuu_flg','hinshitsu_joutai_kbn',
+          'tariru'（数量 ≤ 未着手）,'erabenai'（不合格・保留中）}]（足りるものを先に、現品票番号順）
+```
+
+### `seizou_shiji.ichiran(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None, joutai_kbn: str | None = OPEN, keikoku_nomi: bool = False, limit: int | None = 200) -> list[dict]`
+
+```text
+製造指示の一覧（優先度 急ぎ→通常→低、納期の早い順、番号順）。進み具合・警告つき。
+
+引数: joutai_kbn＝OPEN 未完了（既定）／DONE 完了／CLOSED 打切り／CANCELLED 取消／None 全部。未完了・完了はロットから
+      数え直した状態で絞る。keikoku_nomi＝警告のあるものだけ。limit＝返す件数（None は切らない）。絞ってから切る（DESIGN_NOTES 158）
+戻り値: [{'seizou_shiji_no','houjin_cd','kyoten_cd','kyoten_mei','seihin_bop_id','bop_itm_cd','bop_sub1','bop_hinmoku_mei','bop_han',
+          'hinmoku_id','itm_cd','sub1','hinmoku_mei','shiji_suuryou','tani','nouki_bi','yuusendo_kbn',
+          'joutai_kbn'（数え直した状態）,'hozon_joutai_kbn'（表の状態）,'shinchoku'（SEIZOU_SHINCHOKU のコード）,
+          'chakushu_suu'（着手分＝発行分＋引継ぎ分）,'hakkou_suu'（発行分）,'hikitsugi_suu'（引継ぎ分）,
+          'mi_chakushu_suu'（未着手。未完了のときだけ）,'mikanryou_lot_suu'（工程の残る仕掛のロット数）,
+          'uchiwake': {'SHIKAKARI'|'YUSOU'|'ZAIKO': {'lot_suu','suuryou': [{'suuryou','tani'}]}},
+          'juchu_no','gyou_no','gaibu_shiji_no','kanryou_riyuu','bikou','kyou'（製造拠点の今日）,'chakushu_kigen','mikomi_bi',
+          'keikoku': [GyoumuError.to_dict()（WARN。detail に seizou_shiji_no）]}]
+```
+
+### `seizou_shiji.juchu_kara(db: Database, juchu_no: str, gyou_no: int) -> dict`
+
+```text
+受注明細から製造指示を作るときの初期値（画面が使う。決めるのは人）。
+
+戻り値: {'juchu_no','gyou_no','houjin_cd','kyoten_cd'（受注の出荷拠点）,'hinmoku_id','itm_cd','sub1','hinmoku_mei','tani',
+         'nouki_bi','fusoku'（引当待ち − この行から作った未完了の指示の未着手・工程の残る仕掛のロット数量。0以上）,
+         'bop': [{'seihin_bop_id','itm_cd','sub1','han'}]（受注の品目を作る承認済の製品BOP）,
+         'shiji': [この行から作った製造指示（juchu_meisai_betsu の形）]}
+例外: MASTER_NASHI, SEIZOU_JUCHU_FUSEI
+```
+
+### `seizou_shiji.juchu_meisai_betsu(db: Database, meisai_ids) -> dict[int, list[dict]]`
+
+```text
+受注明細ごとの、その行から作った製造指示（取消を含む。番号順）。
+戻り値: {受注明細ID: [{'seizou_shiji_no','joutai_kbn','shinchoku','shiji_suuryou','tani','chakushu_suu','mi_chakushu_suu',
+                       'mikanryou_suu'（工程の残る仕掛のロットの数量。指示と同じ単位の分）,'nouki_bi'}]}
+```
+
+### `seizou_shiji.juutou_ikou(db: Database) -> None`
+
+```text
+製造指示充当の表が無かった版の DB を移す（migrate.UPGRADES。DESIGN_NOTES 187）。
+①今の紐づけから発行の充当を作る（仕掛開始の発行履歴と、その発行の受払の数量。前の版の「発行済」と同じ数え方）。
+②前の版で引継ぎにより指示を受け継いだロット（ロットの製品BOP が指示の製品BOP と違う）は指示から外し、前の指示に残す。
+③未完了・完了の指示の完了を見直す。
+```
+
+### `seizou_shiji.mi_chakushu_kensuu(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None) -> int`
+
+```text
+未着手（発行・引継ぎのどちらもしていない分）が残る未完了の製造指示の件数（ホームの業務の流れの件数）。
+```
+
+### `seizou_shiji.shousai(db: Database, seizou_shiji_no: str) -> dict`
+
+```text
+製造指示1件（ichiran の1行と同じ項目＋紐づいたロット・充てたロットと工程別の仕掛、引き継げる在庫）。
+
+戻り値: ichiran の行 ＋ {'lots': [{'genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani','butsuri_joutai_kbn',
+          'hinshitsu_joutai_kbn','koutei_joutai_kbn','horyuu_flg','shozai_kyoten_cd','step_no','koutei_mei',
+          'juutou_kbn'（この指示に充てた区分 HAKKOU 発行／HIKITSUGI 引継ぎ。受け継いだだけのロットは None）,
+          'genzai'（いまこの指示に紐づいている。False＝次の製品へ引き継いで外れた）,
+          'hakkou'（juutou_kbn が発行）,'mikanryou'（工程の残る仕掛）}]（今紐づくロットを先に、数量のあるロットを先に、現品票番号順）,
+         'koutei_betsu': [{'koutei_cd','koutei_mei','step_no','lot_suu','suuryou': [{'suuryou','tani'}]}]（工程の残る仕掛の、いまの工程ごと）,
+         'hikitsugi_lots': hikitsugi_dekiru_lots の戻り値（未完了で未着手が残るときだけ。ほかは []）}
+```
+
+### `seizou_shiji.torikeshi(db: Database, user: str, seizou_shiji_no: str, *, riyuu: str | None = None) -> dict`
+
+```text
+取消（ロットを1つも充てていない〈発行・引継ぎ〉・紐づいたロットも無い未完了の指示だけ）。戻り値: shousai と同じ形。
+例外: SEIZOU_SHIJI_JOUTAI, SEIZOU_TORIKESHI_FUKA
+```
+
+### `seizou_shiji.touroku(db: Database, user: str, *, seihin_bop_id: int, hinmoku_id: int, suuryou, nouki_bi, kyoten_cd: str | None = None, yuusendo: str = NORMAL, juchu_no: str | None = None, gyou_no: int | None = None, gaibu_shiji_no: str | None = None, bikou: str | None = None) -> dict`
+
+```text
+製造指示を登録する（未完了）。
+
+引数:
+    seihin_bop_id … 製品BOP（版）。承認済であること
+    hinmoku_id    … 現品票で発行する品目（genpinhyo.hakkou と同じく、最初のステップの品目割当にあること。割当が無ければ不問）
+    suuryou       … 指示数量（品目の基準単位。完成品の数への換算はしない）
+    nouki_bi      … 納期（YYYY-MM-DD）
+    kyoten_cd     … 製造拠点（現品票を発行する拠点）。省略時は最初のステップの実施拠点。製品BOPの法人の拠点であること
+    yuusendo      … 優先度 HIGH 急ぎ／NORMAL 通常／LOW 低
+    juchu_no・gyou_no … 受注明細から作ったとき（同じ法人の未完了の行）。品目・数量・納期は受注に合わせなくてよい
+    gaibu_shiji_no・bikou … 任意
+記録: T_SEIZOU_SHIJI（番号 MO-<拠点>-<YYMMDD>-<連番>、状態＝未完了）
+戻り値: shousai と同じ形
+例外: BOP_MI_SHOUNIN, BOP_HINMOKU_CHIGAI, MASTER_NASHI, SUURYOU_FUSEI, SEIZOU_HIZUKE_FUSEI, SEIZOU_KYOTEN_FUSEI,
+      SEIZOU_JUCHU_FUSEI
+```
+
+### `seizou_shiji.uchikiri(db: Database, user: str, seizou_shiji_no: str, *, riyuu: str) -> dict`
+
+```text
+打切り（未完了の指示の残りを止める。理由は必須）。紐づいたロットはそのまま（仕掛は作り続けられる）。
+戻り値: shousai と同じ形。例外: SEIZOU_SHIJI_JOUTAI, SEIZOU_RIYUU_NASHI
+```
+
+## souchi.py
+
+設備：装置の稼働状態の変更と履歴（T_SOUCHI_JOUTAI_RIREKI）、装置の一覧・1台の履歴・期間の集計（DESIGN_NOTES 178〜）。
+
+- 状態（稼働・停止・保全中・廃止）は装置状態履歴に追記で残す。状態を変えると今の行（終了日時が空）を閉じて新しい行を足し、
+  M_SOUCHI.KADOU_JOUTAI_KBN（今の状態。着手・再開の検証に使う）を同じ値にする。書き換えるのはこのモジュールの `kirikae` だけ。
+- 変える経路：設備の画面（joutai_henkou）、工程実績の中断（理由＝装置異常で、使っている装置を「故障」で止める）と再開（その中断で
+  止めた停止のままなら稼働に戻す）。マスタ保守・取込は登録のときの最初の状態だけを決める（hajime）。
+- 停止・保全中にすると、その装置を使って作業中（着手）の工程実績を中断にする（保留と同じ作り。理由は codes.TEISHI_TO_CHUUDAN）。
+- 集計の時間は暦時間（直・シフト・稼働日のモデルは無い）。秒で足して、分は切り捨ての整数で返す。
+判断は docs/DESIGN_NOTES.md 178〜。
+
+### `souchi.joutai_henkou(db: Database, user: str, kyoten_cd: str, souchi_cd: str, joutai_kbn: str, riyuu_kbn: str | None = None, bikou: str | None = None) -> dict`
+
+```text
+装置の稼働状態を変える（設備の画面）。今の行を閉じて新しい行を足す。
+
+引数: joutai_kbn＝RUN/STOP/MAINT/RETIRED、riyuu_kbn＝停止理由（停止・保全中のとき必須。codes.TEISHI_RIYUU_KBN）、bikou＝任意
+停止・保全中・廃止にすると、その装置を使って作業中（着手）の工程実績を中断にする（中断理由は停止理由から
+codes.TEISHI_TO_CHUUDAN、廃止は「その他」。再開は装置を稼働に戻してから）。中断中の工程実績はそのまま。
+戻り値: {'souchi': souchi_ichiran の1行, 'chuudan': [中断にした工程実績番号]}
+例外: SOUCHI_NASHI、SOUCHI_JOUTAI_FUSEI、SOUCHI_RIYUU_HITSUYOU、SOUCHI_JOUTAI_ONAJI（今と同じ状態）
+```
+
+### `souchi.shuukei(db: Database, *, kaishi, shuuryou=None, houjin_cd: str | None = None, kyoten_cd: str | None = None, souchi_cd: str | None = None) -> dict`
+
+```text
+期間（kaishi 以上 shuuryou 未満。shuuryou 省略・未来は今まで）の装置ごとの集計。時間は暦時間で、分は切り捨ての整数。
+
+  teishi_fun・hozen_fun＝期間に重なる停止・保全中の時間／teishi_kaisuu・hozen_kaisuu＝期間に始まった停止・保全中の行の数／
+  heikin_fukkyuu_fun＝期間に始まって稼働などに戻った停止の、1回あたりの長さの平均（期間の外にはみ出た分も含む。無ければ None）／
+  riyuu＝停止・保全中の理由別 [{'joutai_kbn','teishi_riyuu_kbn'（最初の行・移行の行は None）,'fun','kaisuu'}]（時間の長い順）／
+  jissagyou_fun＝その装置を使った工程実績（取消を除く）の作業区間の合計（期間で切る。作業中の区間は今まで）／
+  kiroku_fun＝記録のある暦時間（期間のうち、装置の最初の履歴より後で、廃止の間を除く）／
+  koyomi_hiteishi_ritsu＝暦時間で止まっていなかった割合（%）＝ 1 −（停止＋保全中）÷ 記録のある暦時間。直・シフトを持たないので
+  稼働率（OEE など）ではない（DESIGN_NOTES 181）。記録のある時間が無ければ None。
+戻り値: {'kaishi','shuuryou'（ISO。今で切ったもの）,'kikan_fun',
+         'souchi': [souchi_ichiran の列のうち souchi_cd・souchi_mei・kyoten_cd・sagyouku_cd・kadou_joutai_kbn ＋ 上の項目]}
+例外: SOUCHI_KIKAN_FUSEI（開始が終了以後・開始が無い）
+```
+
+### `souchi.souchi_ichiran(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None, souchi_cd: str | None = None) -> list[dict]`
+
+```text
+装置の一覧（拠点・装置コードの順）。今の状態と、その状態になってからの経過、今の理由、使用中の工程実績。
+
+引数: houjin_cd・kyoten_cd で絞る（souchi_cd は kyoten_cd と一緒に1台）
+戻り値: [{'souchi_id','souchi_cd','souchi_mei','kyoten_cd','kyoten_mei','timezone','sagyouku_cd','sagyouku_mei','souchi_katashiki_cd',
+          'souchi_katashiki_mei','kadou_joutai_kbn','kaishi_nichiji'（今の状態になった日時。履歴が無ければ None）,
+          'keika_fun'（int）,'teishi_riyuu_kbn','bikou','teishi_koutei_jisseki_no'（中断で止めた工程実績）,
+          'shiyou_chuu': [{'koutei_jisseki_no','genpinhyo_no','joutai_kbn'（STARTED/PAUSED）}]}]
+```
+
+### `souchi.souchi_rireki(db: Database, kyoten_cd: str, souchi_cd: str, limit: int = 100) -> dict`
+
+```text
+装置1台の状態の履歴（新しい順）。
+
+戻り値: {'souchi': souchi_ichiran の1行,
+         'rireki': [{'kadou_joutai_kbn','kaishi_nichiji','shuuryou_nichiji'（今の行は None）,'jikan_fun'（今の行は今まで。int）,
+                     'teishi_riyuu_kbn','bikou','koutei_jisseki_no','genpinhyo_no'（工程実績の中断・再開のとき）,'tourokusha'}]}
+例外: SOUCHI_NASHI
+```
+
+## kanban.py
+
+かんばん（後補充）：設定の登録・変更・廃止、一覧・詳細（仕掛・在庫・補充待ちの枚数）、現品票発行の確かめ、在庫切れ。
+
+- 生産指示かんばん（仕掛けかんばん）だけを扱う。現品票1枚＝かんばん1枚とみなす。工程間・拠点間の引取りかんばん、仕入先かんばんは
+  範囲外。納期は持たない（DESIGN_NOTES 190）。
+- 設定（M_KANBAN）＝拠点（作って置く拠点）×対象品目（作って置く品目＝製品BOP の対象品目）ごとの枚数・収容数（在庫1枚あたりの
+  数量。対象品目の基準単位）・発行数量（1枚で現品票を発行する数量。発行する品目の基準単位）・発行する品目（最初のステップの
+  品目が複数のとき）。製品BOP の版は持たず、発行の時点で対象品目の承認済の版のうち、適用開始日が拠点の今日以前で最も新しい版
+  （同じ日なら版の大きい方）を使う。廃止は論理削除（DESIGN_NOTES 191）。
+- 数え方（表に持たず毎回ロットから。DESIGN_NOTES 192）：
+  仕掛の枚数＝その拠点にある、対象品目の製品BOP（どの版でも）で工程の残るロット（仕掛中・輸送中、工程状態が待ち・着手中、
+  数量 > 0、不合格でない）のロット数。かんばんで発行したかは問わない。
+  在庫の枚数＝その拠点にある対象品目の在庫ロット（物理状態＝在庫、不合格でない、使用期限が切れていない、基準単位）の数量の
+  合計 ÷ 収容数の切り上げ。期限切れは拠点の今日で判定する（使えない在庫なので補充の対象。DESIGN_NOTES 192）。
+  補充待ち＝max(0, 枚数 −（仕掛＋在庫）)。在庫切れ＝在庫の枚数が 0。
+- 発行（genpinhyo.hakkou の kanban_id）は、製品BOP・品目・拠点・数量が設定どおりで、同じトランザクションで数え直した
+  補充待ちが 1 以上のときだけ通す（DESIGN_NOTES 193）。
+判断は docs/DESIGN_NOTES.md 190〜。
+
+### `kanban.haishi(db: Database, user: str, kanban_id: int) -> dict`
+
+```text
+設定を廃止する（論理削除）。回っているロットはそのまま。戻り値: {'kanban_id','itm_cd','sub1','kyoten_cd'}
+例外: MASTER_NASHI
+```
+
+### `kanban.henkou(db: Database, user: str, kanban_id: int, *, maisuu=None, shuuyou_suu=None, hakkou_suuryou=None, hakkou_hinmoku_id=MISHITEI, bikou=MISHITEI) -> dict`
+
+```text
+枚数・収容数・発行数量・発行する品目・備考を変える（None は変えない。発行する品目・備考は None で空にする）。
+枚数を減らして仕掛・在庫より少なくしてもよい（補充待ちが 0 になり、在庫が減るまで発行しない）。
+戻り値: shousai と同じ形。例外: MASTER_NASHI, KANBAN_MAISUU_FUSEI, SUURYOU_FUSEI, KANBAN_HAKKOU_HINMOKU, KANBAN_BOP_NASHI
+```
+
+### `kanban.hinmoku_kouho(db: Database, hinmoku_id: int, kyoten_cd: str) -> dict`
+
+```text
+設定の画面で、対象品目を選んだときの発行に使う製品BOP と発行する品目の候補（kyoten_cd の今日で版を選ぶ）。
+戻り値: {'bop': {'seihin_bop_id','han','tekiyou_kaishi_bi'}|None, 'hinmoku_kouho': [...], 'hakkou_dekinai'}
+```
+
+### `kanban.hojuu_machi_maisuu(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None) -> int`
+
+```text
+補充待ちの枚数の合計（ホームの業務の流れの件数）。
+```
+
+### `kanban.ichiran(db: Database, *, houjin_cd: str | None = None, kyoten_cd: str | None = None) -> list[dict]`
+
+```text
+かんばんの一覧（有効な設定）。並びは 在庫切れ → 補充待ちの割合の大きい順 → 品目。
+
+戻り値: [{'kanban_id','houjin_cd','kyoten_cd','kyoten_mei','hinmoku_id','itm_cd','sub1','hinmoku_mei','hinmoku_kbn',
+          'tani'（対象品目の基準単位）,'maisuu','shuuyou_suu','hakkou_suuryou','hakkou_hinmoku_id'（設定の値。省略は None）,'bikou',
+          'shikakari_maisuu','zaiko_maisuu','zaiko_suuryou','hojuu_machi'（補充待ちの枚数）,'zaiko_kire': bool,
+          'bop': {'seihin_bop_id','han','tekiyou_kaishi_bi'}|None（発行に使う版）,
+          'hakkou_hinmoku': {'hinmoku_id','itm_cd','sub1','hinmoku_mei','tani'}|None,'hakkou_tani',
+          'hinmoku_kouho': [最初のステップの品目],'hakkou_dekinai': GyoumuError.to_dict()|None（発行できない理由）}]
+```
+
+### `kanban.shousai(db: Database, kanban_id: int) -> dict`
+
+```text
+かんばん1件（ichiran の1行＋回っているロット）。
+
+戻り値: ichiran の行 ＋ {'lots': [{'genpinhyo_no','kubun'（SHIKAKARI 仕掛／ZAIKO 在庫）,'itm_cd','sub1','hinmoku_mei',
+          'suuryou','tani','butsuri_joutai_kbn','koutei_joutai_kbn','horyuu_flg','step_no','koutei_mei','seizou_shiji_no','han'}]
+          （仕掛を工程の順に、在庫を現品票番号順に）}
+```
+
+### `kanban.taishou_kouho(db: Database, houjin_cd: str | None = None) -> list[dict]`
+
+```text
+設定の画面で選べる対象品目：承認済の製品BOP の対象品目（法人の品目）。
+戻り値: [{'hinmoku_id','houjin_cd','itm_cd','sub1','hinmoku_mei','kijun_tani','hinmoku_kbn'}]（品目コード順）
+```
+
+### `kanban.touroku(db: Database, user: str, *, kyoten_cd: str, hinmoku_id: int, maisuu, shuuyou_suu, hakkou_suuryou=None, hakkou_hinmoku_id: int | None = None, bikou: str | None = None) -> dict`
+
+```text
+かんばんの設定を登録する。
+
+引数: kyoten_cd＝作って置く拠点（品目の法人の拠点。外注先は不可）、hinmoku_id＝対象品目（承認済の製品BOP がある品目）、
+      maisuu＝枚数（1以上の整数）、shuuyou_suu＝収容数（対象品目の基準単位。正の数）、
+      hakkou_suuryou＝発行数量（発行する品目の基準単位。正の数。省略は、発行する品目が対象品目と同じなら収容数）、
+      hakkou_hinmoku_id＝発行する品目（製品BOP の最初のステップの品目。1つなら省略可）、bikou＝備考
+記録: M_KANBAN
+戻り値: shousai と同じ形
+例外: MASTER_NASHI, KANBAN_KYOTEN_FUSEI, KANBAN_JUUFUKU, KANBAN_BOP_NASHI, KANBAN_HAKKOU_HINMOKU, KANBAN_MAISUU_FUSEI,
+      KANBAN_HAKKOU_SUURYOU_NASHI, SUURYOU_FUSEI
 ```
 
 ## genka.py
@@ -1798,7 +2259,12 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
   いない保留）／STOCK_DIFF 棚卸差異（最後に確定した棚卸の差異）／INTEG_ERROR 連携エラー（送信の失敗）／
   NOUKI_OKURE 納期遅れ（納期を過ぎて残数のある受注の行）／HIKIATE_FUSOKU 引当不足（条件 {"nissuu": N}：納期まで N 日以内
   〈過ぎたものも〉で引当待ちのある行。既定 3）／HIKIATE_KAIJO 引当の自動解除（自動で外れた引当があり、まだ引当待ちのある行）。
-  受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定
+  受注の3つは受注一覧の警告（juchu.juchu_ichiran）と同じ判定／SEIZOU_OKURE 製造指示の遅れ（未完了の製造指示のうち、
+  納期遅れ・遅れ見込み・着手遅れのどれかがあるもの。seizou_shiji.ichiran の警告と同じ判定。DESIGN_NOTES 166・189）／
+  KIGEN_GIRE 使用期限切れ（期限を過ぎて数量の残るロット）／KIGEN_MAJIKA 使用期限間近（条件 {"nissuu": N}：N 日以内に
+  期限が来るロット。既定 30。どちらも zaiko.kigen_ichiran と同じ判定。DESIGN_NOTES 174）／
+  SOUCHI_TEISHI 装置の長い停止（条件 {"jikan": N}：停止〈保全中は除く〉が N 時間を超えて続いている装置。既定 2。DESIGN_NOTES 183）／
+  KANBAN_KIRE かんばんの在庫切れ（在庫の枚数が 0 のかんばん。kanban.ichiran と同じ数え方。DESIGN_NOTES 194）
 戻り値: [{'alert_rule_cd','taishou_kbn','taishou_mei','tsuuchisaki','houjin_cd','kensuu','items': [文字列]}]
 ```
 
@@ -1839,11 +2305,14 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
 
 ```text
 送るデータを取引から作り、送信キュー（T_RENKEI_SOUSHIN、送信待ち）に入れる。作ったことのあるものは作らない
-（メッセージIDで判定）。
+（メッセージIDで判定。会計だけは下の訂正版の決まりに従う）。
   販売管理 SAL-<出荷番号>：顧客への出荷（出荷済）とロット・数量。受注から出荷準備した出荷は、明細に受注番号・行番号・
            販売単価・金額（数量×単価を法人の機能通貨の桁で丸めたもの。単価が無ければ空）と通貨を足す（受注なしの出荷は今どおり）
   購買     PUR-<受入番号>：仕入先からの受入
-  会計     ACC-<拠点>-<日付>：拠点・日ごとの受払の集計と工数。日は拠点のタイムゾーンの暦日で、拠点の前日までの日
+  会計     ACC-<拠点>-<日付>：拠点・日ごとの受払の集計と工数。日は拠点のタイムゾーンの暦日で、拠点の前日までの日。
+           過去日付の受払の登録などでその日の集計が変わったときは、その日の最後のメッセージと内容（teisei・moto_message_id
+           を除く）を比べ、違えば訂正版 ACC-<拠点>-<日付>-R2、-R3…（差分でなくその日の全量。teisei＝版の番号、
+           moto_message_id＝初回のID を足す）を作る。内容が同じなら作らない（DESIGN_NOTES 155）
 戻り値: {'sakusei': {宛先: 件数}}
 ```
 
@@ -1864,6 +2333,9 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
 機能 GENKA（原価）は仕入単価・賃率のマスタ保守、月次締め、金額の照会に使う（ロール「原価」。DESIGN_NOTES 101）。
 機能 JUCHU（受注）は受注の登録・引当・出荷準備と販売単価のマスタ保守に使う（ロール「営業」。参照は IDOU でもよい：
 JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129）。
+機能 SEIZOU_SHIJI（製造指示）は製造指示の登録・変更・打切り・取消に使う（班長が登録、作業者・営業が参照。DESIGN_NOTES 167）。
+機能 SOUCHI（設備）は装置の稼働状態の変更に使う（班長が登録、作業者・品質が参照。DESIGN_NOTES 182）。
+機能 KANBAN（かんばん）はかんばんの設定の登録・変更・廃止に使う（班長が登録、作業者が参照。DESIGN_NOTES 195）。
 
 ### `kengen.kengen_hyou(db: Database) -> dict`
 
@@ -1891,9 +2363,11 @@ JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129�
 数量が残っていて出荷済・消費済・廃棄でないロットを保留にする（すでに保留中のロットは飛ばす）。
 
 記録: ロットごとに T_LOT_HORYUU を1行（ロットの所有法人の HOUJIN_ID）と T_LOT.HORYUU_FLG＝1。1トランザクション。
+      保留にしたロットが作業中（着手）なら、その工程実績を中断にする（保留〈koutei_jisseki.horyuu〉と同じ。DESIGN_NOTES 159）。
 戻り値: {'horyuu': [現品票番号], 'sumi': [すでに保留中], 'taishougai': [{'genpinhyo_no','butsuri_joutai_kbn'}],
          'shukka': 前方のときの出荷先（顧客への連絡用。zenpou_trace の 'shukka'）,
-         'jidou_kaijo': [..]（保留にしたロットの受注の引当を自動で外したもの）}
+         'jidou_kaijo': [..]（保留にしたロットの受注の引当を自動で外したもの）,
+         'chuudan_koutei_jisseki_ids': [中断にした工程実績のID]}
 ```
 
 ### `trace.genpinhyo_no_of(db: Database, lot_id: int) -> str`
@@ -1989,7 +2463,8 @@ JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129�
 品目（グループ共通品目の対応つき）。kensaku は品目コード・品目名の部分一致。
 
 戻り値: [{'hinmoku_id','houjin_cd','itm_cd','sub1','sub2','sub3','hinmoku_mei','hinmoku_kbn','kijun_tani',
-          'lot_kanri_kbn','zumen_sanshou','kyoutsuu_hinmoku_cd','kyoutsuu_hinmoku_mei','kansan_keisuu'}]
+          'lot_kanri_kbn','zumen_sanshou','yuukou_nissuu'（有効日数。無ければ None）,'shukka_kensa_flg',
+          'kyoutsuu_hinmoku_cd','kyoutsuu_hinmoku_mei','kansan_keisuu'}]
 ```
 
 ### `master.hinmoku_shiyou_kasho(db: Database, hinmoku_id: int) -> dict`
@@ -2155,7 +2630,8 @@ JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129�
       SUB1・販売単価（空は販売単価マスタ）・備考は任意。日付は YYYY-MM-DD・YYYY/MM/DD・Excel のシリアル値。
       （出荷拠点・受注先・顧客注文番号）が同じ行を1つの受注にまとめ、行の順に行番号 1〜 を付ける（受注日・備考は最初の行）。
       同じ取引先・顧客注文番号の受注（取消を除く）がすでにあれば JUCHU_NIJUU（同じファイルを二度取り込まない）。
-1行でも失敗したら何も登録しない（受注ごとに SAVEPOINT で失敗を集め、最後に全体を戻す）。hikiate=True なら登録と同時に引き当てる。
+1行でも失敗したら何も登録しない（受注ごとに SAVEPOINT で失敗を集め、最後に全体を戻す）。hikiate=True なら登録と同時に引き当てる
+（ファイルの行順でなく、取り込んだ受注の行を納期の早い順〈同じなら受注日・受注番号・行番号〉に。juchu.saihikiate。DESIGN_NOTES 200）。
 戻り値: {'juchu': [{'juchu_no','kokyaku_chuumon_no','gyou_suu'}], 'kensuu': 受注の数, 'mushi': [無視した見出し]}
 例外: TORIKOMI_FILE_FUSEI、JUCHU_TORIKOMI_ERR（detail['errors']＝[{'gyou': ファイルの行番号,'message'}]）
 ```

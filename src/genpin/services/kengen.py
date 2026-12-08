@@ -6,6 +6,9 @@
 機能 GENKA（原価）は仕入単価・賃率のマスタ保守、月次締め、金額の照会に使う（ロール「原価」。DESIGN_NOTES 101）。
 機能 JUCHU（受注）は受注の登録・引当・出荷準備と販売単価のマスタ保守に使う（ロール「営業」。参照は IDOU でもよい：
 JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129）。
+機能 SEIZOU_SHIJI（製造指示）は製造指示の登録・変更・打切り・取消に使う（班長が登録、作業者・営業が参照。DESIGN_NOTES 167）。
+機能 SOUCHI（設備）は装置の稼働状態の変更に使う（班長が登録、作業者・品質が参照。DESIGN_NOTES 182）。
+機能 KANBAN（かんばん）はかんばんの設定の登録・変更・廃止に使う（班長が登録、作業者が参照。DESIGN_NOTES 195）。
 """
 from __future__ import annotations
 
@@ -25,7 +28,22 @@ KINOU = {
     "KANRI": "管理（監査ログ・連携・カレンダー・アラート）",
     "GENKA": "原価（単価・賃率・月次締め・金額照会）",
     "JUCHU": "受注（登録・引当・出荷準備・販売単価）",
+    "SEIZOU_SHIJI": "製造指示（登録・変更・打切り・取消）",
+    "SOUCHI": "設備（装置の状態の変更・停止の記録）",
+    "KANBAN": "かんばん（設定の登録・変更・廃止）",
 }
+# 設備の画面で使う必要な権限（DESIGN_NOTES 182）。参照は設備の参照（作業者・品質）か工程実績の登録、状態の変更は設備の登録
+# （班長と管理者）。工程実績の中断・再開で装置を止める・戻すのは工程実績の権限のまま。
+SOUCHI_SANSHOU: list[tuple[str, str]] = [("SOUCHI", "READ"), ("KOUTEI_JISSEKI", "WRITE")]
+SOUCHI_HENKOU: list[tuple[str, str]] = [("SOUCHI", "WRITE")]
+# 製造指示の画面で使う必要な権限（DESIGN_NOTES 167）。参照は製造指示の参照（作業者・営業）、登録・変更・打切り・取消は
+# 製造指示の登録（班長と管理者）。現品票発行の画面で指示を選ぶのは現品票発行の登録だけでよい。
+SEIZOU_SHIJI_SANSHOU: list[tuple[str, str]] = [("SEIZOU_SHIJI", "READ")]
+SEIZOU_SHIJI_TOUROKU: list[tuple[str, str]] = [("SEIZOU_SHIJI", "WRITE")]
+# かんばんの画面で使う必要な権限（DESIGN_NOTES 195）。参照はかんばんの参照（作業者）、設定の登録・変更・廃止はかんばんの登録
+# （班長と管理者）。かんばんで現品票を発行するのは現品票発行の登録だけでよい。
+KANBAN_SANSHOU: list[tuple[str, str]] = [("KANBAN", "READ")]
+KANBAN_TOUROKU: list[tuple[str, str]] = [("KANBAN", "WRITE")]
 # 受注の画面で使う必要な権限（DESIGN_NOTES 129）。参照は受注の参照か、倉庫の人（移動・出荷・受入・倉庫の参照以上）。
 # 登録・変更・引当・出荷準備・販売単価マスタの保守は受注の登録（ロール「営業」と管理者）。
 JUCHU_SANSHOU: list[tuple[str, str]] = [("JUCHU", "READ"), ("IDOU", "READ")]

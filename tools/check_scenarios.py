@@ -6,9 +6,28 @@ e2e：初回起動（スキーマとサンプルデータ）→ 工程実績入�
 """
 from __future__ import annotations
 
+import sys
 import time
+from pathlib import Path
 
 from check_web import UI, open_app
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from genpin.schema import seed_zurashi  # noqa: E402  (標準ライブラリだけ)
+
+# アプリは初回起動・初期化でサンプルの日付を今日に合わせて整数の週だけずらす（DESIGN_NOTES 208）。シナリオに書く伝票番号・
+# 日付・月は seed.sql のもの（2026年11月）で書き、同じ変換（Z）でずらした後の値にして使う
+SHUU = seed_zurashi.shuusuu(seed_zurashi.kyou_jst())
+
+
+def Z(s: str) -> str:
+    """seed.sql の伝票番号・日付・年月を、アプリが今日入れるサンプルの値にする。"""
+    return seed_zurashi.zurasu(s, SHUU)
+
+
+def tsuki(nengetsu: str) -> str:
+    """seed.sql の年月 'YYYY-MM' を、ずらした後の「N月」にする。"""
+    return f"{int(Z(nengetsu)[5:7])}月"
 
 # ---------------------------------------------------------------------------
 # 小道具
@@ -347,8 +366,18 @@ def probe_lot(ui: UI, no: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def zurashi_check(ui: UI):
+    """初回起動でサンプルの日付をずらした週数（起動ログ seed-zurashi）が、シナリオが見込む週数と同じこと。"""
+    ln = ui.logs("[GENPIN] seed-zurashi")
+    got = UI.log_json(ln[-1]) if ln else None
+    ui.facts["seed_zurashi"] = {"expected_shuu": SHUU, "log": got}
+    if not got or got.get("shuu") != SHUU:
+        raise RuntimeError(f"seed-zurashi: expected {SHUU} weeks, log {got}")
+
+
 def e2e(ui: UI):
     ui.facts["first_open"] = open_app(ui)
+    zurashi_check(ui)
     ui.shot("home")
     koutei_flow(ui)
     zaiko_step(ui)
@@ -639,7 +668,7 @@ def ukeharai(ui: UI):
     ui.go("/zaiko?view=5", needle="[GENPIN] ukeharai")
     ui.act("[GENPIN] ukeharai {", lambda: ui.click_text("金額", exact=True, pick="top"), settle=1500)
     ui.facts["ukeharai_kingaku"] = last_json(ui, "[GENPIN] ukeharai {")
-    ui.facts["ukeharai_shime_button"] = ui.has("11月を締める") or ui.has("12月を締める")
+    ui.facts["ukeharai_shime_button"] = ui.has(f"{tsuki('2026-11')}を締める") or ui.has(f"{tsuki('2026-12')}を締める")
     ui.shot("ukeharai_kingaku")
     yoko_okuri(ui, "ukeharai_kingaku_yoko")
     ui.act("[GENPIN] ukeharai-meisai", lambda: ui.click_text("溶接", pick="top"))
@@ -671,7 +700,8 @@ def juchu(ui: UI):
     ui.go("/juchu", needle="[GENPIN] juchu {")
     ui.facts["juchu_list"] = last_json(ui, "[GENPIN] juchu {")
     ui.shot("juchu_list")
-    no = "SO-JP1-261126-0003"   # TH-PO-26-0470（グループ法人、未引当）
+    no = Z("SO-JP1-261126-0003")   # TH-PO-26-0470（グループ法人、未引当）
+    ui.facts["seed_zurashi"] = {"kyou": seed_zurashi.kyou_jst().isoformat(), "shuu": SHUU, "juchu_no": no}
     ui.act("[GENPIN] juchu-shousai", lambda: ui.click_text(no))
     ui.shot("juchu_detail")
     ui.act("[GENPIN] juchu-gyou", lambda: ui.click_text("1　FG-7310-A"))
@@ -711,7 +741,7 @@ def juchu(ui: UI):
     ui.click(right + 60, y)
     ui.type("40", enter=False)
     ui.click(right + 260, y)
-    ui.type("2026-12-18", enter=False)
+    ui.type(Z("2026-12-18"), enter=False)
     h = ui.find("顧客注文番号", exact=True)[0]   # ラベルの下の入力欄
     ui.click(h["x"] + 60, h["y"] + h["h"] + 26)
     ui.type("C5001-PO-7790", enter=False)
@@ -749,7 +779,7 @@ def juchu(ui: UI):
         ui.act("[GENPIN] screen", lambda t=theme: ui.click_text(t, exact=True), settle=2000)
         ui.go("/juchu", needle="[GENPIN] juchu {")
         ui.shot(f"juchu_{name}_list")
-        ui.act("[GENPIN] juchu-shousai", lambda: ui.click_text("SO-JP1-261126-0002"))
+        ui.act("[GENPIN] juchu-shousai", lambda: ui.click_text(Z("SO-JP1-261126-0002")))
         ui.act("[GENPIN] juchu-gyou", lambda: ui.click_text("1　FG-9100"))
         ui.shot(f"juchu_{name}_detail")
     ui.go("/settei")

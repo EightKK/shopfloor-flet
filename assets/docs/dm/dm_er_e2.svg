@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="930.1" height="1092" viewBox="0 0 930.1 1092" font-family="NotoSansJP">
-<rect x="0" y="0" width="930.1" height="1092" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="930.1" height="1192" viewBox="0 0 930.1 1192" font-family="NotoSansJP">
+<rect x="0" y="0" width="930.1" height="1192" fill="#ffffff"/>
 <path d="M578.7 674 L606.7 674 L606.7 364 L634.7 364" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
 <path d="M439.6 648 L439.6 444" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
 <path d="M439.6 238 L439.6 322" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
@@ -9,7 +9,8 @@
 <path d="M774.4 648 L774.4 564" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
 <path d="M774.4 810 L774.4 974" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
 <path d="M244.4 674 L300.4 674" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
-<path d="M244.4 690 L272.4 690 L272.4 364 L300.4 364" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M244.4 690 L265.4 690 L265.4 364 L300.4 364" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
+<path d="M244.4 1000 L279.4 1000 L279.4 380 L300.4 380" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
 <path d="M244.4 348 L300.4 348" fill="none" stroke="#5b6470" stroke-width="1.4" stroke-linejoin="round"/>
 <text x="583.7" y="669" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
 <text x="629.7" y="359" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">0..1</text>
@@ -31,6 +32,8 @@
 <text x="295.4" y="669" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">0..1</text>
 <text x="249.4" y="685" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
 <text x="295.4" y="359" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">1</text>
+<text x="249.4" y="995" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
+<text x="295.4" y="375" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">1</text>
 <text x="249.4" y="343" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">N</text>
 <text x="295.4" y="343" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="end">1</text>
 <rect x="16" y="16" width="228.4" height="82" rx="5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3" stroke-dasharray="5 4"/>
@@ -169,6 +172,21 @@
 <text x="702.7" y="758" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">KENSA_KIKAKU_KOUMOKU_ID</text>
 <text x="702.7" y="778" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">SOKUTEICHI</text>
 <text x="702.7" y="798" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HANTEI_KBN</text>
+<rect x="16" y="974" width="228.4" height="202" rx="5" fill="#ffffff" stroke="#0b6b73" stroke-width="1.3"/>
+<rect x="16.7" y="974.7" width="227" height="51.3" rx="4" fill="#e3f1f2"/>
+<path d="M16 1026 L244.4 1026" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>
+<text x="26" y="995" font-family="NotoSansJP" font-size="14" fill="#1f2328" text-anchor="start" font-weight="bold">使用期限変更履歴</text>
+<text x="26" y="1015" font-family="NotoSansJP" font-size="12" fill="#5b6470" text-anchor="start">T_LOT_KIGEN_RIREKI</text>
+<text x="26" y="1044" font-family="NotoSansJP" font-size="12.5" fill="#0b6b73" text-anchor="start" font-weight="bold">PK</text>
+<text x="58" y="1044" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_KIGEN_RIREKI_ID</text>
+<text x="26" y="1064" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
+<text x="58" y="1064" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HOUJIN_ID</text>
+<text x="26" y="1084" font-family="NotoSansJP" font-size="12.5" fill="#6b4fa0" text-anchor="start" font-weight="bold">FK</text>
+<text x="58" y="1084" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">LOT_ID</text>
+<text x="58" y="1104" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">MAE_KIGEN_BI</text>
+<text x="58" y="1124" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">ATO_KIGEN_BI</text>
+<text x="58" y="1144" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HENKOU_RIYUU</text>
+<text x="58" y="1164" font-family="NotoSansJP" font-size="13" fill="#1f2328" text-anchor="start">HENKOU_NICHIJI</text>
 <rect x="634.7" y="974" width="279.4" height="102" rx="5" fill="#ffffff" stroke="#5b6470" stroke-width="1.3" stroke-dasharray="5 4"/>
 <rect x="635.4" y="974.7" width="278" height="51.3" rx="4" fill="#f3f4f6"/>
 <path d="M634.7 1026 L914.1 1026" fill="none" stroke="#c9d0d8" stroke-width="1" stroke-linejoin="round"/>

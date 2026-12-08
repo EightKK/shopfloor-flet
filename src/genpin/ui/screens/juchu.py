@@ -67,6 +67,16 @@ def _shinchoku(code: str) -> ft.Control:
     return C.badge(label("JUCHU_SHINCHOKU", code), SHINCHOKU_KIND.get(code, "primary"))
 
 
+def _kingaku_cell(r: dict) -> ft.Control:
+    """一覧の金額。単価の無い行があれば、除いた行の数を明細と同じ橙の「単価なし」で添える（DESIGN_NOTES 199）。"""
+    kin = C.txt(f"{C.fmt_qty(r['kingaku'])} {r['tsuuka_cd']}" if r["kingaku"] is not None else "—", T.FS_SUB)
+    n = r.get("tanka_nashi_suu") or 0
+    if not n:
+        return kin
+    return ft.Column([kin, C.txt(f"単価なし {n} 行", T.FS_SMALL, color=T.ORANGE)], spacing=0, tight=True,
+                     horizontal_alignment=ft.CrossAxisAlignment.END)
+
+
 def _picker(ctx, on_result=None) -> ft.FilePicker:
     """画面を開くたびに FilePicker を作り直す（master_hoshu・settei と同じ。使い回すと2回目にファイル選択が開かない）。"""
     old = getattr(ctx, "_file_picker", None)
@@ -696,7 +706,7 @@ class Juchu:
                 row += [ft.Column([C.txt(r["hinmoku"] or "", T.FS_SUB, max_lines=1),
                                    C.txt(f"{r['gyou_suu']} 行", T.FS_SMALL, color=T.SUB)], spacing=0, tight=True),
                         nouki, _shinchoku(r["shinchoku"]),
-                        C.txt(f"{C.fmt_qty(r['kingaku'])} {r['tsuuka_cd']}" if r["kingaku"] is not None else "—", T.FS_SUB),
+                        _kingaku_cell(r),
                         "", ft.Row(_keikoku_badges(r["keikoku"]), spacing=4, wrap=True, run_spacing=4)]
             rows.append(row)
         t.set_rows(rows, [r["juchu_no"] for r in self.rows], self.sel,
@@ -731,7 +741,9 @@ class Juchu:
         return acts
 
     def kingaku(self, v) -> str:
-        return f"{C.fmt_qty(v)} {self.d['tsuuka_cd']}" if v is not None else "—"
+        s = f"{C.fmt_qty(v)} {self.d['tsuuka_cd']}" if v is not None else "—"
+        n = self.d.get("tanka_nashi_suu") or 0   # 単価の無い行を除いた合計であることを示す（DESIGN_NOTES 199）
+        return f"{s}（単価なし {n} 行を除く）" if n else s
 
     def attrs(self) -> list[tuple[str, str]]:
         d = self.d
@@ -840,6 +852,32 @@ class Juchu:
             ctrls += [C.txt("引当を外した履歴", T.FS_SUB, color=T.SUB, bold=True), t2.control]
         if g["kanryou_riyuu"]:
             ctrls.append(C.txt(f"完了理由：{g['kanryou_riyuu']}", T.FS_SUB, color=T.SUB))
+        ctrls += self.seizou_parts(g)
+        return ctrls
+
+    def seizou_parts(self, g: dict) -> list[ft.Control]:
+        """行から作った製造指示と「製造指示を作る」（引当待ちが残る未完了の行。DESIGN_NOTES 166）。"""
+        shiji = g.get("seizou_shiji") or []
+        can_open = self.can("/seizou-shiji")
+        can_make = can_open and g["joutai_kbn"] == "OPEN" and g["mi_hikiate_suu"] > 0 and (
+            not self.ctx.kengen_mode or kengen_ari(self.u.get("kengen"), kengen.SEIZOU_SHIJI_TOUROKU))
+        if not shiji and not can_make:
+            return []
+        acts = [C.outline_button("製造指示を作る", lambda: self.ctx.navigate("/seizou-shiji", juchu=self.sel, gyou=g["gyou_no"]),
+                                 icon=ft.Icons.ASSIGNMENT_OUTLINED, key="btn_seizou", width=200)] if can_make else []
+        ctrls: list[ft.Control] = [ft.Row([C.txt("製造指示", T.FS_SUB, color=T.SUB, bold=True, expand=True), *acts],
+                                          vertical_alignment=ft.CrossAxisAlignment.CENTER)]
+        if shiji:
+            t = C.Table([("製造指示", 4), ("進み具合", 104), ("発行・引継ぎ / 指示", 4, "right"), ("", 8), ("納期", 100)],
+                        on_row_click=(lambda no: self.ctx.navigate("/seizou-shiji", no=no)) if can_open else None,
+                        scroll=False)
+            t.set_rows([[C.txt(s["seizou_shiji_no"], T.FS_SUB, bold=True, no_wrap=True),
+                         C.badge(label("SEIZOU_SHINCHOKU", s["shinchoku"]),
+                                 {"KANRYOU": "ok", "MI_HAKKOU": "neutral", "UCHIKIRI": "neutral", "TORIKESHI": "neutral"}
+                                 .get(s["shinchoku"], "primary")),
+                         C.txt(f"{C.fmt_qty(s['chakushu_suu'])} / {C.fmt_qty(s['shiji_suuryou'])} {s['tani']}", T.FS_SUB), "",
+                         C.txt(s["nouki_bi"], T.FS_SUB)] for s in shiji], [s["seizou_shiji_no"] for s in shiji])
+            ctrls.append(t.control)
         return ctrls
 
     def hk_view(self, g: dict) -> list[ft.Control]:
@@ -1052,10 +1090,11 @@ class Juchu:
                                                          p["sw"], p["cols"]])]
                                  + ([C.obj_section("結果", p["res"])] if p["res"] else []), top=[p["hint"]])
             return C.fiori_page(page, tabs=tabs)
-        head = ft.Column([self.filter_bar()] + ([tabs] if tabs else []), spacing=4)
         mid = self.fiori_form() if self.new else (self.fiori_detail() if self.d else None)
         if mid is not None and not C.fcl_wide(self.ctx):
-            return C.fiori_page(C.fcl(mid), tabs=head, own_surface=True)
+            # 詳細を全幅で出すときは一覧が無いので、一覧の絞り込みは出さない（詳細の列の高さを残す）
+            return C.fiori_page(C.fcl(mid), tabs=tabs, own_surface=True)
+        head = ft.Column([self.filter_bar()] + ([tabs] if tabs else []), spacing=4)
         n_kei = sum(1 for r in self.rows if r["keikoku"])
         begin = C.list_column("受注", len(self.rows), self.list_table(True), actions=self.list_actions(fiori=True),
                               head=([C.badge(f"警告 {n_kei}", "warn")] if n_kei else []) + (self.status() if mid is None else []))
@@ -1073,7 +1112,9 @@ class Juchu:
             attrs=self.attrs()[1:],
             actions=[C.button("一覧へ戻る" if full else "閉じる", self.back, kind="text",
                               icon=ft.Icons.ARROW_BACK if full else ft.Icons.CLOSE, key="btn_back")])
-        sections: list[ft.Control] = [C.obj_section("明細", self.meisai_table(), count=len(d["meisai"]))]
+        # 行ごとの警告は明細の表の下（行には引当不足などの札が付いている。明細を見出しのすぐ下に見せる）
+        sections: list[ft.Control] = [C.obj_section("明細", [self.meisai_table()] + self.keikoku_panel(),
+                                                    count=len(d["meisai"]))]
         g = self.g(self.gyou)
         if g:
             sections.append(C.obj_section(f"行 {g['gyou_no']}　{_hin(g)}　{g['hinmoku_mei']}", self.gyou_body(g)))
@@ -1085,7 +1126,7 @@ class Juchu:
         sections.append(C.obj_section("出荷", self.shukka_table(), count=len(d["shukka"])))
         acts = self.header_actions()
         footer = C.footer_bar(acts, layout="wrap") if acts else None
-        return C.object_page(header, sections, footer=footer, top=self.keikoku_panel() + self.status())
+        return C.object_page(header, sections, footer=footer, top=self.status())
 
     def fiori_form(self) -> ft.Control:
         p = self.form_parts()
