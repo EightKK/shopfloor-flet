@@ -2,9 +2,10 @@
 ノードの詳細、影響ロットの一括保留。"""
 from __future__ import annotations
 
-from genpin.db.base import Database, insert, one, update, utcnow
+from genpin.db.base import Database, insert, one, utcnow
 from ._common import LOT_SELECT, get_lot, int_array
 from .errors import GyoumuError
+from ._lot_joutai import lot_koushin
 from . import _hikiate as H
 from . import koutei_jisseki as kj
 
@@ -222,7 +223,7 @@ async def eikyou_ikkatsu_horyuu(db: Database, user: str, genpinhyo_no: str, *, h
             await insert(db, "T_LOT_HORYUU", {"houjin_id": lot["shoyuu_houjin_id"], "lot_id": lot["lot_id"],
                                               "horyuu_riyuu_kbn": horyuu_riyuu_kbn, "horyuu_nichiji": now,
                                               "bikou": bikou or f"影響調査（起点 {tr['kiten']}）"}, user, S_IKKATSU_HORYUU)
-            await update(db, "T_LOT", lot["lot_id"], {"horyuu_flg": 1}, user, S_IKKATSU_HORYUU)
+            await lot_koushin(db, user, S_IKKATSU_HORYUU, lot["lot_id"], {"horyuu_flg": 1})
             if jid := await kj.horyuu_chuudan(db, user, S_IKKATSU_HORYUU, lot["lot_id"], now):
                 chuudan.append(jid)
             held.append(lot["genpinhyo_no"])

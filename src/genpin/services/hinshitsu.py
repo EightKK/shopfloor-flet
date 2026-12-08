@@ -13,6 +13,7 @@ from genpin.schema.codes import label
 from ._common import (LOT_SELECT, add_rireki, add_ukeharai, buzai_shiyou_chuu, get_kyoten, get_lot, hizuke_ni, ikisaki_kouho, int_array,
                       kigen_joutai, kyoten_kyou, lot_summary, next_doc_no, step_info)
 from .errors import GyoumuError
+from ._lot_joutai import lot_koushin
 from . import _hikiate as H
 from . import koutei_jisseki as kj
 from . import seizou_shiji
@@ -42,7 +43,7 @@ async def _release_holds(db: Database, user: str, shori: str, lot: dict, now) ->
     for r in rows:
         await update(db, "T_LOT_HORYUU", r["lot_horyuu_id"], {"kaijo_nichiji": now, "kaijosha": user}, user, shori)
     if lot["horyuu_flg"]:
-        await update(db, "T_LOT", lot["lot_id"], {"horyuu_flg": 0}, user, shori)
+        await lot_koushin(db, user, shori, lot["lot_id"], {"horyuu_flg": 0})
     return len(rows)
 
 
@@ -229,7 +230,7 @@ async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: 
                                "jisshi_kyoten_cd": kitei["jisshi_kyoten_cd"], "idou_hitsuyou": kitei["idou_hitsuyou"]}
                 else:
                     vals["butsuri_joutai_kbn"] = "STOCK"
-                await update(db, "T_LOT", lot["lot_id"], vals, user, S_SHOCHI)
+                await lot_koushin(db, user, S_SHOCHI, lot["lot_id"], vals)
                 if kitei:
                     await add_rireki(db, user, S_SHOCHI, lot=lot, usage_id=kitei["bop_shiyou_kasho_id"],
                                      step_id=kitei["koutei_group_step_id"], jishou="ARRIVE",
@@ -239,7 +240,7 @@ async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: 
                                      step_id=lot["genzai_koutei_group_step_id"], jishou="COMPLETE",
                                      kyoten_id=lot["shozai_kyoten_id"], now=now)
             else:
-                await update(db, "T_LOT", lot["lot_id"], vals, user, S_SHOCHI)
+                await lot_koushin(db, user, S_SHOCHI, lot["lot_id"], vals)
         else:  # SCRAP
             q = D(lot["genzai_suuryou"])
             if lot["butsuri_joutai_kbn"] in _DEAD or q <= 0:
@@ -249,9 +250,9 @@ async def shochi_kettei(db: Database, user: str, genpinhyo_no: str, shochi_kbn: 
             await add_ukeharai(db, user, S_SHOCHI, lot_id=lot["lot_id"], houjin_id=lot["shoyuu_houjin_id"],
                                hinmoku_id=lot["hinmoku_id"], kyoten_id=lot["shozai_kyoten_id"], kbn="SCRAP",
                                suuryou=-q, src_kbn="FUTEKIGOU", src_id=f["futekigou_id"], now=now)
-            await update(db, "T_LOT", lot["lot_id"], {"genzai_suuryou": Decimal(0), "butsuri_joutai_kbn": "SCRAPPED",
-                                                      "horyuu_flg": 0, "modorisaki_koutei_group_step_id": None,
-                                                      "fukkisaki_koutei_group_step_id": None}, user, S_SHOCHI)
+            await lot_koushin(db, user, S_SHOCHI, lot["lot_id"], {
+                "genzai_suuryou": Decimal(0), "butsuri_joutai_kbn": "SCRAPPED", "horyuu_flg": 0,
+                "modorisaki_koutei_group_step_id": None, "fukkisaki_koutei_group_step_id": None})
             kaijo += await H.seiri(db, user, S_SHOCHI, [lot["lot_id"]], f"廃棄（{f['futekigou_no']}）", now)
         await update(db, "T_FUTEKIGOU", f["futekigou_id"], {"shochi_kbn": shochi_kbn, "shouninsha": user,
                                                              "joutai_kbn": "CLOSED"}, user, S_SHOCHI)
@@ -409,7 +410,7 @@ async def kigen_henkou(db: Database, user: str, genpinhyo_no: str, shiyou_kigen_
         await insert(db, "T_LOT_KIGEN_RIREKI", {"houjin_id": lot["shoyuu_houjin_id"], "lot_id": lot["lot_id"],
                                                 "mae_kigen_bi": mae, "ato_kigen_bi": ato, "henkou_riyuu": riyuu,
                                                 "henkou_nichiji": now}, user, S_KIGEN)
-        await update(db, "T_LOT", lot["lot_id"], {"shiyou_kigen_bi": ato}, user, S_KIGEN)
+        await lot_koushin(db, user, S_KIGEN, lot["lot_id"], {"shiyou_kigen_bi": ato})
         lot = await get_lot(db, lot_id=lot["lot_id"])
     return {"lot": lot_summary(lot), "mae_kigen_bi": mae, "ato_kigen_bi": ato}
 

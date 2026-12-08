@@ -19,6 +19,7 @@ from genpin.schema.codes import label
 from ._common import (BUZAI_SHIYOU_CHUU_SQL, FIFO_ORDER, LOT_SELECT, add_ukeharai, get_kyoten, get_lot, int_array,
                       kyoten_kyou, lot_summary, next_doc_no, shukka_kensa_mi)
 from .errors import GyoumuError
+from ._lot_joutai import lot_koushin
 from . import _hikiate as H
 from . import idou
 from . import seizou_shiji
@@ -294,7 +295,7 @@ async def picking(db: Database, user: str, shukka_no: str, genpinhyo_no: str) ->
             await H.tsukekae(db, user, S_PICKING, m["shukka_meisai_id"], lot["lot_id"])
         sumi = lot["shozai_hokan_basho_id"] == ship["hokan_basho_id"] and moto is None
         if not sumi:
-            await update(db, "T_LOT", lot["lot_id"], {"shozai_hokan_basho_id": ship["hokan_basho_id"]}, user, S_PICKING)
+            await lot_koushin(db, user, S_PICKING, lot["lot_id"], {"shozai_hokan_basho_id": ship["hokan_basho_id"]})
     return {"genpinhyo_no": lot["genpinhyo_no"], "bunkatsu_moto": moto, "suuryou": q, "sumi": sumi,
             "shousai": await shukka_junbi_shousai(db, shukka_no)}
 
@@ -342,7 +343,7 @@ async def haibun_torikeshi(db: Database, user: str, shukka_no: str) -> dict:
                               [s["shukka_id"]])
         for l in lots:
             if l["shozai_hokan_basho_id"] == ship["hokan_basho_id"]:
-                await update(db, "T_LOT", l["lot_id"], {"shozai_hokan_basho_id": None}, user, S_HAIBUN_TORIKESHI)
+                await lot_koushin(db, user, S_HAIBUN_TORIKESHI, l["lot_id"], {"shozai_hokan_basho_id": None})
         await update(db, "T_SHUKKA", s["shukka_id"], {"joutai_kbn": "CANCELLED"}, user, S_HAIBUN_TORIKESHI)
         kaijo = await H.junbi_torikeshi(db, user, S_HAIBUN_TORIKESHI, s["shukka_id"])
     return {"shukka_no": shukka_no, "lots": [l["genpinhyo_no"] for l in lots], "jidou_kaijo": kaijo}
@@ -514,7 +515,7 @@ async def tanaoroshi_kakutei(db: Database, user: str, tanaoroshi_no: str) -> dic
             await add_ukeharai(db, user, S_TANA_KAKUTEI, lot_id=lot["lot_id"], houjin_id=lot["shoyuu_houjin_id"],
                                hinmoku_id=lot["hinmoku_id"], kyoten_id=lot["shozai_kyoten_id"], kbn="ADJUST",
                                suuryou=z, src_kbn="TANAOROSHI", src_id=t["tanaoroshi_id"], now=now)
-            await update(db, "T_LOT", lot["lot_id"], {"genzai_suuryou": D(lot["genzai_suuryou"]) + z}, user, S_TANA_KAKUTEI)
+            await lot_koushin(db, user, S_TANA_KAKUTEI, lot["lot_id"], {"genzai_suuryou": D(lot["genzai_suuryou"]) + z})
             chousei.append({"genpinhyo_no": lot["genpinhyo_no"], "zougen": z, "lot_id": lot["lot_id"]})
         await update(db, "T_TANAOROSHI", t["tanaoroshi_id"], {"joutai_kbn": "CONFIRMED"}, user, S_TANA_KAKUTEI)
         await seizou_shiji.joutai_minaoshi(db, user, lot_ids=[c["lot_id"] for c in chousei])   # DESIGN_NOTES 164

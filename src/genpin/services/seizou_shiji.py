@@ -30,6 +30,7 @@ from genpin.schema.codes import label
 from ._common import LOT_SELECT, first_step_id, first_usage, get_kyoten, int_array, next_doc_no, step_info, \
     step_info_many, wariate
 from .errors import GyoumuError
+from ._lot_joutai import lot_koushin
 
 # 他のサービスから使う内部部品（UI からは使わない。SERVICE_API.md に載せない）
 _INTERNAL = ("joutai_minaoshi", "hakkou_kenshou", "hikitsugi_kenshou", "hikitsugi_shiji", "juutou", "juutou_torikeshi")
@@ -575,11 +576,10 @@ async def juutou_ikou(db: Database) -> None:
                          WHERE l.sakujo_flg = 0 AND u.zougen_suuryou > 0
                            AND NOT EXISTS (SELECT 1 FROM T_SEIZOU_SHIJI_JUUTOU j WHERE j.lot_id = l.lot_id
                                             AND j.juutou_kbn = 'HAKKOU' AND j.sakujo_flg = 0)""", [S_IKOU])
-    await db.execute("""UPDATE T_LOT l SET mae_seizou_shiji_id = l.seizou_shiji_id, seizou_shiji_id = NULL,
-                               koushin_shori = $1, koushin_nichiji = now()
-                          FROM T_SEIZOU_SHIJI s
-                         WHERE s.seizou_shiji_id = l.seizou_shiji_id AND l.seihin_bop_id IS DISTINCT FROM s.seihin_bop_id""",
-                     [S_IKOU])
+    for r in await db.query("""SELECT l.* FROM T_LOT l JOIN T_SEIZOU_SHIJI s ON s.seizou_shiji_id = l.seizou_shiji_id
+                                WHERE l.seihin_bop_id IS DISTINCT FROM s.seihin_bop_id ORDER BY l.lot_id"""):
+        await lot_koushin(db, "SYSTEM", S_IKOU, r["lot_id"],
+                          {"mae_seizou_shiji_id": r["seizou_shiji_id"], "seizou_shiji_id": None}, ima=r)
     ids = [r["seizou_shiji_id"] for r in await db.query(
         "SELECT seizou_shiji_id FROM T_SEIZOU_SHIJI WHERE joutai_kbn IN ('OPEN', 'DONE') AND sakujo_flg = 0")]
     await joutai_minaoshi(db, "SYSTEM", seizou_shiji_ids=ids)

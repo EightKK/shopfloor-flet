@@ -19,6 +19,7 @@ from genpin.db.base import Database, one, update
 from genpin.schema.codes import label
 from ._common import int_array
 from .errors import GyoumuError
+from ._lot_joutai import lot_koushin
 
 _INTERNAL = ("riyuu_ni", "ato_shiyou", "tomeru", "futekigou_kakunin", "mukou_katazuke", "shime_kakunin", "kakunin")
 
@@ -155,8 +156,8 @@ async def mukou_katazuke(db: Database, user: str, shori: str, lot_ids, now: date
     await db.execute("UPDATE T_LOT_HORYUU SET kaijo_nichiji = $1, kaijosha = $2, koushinsha = $2, koushin_nichiji = $1, "
                      "koushin_shori = $3 WHERE lot_id = ANY($4::bigint[]) AND kaijo_nichiji IS NULL AND sakujo_flg = 0",
                      [now, user, shori, arr])
-    await db.execute("UPDATE T_LOT SET horyuu_flg = 0, koushinsha = $1, koushin_nichiji = $2, koushin_shori = $3 "
-                     "WHERE lot_id = ANY($4::bigint[]) AND horyuu_flg = 1", [user, now, shori, arr])
+    for r in await db.query("SELECT * FROM T_LOT WHERE lot_id = ANY($1::bigint[]) AND horyuu_flg = 1 ORDER BY lot_id", [arr]):
+        await lot_koushin(db, user, shori, r["lot_id"], {"horyuu_flg": 0}, ima=r)
     await db.execute("UPDATE T_KENSA_KEKKA_MEISAI SET sakujo_flg = 1, koushinsha = $1, koushin_nichiji = $2, "
                      "koushin_shori = $3 WHERE sakujo_flg = 0 AND kensa_kekka_id IN (SELECT kensa_kekka_id FROM "
                      "T_KENSA_KEKKA WHERE lot_id = ANY($4::bigint[]) AND sakujo_flg = 0)", [user, now, shori, arr])

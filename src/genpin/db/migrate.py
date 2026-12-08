@@ -436,9 +436,54 @@ WHERE NOT EXISTS (SELECT 1 FROM M_CODE m WHERE m.CODE_SHUBETSU = 'JISHOU_KBN' AN
 ]
 
 
+# 後から足した、行の組み合わせの CHECK 制約（schema.sql と同じ名前・定義）。(表, [制約名])。無ければ足す。
+# 前の版の DB に条件を満たさない行が残っていても起動できるように、NOT VALID で足してから確かめる（VALIDATE）。
+# 確かめられなければ NOT VALID のまま残す：残った行はそのままで、以後の登録・更新（残った行の更新を含む）には効く。
+# 残った行は kanri.lot_joutai_tenken で見つかる。起動のたびに確かめ直し、行が直っていれば有効にする。
+ROW_CHECK_UPGRADES = [
+    # ロットの状態の組み合わせ（DESIGN_NOTES 227。services/_lot_joutai.JOUKEN）
+    ("T_LOT", [f"CK_T_LOT_{i}" for i in range(8, 16)]),
+]
+
+
+def table_check_defs(table: str) -> dict[str, str]:
+    """schema.sql にある表の CHECK 制約 {制約名: 'CHECK (…)'}。"""
+    m = re.search(rf"^CREATE TABLE {table} \(.*?\n\);", schema_sql(), re.S | re.M)
+    if not m:
+        raise ValueError(f"schema.sql に {table} がありません")
+    return {c.group(1): c.group(2) for c in (re.match(r"^  CONSTRAINT (\w+) (CHECK .*?),?$", ln)
+                                             for ln in m.group(0).splitlines()) if c}
+
+
+async def row_checks(db: Database) -> list[str]:
+    """ROW_CHECK_UPGRADES のうち、無い制約を NOT VALID で足し、まだ確かめていない制約を確かめる（VALIDATE）。
+    足した制約を '制約名'（行が残って確かめられなかったものは '制約名(NOT VALID)'）の list で返す。"""
+    from .base import DatabaseError
+    done = []
+    for table, names in ROW_CHECK_UPGRADES:
+        defs = table_check_defs(table)
+        for name in names:
+            r = await db.query("SELECT convalidated FROM pg_constraint WHERE lower(conname) = $1", [name.lower()])
+            if r and r[0]["convalidated"]:
+                continue
+            if not r:
+                async with db.transaction():
+                    await db.exec_script(f"ALTER TABLE {table} ADD CONSTRAINT {name} {defs[name]} NOT VALID;")
+            try:
+                async with db.transaction():
+                    await db.exec_script(f"ALTER TABLE {table} VALIDATE CONSTRAINT {name};")
+                ok = True
+            except DatabaseError:
+                ok = False   # 条件を満たさない行が残っている（NOT VALID のまま）
+            if not r:
+                done.append(name if ok else f"{name}(NOT VALID)")
+    return done
+
+
 async def upgrade(db: Database) -> list[str]:
-    """適用済みの DB に、UPGRADES のうちまだ無い列・表を足し、CHECK_UPGRADES のうちまだ値の無い制約を作り直す。
-    足したものを 'テーブル.列'（制約は '制約名:値'）の list で返す。"""
+    """適用済みの DB に、UPGRADES のうちまだ無い列・表を足し、CHECK_UPGRADES のうちまだ値の無い制約を作り直し、
+    ROW_CHECK_UPGRADES のうち無い制約を足す。足したものを 'テーブル.列'（制約は '制約名:値'、行の組み合わせの制約は
+    '制約名'。前の版の行が条件を満たさず確かめられなかったものは '制約名(NOT VALID)'）の list で返す。"""
     done = []
     for name, value, sql in CHECK_UPGRADES:
         r = await db.query("SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE lower(conname) = $1", [name])
@@ -457,6 +502,7 @@ async def upgrade(db: Database) -> list[str]:
             for fn in after:
                 await fn(db)
         done.append(f"{table}.{column}")
+    done += await row_checks(db)
     if await ensure_kansa(db):
         done.append("T_KANSA_LOG(trigger)")
     return done

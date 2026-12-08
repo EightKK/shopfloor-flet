@@ -113,6 +113,8 @@ MESSAGES: dict[str, dict] = {
                                               "この完了を取り消せません（処置は取り消せません）。"},
     "BUZAI_MODOSHI_FUKA": {"text": "部材 {genpinhyo_no} は{riyuu}ため、この完了で使った数量を戻せません。"
                                    "後の取引から順に取り消してください。"},
+    "LOT_JOUTAI_FUSEI": {"text": "ロット {genpinhyo_no} の状態の組み合わせが正しくありません（{riyuu}）。この操作は記録していません。"
+                                 "ロットの状態を確かめ、直らなければシステム管理者に連絡してください。"},
     "HIKITSUGI_ZUMI": {"text": "ロット {genpinhyo_no} は次の製品に引き継いでいます。先に次の製品を未定に戻してください。"},
     "SAIBAN_HANI_NASHI": {"text": "拠点 {kyoten_cd} に使える現品票番号の範囲がありません。システム管理者に範囲の割り当てを頼んでください。"},
     "GENPINHYO_NO_FUSEI": {"text": "現品票番号 {genpinhyo_no} はこの拠点の番号範囲に無いか、すでに使われています。"},
