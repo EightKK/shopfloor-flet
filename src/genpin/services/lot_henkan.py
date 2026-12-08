@@ -9,10 +9,11 @@ from datetime import datetime
 from decimal import Decimal
 
 from genpin.db.base import D, Database, insert, one, update, utcnow
-from ._common import (add_rireki, add_ukeharai, buzai_shiyou_chuu, create_lot, get_kyoten, get_lot, hikitsugi,
-                      lot_summary, next_doc_no, seizou_kigen_matome, step_info)
+from ._common import (LOT_SELECT, add_rireki, add_ukeharai, buzai_shiyou_chuu, create_lot, get_kyoten, get_lot, hikitsugi,
+                      int_array, lot_summary, next_doc_no, seizou_kigen_matome, step_info)
 from .errors import GyoumuError
 from . import _hikiate as H
+from . import _torikeshi as T
 from . import seizou_shiji
 from genpin.schema.codes import HENKAN_RIYUU_BY_SHUBETSU, label
 
@@ -130,7 +131,8 @@ async def bunkatsu(db: Database, user: str, genpinhyo_no: str, kiridashi_suuryou
           受注の引当は元のロットに残るので、元に残す数量は（引当中＋受注の出荷準備中）以上（HIKIATE_ZUMI）
     記録: T_LOT_HENKAN（分割・確定）、入力1行（元ロット×合計）、出力（新ロットごと）、新しい T_LOT と発行履歴（産出時発行）、
           T_LOT_UKEHARAI（元ロット 投入−合計、新ロット 産出＋）、T_LOT_KOUTEI_RIREKI（新ロットの到着）。
-          新しいロットは元ロットの製造日・使用期限を引き継ぐ（DESIGN_NOTES 170）
+          新しいロットは元ロットの製造日・使用期限を引き継ぐ（DESIGN_NOTES 170）。登録処理は LOT_HENKAN.BUNKATSU
+          （ピッキングで切り出すとき＝shukka_meisai_id ありは SOUKO.PICKING。henkan_torikeshi の対象外。DESIGN_NOTES 226）
     戻り値: {'lot_henkan_no', 'lot_henkan_id', 'moto_lot': lot_summary, 'shin_lots': [lot_summary]}
     例外: HENKAN_RIYUU_FUSEI, SUURYOU_FUSEI, BUNKATSU_SUURYOU_FUSEI, HORYUU_LOT_SOUSA_FUKA, LOT_SHIYOU_FUKA, SHOZAI_CHIGAI,
           HIKIATE_ZUMI, REWORK_CHUU
@@ -148,7 +150,8 @@ async def bunkatsu(db: Database, user: str, genpinhyo_no: str, kiridashi_suuryou
         if total >= D(lot["genzai_suuryou"]):
             raise GyoumuError("BUNKATSU_SUURYOU_FUSEI", goukei=total, genzai=lot["genzai_suuryou"])
         await H.check_nokori(db, lot, D(lot["genzai_suuryou"]) - total, shukka_meisai_id=shukka_meisai_id)
-        h, news = await bunkatsu_core(db, user, SHORI_BUNKATSU, lot, qs, riyuu_kbn=henkan_riyuu_kbn)
+        shori = "SOUKO.PICKING" if shukka_meisai_id else SHORI_BUNKATSU   # ピッキングの分割は取り消せない（DESIGN_NOTES 226）
+        h, news = await bunkatsu_core(db, user, shori, lot, qs, riyuu_kbn=henkan_riyuu_kbn)
         await seizou_shiji.joutai_minaoshi(db, user, lot_ids=[lot["lot_id"]])
         moto = await get_lot(db, lot_id=lot["lot_id"])
     return {"lot_henkan_no": h["lot_henkan_no"], "lot_henkan_id": h["lot_henkan_id"], "moto_lot": lot_summary(moto),
@@ -304,3 +307,117 @@ async def tougou_kenshou(db: Database, genpinhyo_nos: list[str], kyoten_cd: str 
         out.append(row)
     ok = len(out) >= 2 and all(r["error"] is None for r in out)
     return {"ok": ok, "goukei": goukei, "tani": base["tani"] if base else None, "lots": out}
+
+
+# ---------------------------------------------------------------------------
+# 分割・統合の取消（DESIGN_NOTES 226）
+# ---------------------------------------------------------------------------
+SHORI_TORIKESHI = "LOT_HENKAN.TORIKESHI"
+# 取り消せる変換の登録処理（人が分割・統合画面で行ったもの）。工程実績の中の分割（不良の切り出し）・ピッキングの分割は対象外
+TORIKESHI_TAISHOU_SHORI = (SHORI_BUNKATSU, SHORI_TOUGOU)
+
+
+async def henkan_torikeshi(db: Database, user: str, lot_henkan_no: str, *, riyuu: str) -> dict:
+    """人が行った分割・統合（bunkatsu・tougou）を取り消す（DESIGN_NOTES 226）。
+
+    分割の取消：切り出したロットがどれも手付かず（数量＝切り出した数量・後の取引に使っていない・品質と保留が元のロットと同じ）
+      で、元のロットも分割の後に使っていなければ、切り出した数量を元のロットに戻し、切り出したロットを無効（数量0・論理削除）にする。
+    統合の取消：統合したロットが手付かず（数量＝合計・後の取引に使っていない・保留でない）なら、入力の各ロットを統合の前の数量と
+      物理状態に戻し、統合したロットを無効にする。
+    対象外（TORIKESHI_FUKA）：工程実績の中の分割（完了の取消で戻す）・倉庫のピッキングで切り出した分割（出荷準備の取消・出荷の
+      取消で戻す）・取消の変換・取り消し済みの変換。月次締めは見ない（打ち消しは取消の日時。完了の取消と同じ）。
+    記録: 取消のロット変換（TORIKESHI_TAISHOU_LOT_HENKAN_ID＝元の変換、TORIKESHI_RIYUU＝理由）、打ち消しの T_LOT_UKEHARAI
+          （発生元＝取消の変換）。元の変換＝取消（系譜・トレースから外れる）。無効にしたロットを指す処置前の不適合・保留・
+          検査結果・使用期限の変更履歴・棚卸の明細は完了の取消と同じに片付ける（DESIGN_NOTES 201）。受注の引当は自動で外す。
+    戻り値: {'lot_henkan_no','torikeshi_lot_henkan_no','henkan_shubetsu_kbn','lots': [lot_summary]（戻したロット）,
+             'mukou_lots': [現品票番号]（無効にしたロット）,'jidou_kaijo': [..]}
+    例外: TORIKESHI_RIYUU_NASHI, MASTER_NASHI, TORIKESHI_FUKA, TORIKESHI_ATO_SHIYOU, TORIKESHI_SHOCHI_ZUMI
+    """
+    riyuu = T.riyuu_ni(riyuu)
+    async with db.transaction():
+        h = await one(db, "SELECT * FROM T_LOT_HENKAN WHERE lot_henkan_no = $1 AND sakujo_flg = 0", [lot_henkan_no])
+        if not h:
+            raise GyoumuError("MASTER_NASHI", taishou="ロット変換", cd=lot_henkan_no)
+        sb = h["henkan_shubetsu_kbn"]
+        mei = label("HENKAN_SHUBETSU_KBN", sb) if sb in ("SPLIT", "MERGE") else "ロット変換"
+
+        def fuka(r: str):
+            return GyoumuError("TORIKESHI_FUKA", torihiki=mei, no=lot_henkan_no, riyuu=r)
+        if h["torikeshi_taishou_lot_henkan_id"] is not None:
+            raise fuka("取消の変換です")
+        if h["joutai_kbn"] != "CONFIRMED":
+            raise fuka(f"{label('T_LOT_HENKAN.JOUTAI_KBN', h['joutai_kbn'])}です")
+        if sb not in ("SPLIT", "MERGE") or h["koutei_jisseki_id"]:
+            raise fuka("工程実績の中の変換です（工程実績入力で完了を取り消してください）")
+        hid, since = h["lot_henkan_id"], h["hassei_nichiji"]
+        ins = await db.query("SELECT * FROM T_LOT_HENKAN_NYUURYOKU WHERE lot_henkan_id = $1 AND sakujo_flg = 0 "
+                             "ORDER BY lot_henkan_nyuuryoku_id", [hid])
+        outs = await db.query("SELECT * FROM T_LOT_HENKAN_SHUTSURYOKU WHERE lot_henkan_id = $1 AND sakujo_flg = 0 "
+                              "ORDER BY lot_henkan_shutsuryoku_id", [hid])
+        out_ids = [o["lot_id"] for o in outs]
+        # ピッキングの分割（配分・出荷準備で作った出荷明細が切り出したロットへ付け替えてある。移行前のものは登録処理が分割のまま）
+        picking = await one(db, """SELECT s.shukka_no FROM T_SHUKKA_MEISAI m JOIN T_SHUKKA s ON s.shukka_id = m.shukka_id
+                                    WHERE m.lot_id = ANY($1::bigint[]) AND m.sakujo_flg = 0
+                                      AND m.touroku_shori IN ('SOUKO.HAIBUN', 'JUCHU.SHUKKA_JUNBI') LIMIT 1""",
+                                [int_array(out_ids)])
+        if h["touroku_shori"] not in TORIKESHI_TAISHOU_SHORI or picking:
+            raise fuka("出荷のピッキングで切り出した分割です（出荷準備の配分を取り消すか、出荷を取り消してください）"
+                       if h["touroku_shori"] == "SOUKO.PICKING" or picking else "分割・統合の画面で行った変換ではありません")
+        own = [r["lot_koutei_rireki_id"] for r in await db.query(
+            """SELECT lot_koutei_rireki_id FROM T_LOT_KOUTEI_RIREKI WHERE lot_id = ANY($1::bigint[]) AND jishou_kbn = 'ARRIVE'
+                AND touroku_shori = $2 AND hassei_nichiji = $3::timestamptz AND sakujo_flg = 0""",
+            [int_array(out_ids), h["touroku_shori"], since])]
+        in_lots = [await get_lot(db, lot_id=i["lot_id"]) for i in ins]
+        out_lots = []
+        for o in outs:
+            ol = await one(db, LOT_SELECT.replace("WHERE l.sakujo_flg = 0", "WHERE 1 = 1") + " AND l.lot_id = $1",
+                           [o["lot_id"]])
+            if ol["sakujo_flg"]:
+                raise fuka(f"ロット {ol['genpinhyo_no']} はもう無効です")
+            await T.tomeru(db, ol, since, mei, henkan_ids=[hid], rireki_ids=own)
+            if D(ol["genzai_suuryou"]) != D(o["sanshutsu_suuryou"]):
+                raise fuka(f"ロット {ol['genpinhyo_no']} の数量が{mei}のときと違います")
+            if ol["horyuu_flg"]:
+                raise fuka(f"ロット {ol['genpinhyo_no']} が保留中です（先に保留を解除してください）")
+            out_lots.append(ol)
+        for il in in_lots:
+            await T.tomeru(db, il, since, mei, henkan_ids=[hid], rireki_ids=own)
+        if sb == "SPLIT":
+            moto = in_lots[0]
+            for ol in out_lots:
+                if ol["hinshitsu_joutai_kbn"] != moto["hinshitsu_joutai_kbn"]:
+                    raise fuka(f"ロット {ol['genpinhyo_no']} の品質（{label('HINSHITSU_JOUTAI_KBN', ol['hinshitsu_joutai_kbn'])}）"
+                               f"が元のロット {moto['genpinhyo_no']} と違います")
+        else:
+            for il, i in zip(in_lots, ins):
+                if D(il["genzai_suuryou"]) != 0 or il["butsuri_joutai_kbn"] != "CONSUMED":
+                    raise fuka(f"ロット {il['genpinhyo_no']} が{mei}のときのままではありません")
+        await T.futekigou_kakunin(db, out_ids)
+        now = utcnow()
+        kyoten = await get_kyoten(db, kyoten_id=in_lots[0]["shozai_kyoten_id"])
+        c = await create_henkan(db, user, SHORI_TORIKESHI, houjin_id=h["houjin_id"], kyoten=kyoten, shubetsu=sb,
+                                torikeshi_taishou_id=hid, now=now)
+        await update(db, "T_LOT_HENKAN", c["lot_henkan_id"], {"torikeshi_riyuu": riyuu}, user, SHORI_TORIKESHI)
+        mukou = set(out_ids) - {i["lot_id"] for i in ins}
+        out_butsuri = out_lots[0]["butsuri_joutai_kbn"] if out_lots else None
+        for u in await db.query("SELECT * FROM T_LOT_UKEHARAI WHERE hasseimoto_shubetsu_kbn = 'LOT_HENKAN' "
+                                "AND hasseimoto_id = $1 AND sakujo_flg = 0 ORDER BY lot_ukeharai_id", [hid]):
+            await add_ukeharai(db, user, SHORI_TORIKESHI, lot_id=u["lot_id"], houjin_id=u["shoyuu_houjin_id"],
+                               hinmoku_id=u["hinmoku_id"], kyoten_id=u["kyoten_id"], kbn=u["ukeharai_kbn"],
+                               suuryou=-D(u["zougen_suuryou"]), src_kbn="LOT_HENKAN", src_id=c["lot_henkan_id"], now=now)
+            ul = await one(db, "SELECT genzai_suuryou, butsuri_joutai_kbn FROM T_LOT WHERE lot_id = $1", [u["lot_id"]])
+            vals = {"genzai_suuryou": D(ul["genzai_suuryou"]) - D(u["zougen_suuryou"])}
+            if u["lot_id"] in mukou:
+                vals["sakujo_flg"] = 1
+            elif sb == "MERGE" and ul["butsuri_joutai_kbn"] == "CONSUMED":   # 統合の入力は統合の前の物理状態（＝出力と同じ）へ
+                vals["butsuri_joutai_kbn"] = out_butsuri
+            await update(db, "T_LOT", u["lot_id"], vals, user, SHORI_TORIKESHI)
+        await update(db, "T_LOT_HENKAN", hid, {"joutai_kbn": "CANCELLED"}, user, SHORI_TORIKESHI)
+        await T.mukou_katazuke(db, user, SHORI_TORIKESHI, sorted(mukou), now)
+        all_ids = [i["lot_id"] for i in ins] + out_ids
+        kaijo = await H.seiri(db, user, SHORI_TORIKESHI, all_ids, f"{mei}の取消（{lot_henkan_no}）", now)
+        await seizou_shiji.joutai_minaoshi(db, user, lot_ids=all_ids)
+        lots = [lot_summary(await get_lot(db, lot_id=i["lot_id"])) for i in ins]
+    return {"lot_henkan_no": lot_henkan_no, "torikeshi_lot_henkan_no": c["lot_henkan_no"], "henkan_shubetsu_kbn": sb,
+            "lots": lots, "mukou_lots": [ol["genpinhyo_no"] for ol in out_lots if ol["lot_id"] in mukou],
+            "jidou_kaijo": kaijo}

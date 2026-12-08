@@ -162,15 +162,15 @@ _UKE_SQL = """
           JOIN T_LOT l ON l.lot_id = u.lot_id
           LEFT JOIN T_LOT_HENKAN h ON u.hasseimoto_shubetsu_kbn = 'LOT_HENKAN' AND h.lot_henkan_id = u.hasseimoto_id
           LEFT JOIN T_KOUTEI_JISSEKI j ON j.koutei_jisseki_id = h.koutei_jisseki_id
-          LEFT JOIN T_UKEIRE ui ON u.hasseimoto_shubetsu_kbn = 'UKEIRE' AND ui.ukeire_id = u.hasseimoto_id
-          LEFT JOIN T_SHUKKA s ON u.hasseimoto_shubetsu_kbn = 'SHUKKA' AND s.shukka_id = u.hasseimoto_id
+          LEFT JOIN T_UKEIRE ui ON u.hasseimoto_shubetsu_kbn IN ('UKEIRE', 'UKEIRE_TORIKESHI') AND ui.ukeire_id = u.hasseimoto_id
+          LEFT JOIN T_SHUKKA s ON u.hasseimoto_shubetsu_kbn IN ('SHUKKA', 'SHUKKA_TORIKESHI') AND s.shukka_id = u.hasseimoto_id
           LEFT JOIN T_FUTEKIGOU f ON u.hasseimoto_shubetsu_kbn = 'FUTEKIGOU' AND f.futekigou_id = u.hasseimoto_id
           LEFT JOIN T_TANAOROSHI t ON u.hasseimoto_shubetsu_kbn = 'TANAOROSHI' AND t.tanaoroshi_id = u.hasseimoto_id
          WHERE u.sakujo_flg = 0 AND ($1::bigint IS NULL OR u.shoyuu_houjin_id = $1) {w}
          ORDER BY u.hassei_nichiji, u.lot_ukeharai_id"""
 _RIREKI_SQL = """
         SELECT r.lot_koutei_rireki_id, r.lot_id, r.koutei_group_step_id, r.jishou_kbn, r.koutei_jisseki_id, r.kyoten_id,
-               r.hassei_nichiji, r.touroku_nichiji, j.koutei_jisseki_no, j.koutei_group_step_id AS j_step_id
+               r.hassei_nichiji, r.touroku_nichiji, r.touroku_shori, j.koutei_jisseki_no, j.koutei_group_step_id AS j_step_id
           FROM T_LOT_KOUTEI_RIREKI r LEFT JOIN T_KOUTEI_JISSEKI j ON j.koutei_jisseki_id = r.koutei_jisseki_id
          WHERE r.sakujo_flg = 0 AND ($1::bigint IS NULL OR r.houjin_id = $1) {w}
          ORDER BY r.hassei_nichiji, r.lot_koutei_rireki_id"""
@@ -406,7 +406,8 @@ async def _shori(db: Database, *, houjin_id: int | None = None, kiten: dict | No
             # 分割・統合の産出は元のロットの位置へ。元のロットの投入も同じ段に置き、明細を 投入→産出 の順にする
             kind, phase = ("oya" if r["ukeharai_kbn"] == "OUTPUT" else "uke"), 0
         else:
-            kind, phase = "uke", (4 if t == first.get(r["lot_id"]) else 1)
+            # 出荷の取消の打ち消し（出荷＋）は同じ日時の遷移履歴（取消による戻り）の後＝戻した位置に入れる（DESIGN_NOTES 223）
+            kind, phase = "uke", (4 if t == first.get(r["lot_id"]) or r["hasseimoto_shubetsu_kbn"] == "SHUKKA_TORIKESHI" else 1)
         items.append((t, phase, r["lot_ukeharai_id"], kind, r))
     for r in d["idou"]:
         items.append((parse_ts(r["shuppatsu_nichiji"]), 2, r["idou_denpyou_id"], "shuppatsu", r))
@@ -457,7 +458,8 @@ async def _shori(db: Database, *, houjin_id: int | None = None, kiten: dict | No
         return {"hasseimoto_shubetsu_kbn": r["hasseimoto_shubetsu_kbn"], "hasseimoto_id": r["hasseimoto_id"],
                 "hasseimoto_no": r["hasseimoto_no"], "lot_henkan_id": r["lot_henkan_id"],
                 "henkan_shubetsu_kbn": r["henkan_shubetsu_kbn"],
-                "torikeshi": r["torikeshi_taishou_lot_henkan_id"] is not None,
+                "torikeshi": r["torikeshi_taishou_lot_henkan_id"] is not None
+                or r["hasseimoto_shubetsu_kbn"] in ("SHUKKA_TORIKESHI", "UKEIRE_TORIKESHI"),
                 "koutei_jisseki_id": r["koutei_jisseki_id"], "koutei_jisseki_no": r["koutei_jisseki_no"]}
 
     def joutai(T: datetime) -> dict:
@@ -557,6 +559,9 @@ async def _shori(db: Database, *, houjin_id: int | None = None, kiten: dict | No
     return {"events": events, "kiten_zan": d["kiten_zan"], "kiten_de": d["kiten_de"], "toraeta": toraeta}
 
 
+_SHUKKA_TORIKESHI_SHORI = ("IDOU.SHUKKA_TORIKESHI", "SOUKO.SHUKKA_KAKUTEI_TORIKESHI")
+
+
 def _seni(s: _St, r: dict, is_ng: bool) -> None:
     """遷移履歴1行でロットの位置を変える（DESIGN_NOTES 103）。"""
     j, step = r["jishou_kbn"], r["koutei_group_step_id"]
@@ -569,7 +574,9 @@ def _seni(s: _St, r: dict, is_ng: bool) -> None:
             s.step, s.done = step, False
         # 同じステップへの到着（移動の到着・分割の産出）は状態を変えない
     elif j == "CANCEL":
-        s.step, s.done = step, r["koutei_jisseki_id"] is None   # 工程実績の無い取消＝引継ぎの取消（終えた在庫へ戻る）
+        # 工程実績の無い取消＝引継ぎの取消（終えた在庫へ戻る）。出荷の取消（出荷で終えた法人間移動のステップへ戻す）は
+        # そのステップの途中（DESIGN_NOTES 223）
+        s.step, s.done = step, r["koutei_jisseki_id"] is None and r.get("touroku_shori") not in _SHUKKA_TORIKESHI_SHORI
     else:   # START・REWORK・RETURN・SKIP・HIKITSUGI ほか
         s.step, s.done = step, False
 

@@ -419,9 +419,11 @@ def _tsuki(ctx: _Ctx, M: str, kishu: dict, kotei_tanka: dict | None = None) -> d
         r = e["retsu_cd"]
         if r == "UKEIRE":
             kind[s] = "fixed"
-            u = ctx.ukeire.get(e["hasseimoto_id"]) if e["hasseimoto_shubetsu_kbn"] == "UKEIRE" else None
+            u = ctx.ukeire.get(e["hasseimoto_id"]) if e["hasseimoto_shubetsu_kbn"] in ("UKEIRE", "UKEIRE_TORIKESHI") else None
             if u and u["ukeire_tanka"] is not None:
                 fixed[s] = rnd(D(u["ukeire_tanka"]) * e["suuryou"])
+            elif e["hasseimoto_shubetsu_kbn"] == "UKEIRE_TORIKESHI":
+                fixed[s] = Z   # 受入の取消は受入と同じ単価で打ち消す。単価が無ければ0円（警告は受入の行に出る。DESIGN_NOTES 224）
             else:
                 fixed[s] = Z
                 warn.append(_keikoku("GENKA_TANKA_NASHI", M, e["key"], ukeire_no=(u or {}).get("ukeire_no") or e["hasseimoto_no"],

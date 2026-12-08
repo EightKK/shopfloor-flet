@@ -78,10 +78,13 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
     # ---- 在庫・系譜 ----
     "UKEHARAI_KBN": [("RECEIPT", "受入", "Receipt"), ("OUTPUT", "産出", "Output"), ("INPUT", "投入", "Input"),
                      ("SHIP", "出荷", "Shipment"), ("SCRAP", "廃棄", "Scrap"), ("ADJUST", "棚卸調整", "Stocktake adjustment")],
-    # HAKKOU（現品票発行＝仕掛開始）は補ったもの
+    # HAKKOU（現品票発行＝仕掛開始）は補ったもの。SHUKKA_TORIKESHI・UKEIRE_TORIKESHI（出荷・受入の取消の打ち消し。
+    # 発生元ID＝取り消した出荷・受入。DESIGN_NOTES 222）も補ったもの
     "HASSEIMOTO_SHUBETSU_KBN": [("LOT_HENKAN", "ロット変換", "Lot transaction"), ("UKEIRE", "受入", "Receipt"),
                                 ("SHUKKA", "出荷", "Shipment"), ("FUTEKIGOU", "不適合", "Nonconformance"),
-                                ("TANAOROSHI", "棚卸", "Stocktake"), ("HAKKOU", "現品票発行", "Tag issue")],
+                                ("TANAOROSHI", "棚卸", "Stocktake"), ("HAKKOU", "現品票発行", "Tag issue"),
+                                ("SHUKKA_TORIKESHI", "出荷の取消", "Shipment cancel"),
+                                ("UKEIRE_TORIKESHI", "受入の取消", "Receipt cancel")],
     "T_IDOU_DENPYOU.JOUTAI_KBN": [("PREP", "準備", "Preparing"), ("TRANSIT", "輸送中", "In transit"),
                                   ("ARRIVED", "到着", "Arrived"), ("CANCELLED", "取消", "Cancelled")],
     "SHUKKASAKI_KBN": [("CUSTOMER", "顧客", "Customer"), ("GROUP", "グループ法人", "Group company"),
@@ -89,6 +92,8 @@ CODES: dict[str, list[tuple[str, str, str]]] = {
     "T_SHUKKA.JOUTAI_KBN": [("PREP", "準備", "Preparing"), ("SHIPPED", "出荷済", "Shipped"), ("CANCELLED", "取消", "Cancelled")],
     "UKEIREMOTO_KBN": [("SUPPLIER", "仕入先", "Supplier"), ("GROUP", "グループ法人", "Group company"),
                        ("SUBCON", "外注先", "Subcontractor")],
+    # 受入の状態（補った列。取消は DESIGN_NOTES 224）
+    "T_UKEIRE.JOUTAI_KBN": [("DONE", "受入済", "Received"), ("CANCELLED", "取消", "Cancelled")],
     "TAIOU_SHUBETSU_KBN": [("INTERCO", "法人間", "Intercompany"), ("PAID_SUPPLY", "有償支給", "Paid supply")],
     "T_TANAOROSHI.JOUTAI_KBN": [("PREP", "準備", "Preparing"), ("RUNNING", "実施中", "Running"), ("CONFIRMED", "確定", "Confirmed")],
     # ---- 受注（DESIGN_NOTES 120〜） ----
@@ -194,6 +199,10 @@ COLUMN_CODES: dict[tuple[str, str], str] = {
     ("T_SHUKKA", "SHUKKASAKI_KBN"): "SHUKKASAKI_KBN",
     ("T_SHUKKA", "JOUTAI_KBN"): "T_SHUKKA.JOUTAI_KBN",
     ("T_UKEIRE", "UKEIREMOTO_KBN"): "UKEIREMOTO_KBN",
+    ("T_UKEIRE", "JOUTAI_KBN"): "T_UKEIRE.JOUTAI_KBN",
+    ("T_SHUKKA_MEISAI", "MAE_BUTSURI_JOUTAI_KBN"): "BUTSURI_JOUTAI_KBN",
+    ("T_SHUKKA_MEISAI", "MAE_KOUTEI_JOUTAI_KBN"): "KOUTEI_JOUTAI_KBN",
+    ("T_IDOU_DENPYOU", "MAE_BUTSURI_JOUTAI_KBN"): "BUTSURI_JOUTAI_KBN",
     ("T_LOT_TAIOU", "TAIOU_SHUBETSU_KBN"): "TAIOU_SHUBETSU_KBN",
     ("T_TANAOROSHI", "JOUTAI_KBN"): "T_TANAOROSHI.JOUTAI_KBN",
     ("T_JUCHU", "JUCHUSAKI_KBN"): "JUCHUSAKI_KBN",
@@ -231,7 +240,8 @@ HENKAN_RIYUU_BY_SHUBETSU: dict[str, list[str]] = {
 SUPPLEMENTED = {
     "JISHOU_KBN": ["CANCEL", "HIKITSUGI"],
     "HAKKOU_KBN": ["RECEIPT"],
-    "HASSEIMOTO_SHUBETSU_KBN": ["HAKKOU"],
+    "HASSEIMOTO_SHUBETSU_KBN": ["HAKKOU", "SHUKKA_TORIKESHI", "UKEIRE_TORIKESHI"],
+    "T_UKEIRE.JOUTAI_KBN": ["DONE", "CANCELLED"],   # 列ごと補ったもの
     "HENKAN_RIYUU_KBN": ["REWORK", "SAMPLE", "SHIP_UNIT", "OTHER"],   # 列ごと補ったもの
 }
 
