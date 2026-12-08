@@ -83,6 +83,13 @@ EN: dict[str, str] = {
     "処置が必要なロットはありません": "No lots need disposition", "取り消せる完了はありません": "No completions to cancel",
     "検査するロットの現品票をスキャン": "Scan tag to inspect", "訂正するロットの現品票をスキャン": "Scan tag to correct",
     "対象ロット": "Target lot", "産出した現品票": "Output tags", "状態・理由": "Status / reason",
+    # 取引の取消（移動・出荷・受入、分割・統合。DESIGN_NOTES 222〜226）
+    "取り消せる取引": "Transactions to reverse", "取り消せる取引はありません": "No transactions to reverse",
+    "取り消した取引": "Reversed transactions", "取り消した取引はありません": "No reversed transactions",
+    "取り消す取引を選んでください": "Select a transaction to reverse", "取消の理由": "Reason for reversal",
+    "取消の理由（必須）": "Reason for reversal (required)", "無効": "Void", "出荷の取消": "Reverse shipment",
+    "受入の取消": "Reverse receipt", "移動の出発の取消": "Reverse departure", "移動の到着の取消": "Reverse arrival",
+    "分割・統合の取消": "Reverse split / merge",
     # 倉庫
     "出荷準備": "Shipment prep", "仕入先受入": "Supplier receipt", "棚卸": "Stocktake", "新しい出荷": "New shipment",
     "新しい出荷（ロットを配分）": "New shipment (allocate lots)", "品目を足す": "Add item", "配分する": "Allocate",

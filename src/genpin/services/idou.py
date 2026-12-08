@@ -1158,3 +1158,93 @@ async def torikeshi_kouho(db: Database, kyoten_cd: str, *, shubetsu: str | None 
             r["kanou"], r["error"] = None, None
     rows.sort(key=lambda r: (str(r["nichiji"] or ""), r["no"]), reverse=True)
     return rows
+
+
+async def torikeshi_rireki(db: Database, kyoten_cd: str, *, shubetsu: list[str] | None = None,
+                           kensuu: int = 20) -> list[dict]:
+    """拠点で取り消した取引（画面の「取り消した取引」。何も記録しない）。種類ごとに kensuu 件まで。
+    拠点の決め方は torikeshi_kouho と同じ（出荷＝出荷拠点、受入＝受入拠点、出発の取消＝移動元、到着の取消＝移動先、
+    分割・統合＝入力ロットの今の拠点）。到着の取消は、伝票が取消のあと更新されていない（輸送中のまま）ものだけ。
+
+    引数: shubetsu＝TORIKESHI_SHUBETSU のキーの並びで絞る（省略時はすべて）
+    戻り値: [{'shubetsu','shubetsu_mei','no'（取り消した取引の番号）,'torikeshi_nichiji','riyuu'（取消の理由）,
+              'torikeshisha'（取り消した利用者の表示名）,'naiyou'（行き先・相手など）,'genpinhyo_nos': [..]}]
+            （取消の日時の新しい順）
+    """
+    k = await get_kyoten(db, kyoten_cd)
+    n = int(kensuu)
+    want = set(shubetsu or TORIKESHI_SHUBETSU)
+    kid = [k["kyoten_id"]]
+    rows: list[dict] = []
+    if "SHUKKA" in want:
+        for r in await db.query(f"""
+                SELECT s.shukka_no AS no, s.koushin_nichiji AS nichiji, s.torikeshi_riyuu AS riyuu, s.shukkasaki_kbn,
+                       COALESCE(us.hyouji_mei, s.koushinsha) AS sha,
+                       COALESCE(t.torihikisaki_mei, '法人' || a.houjin_cd || ' ' || a.houjin_mei) AS saki,
+                       (SELECT string_agg(l.genpinhyo_no, ',' ORDER BY m.shukka_meisai_id) FROM T_SHUKKA_MEISAI m
+                          JOIN T_LOT l ON l.lot_id = m.lot_id WHERE m.shukka_id = s.shukka_id AND m.sakujo_flg = 0) AS nos
+                  FROM T_SHUKKA s
+                  LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = s.torihikisaki_id AND s.shukkasaki_kbn <> 'GROUP'
+                  LEFT JOIN M_HOUJIN a ON a.houjin_id = s.aite_houjin_id
+                  LEFT JOIN M_USER us ON us.login_id = s.koushinsha AND us.sakujo_flg = 0
+                 WHERE s.kyoten_id = $1 AND s.joutai_kbn = 'CANCELLED' AND s.torikeshi_riyuu IS NOT NULL
+                   AND s.sakujo_flg = 0
+                 ORDER BY s.koushin_nichiji DESC, s.shukka_no DESC LIMIT {n}""", kid):
+            rows.append({"shubetsu": "SHUKKA", "no": r["no"], "torikeshi_nichiji": r["nichiji"], "riyuu": r["riyuu"],
+                         "torikeshisha": r["sha"],
+                         "naiyou": f"{label('SHUKKASAKI_KBN', r['shukkasaki_kbn'])} {r['saki'] or ''}".strip(),
+                         "genpinhyo_nos": r["nos"].split(",") if r["nos"] else []})
+    if "UKEIRE" in want:
+        for r in await db.query(f"""
+                SELECT u.ukeire_no AS no, u.koushin_nichiji AS nichiji, u.torikeshi_riyuu AS riyuu, u.ukeiremoto_kbn,
+                       l.genpinhyo_no, COALESCE(us.hyouji_mei, u.koushinsha) AS sha,
+                       COALESCE(t.torihikisaki_mei, '法人' || a.houjin_cd) AS moto
+                  FROM T_UKEIRE u JOIN T_LOT l ON l.lot_id = u.lot_id
+                  LEFT JOIN M_TORIHIKISAKI t ON t.torihikisaki_id = u.torihikisaki_id
+                  LEFT JOIN M_HOUJIN a ON a.houjin_id = u.aite_houjin_id
+                  LEFT JOIN M_USER us ON us.login_id = u.koushinsha AND us.sakujo_flg = 0
+                 WHERE u.kyoten_id = $1 AND u.joutai_kbn = 'CANCELLED' AND u.sakujo_flg = 0
+                 ORDER BY u.koushin_nichiji DESC, u.ukeire_no DESC LIMIT {n}""", kid):
+            rows.append({"shubetsu": "UKEIRE", "no": r["no"], "torikeshi_nichiji": r["nichiji"], "riyuu": r["riyuu"],
+                         "torikeshisha": r["sha"],
+                         "naiyou": f"{label('UKEIREMOTO_KBN', r['ukeiremoto_kbn'])} {r['moto'] or ''}".strip(),
+                         "genpinhyo_nos": [r["genpinhyo_no"]]})
+    for sb, cond, kcol in (("SHUPPATSU", "d.joutai_kbn = 'CANCELLED' AND d.torikeshi_riyuu IS NOT NULL",
+                            "idou_moto_kyoten_id"),
+                           ("TOUCHAKU", f"d.joutai_kbn = 'TRANSIT' AND d.koushin_shori = '{S_TOUCHAKU_TORIKESHI}'",
+                            "idou_saki_kyoten_id")):
+        if sb not in want:
+            continue
+        for r in await db.query(f"""
+                SELECT d.idou_denpyou_no AS no, d.koushin_nichiji AS nichiji, d.torikeshi_riyuu AS riyuu, l.genpinhyo_no,
+                       km.kyoten_cd AS moto, ks.kyoten_cd AS saki, COALESCE(us.hyouji_mei, d.koushinsha) AS sha
+                  FROM T_IDOU_DENPYOU d JOIN T_LOT l ON l.lot_id = d.lot_id
+                  JOIN M_KYOTEN km ON km.kyoten_id = d.idou_moto_kyoten_id
+                  JOIN M_KYOTEN ks ON ks.kyoten_id = d.idou_saki_kyoten_id
+                  LEFT JOIN M_USER us ON us.login_id = d.koushinsha AND us.sakujo_flg = 0
+                 WHERE d.{kcol} = $1 AND {cond} AND d.sakujo_flg = 0
+                 ORDER BY d.koushin_nichiji DESC, d.idou_denpyou_no DESC LIMIT {n}""", kid):
+            rows.append({"shubetsu": sb, "no": r["no"], "torikeshi_nichiji": r["nichiji"], "riyuu": r["riyuu"],
+                         "torikeshisha": r["sha"], "naiyou": f"{r['moto']} → {r['saki']}",
+                         "genpinhyo_nos": [r["genpinhyo_no"]]})
+    if "HENKAN" in want:
+        for r in await db.query(f"""
+                SELECT h.lot_henkan_no AS no, c.hassei_nichiji AS nichiji, c.torikeshi_riyuu AS riyuu,
+                       h.henkan_shubetsu_kbn, COALESCE(us.hyouji_mei, c.tourokusha) AS sha,
+                       (SELECT string_agg(l.genpinhyo_no, ',' ORDER BY l.genpinhyo_no) FROM (
+                            SELECT lot_id FROM T_LOT_HENKAN_NYUURYOKU WHERE lot_henkan_id = h.lot_henkan_id AND sakujo_flg = 0
+                            UNION SELECT lot_id FROM T_LOT_HENKAN_SHUTSURYOKU WHERE lot_henkan_id = h.lot_henkan_id
+                              AND sakujo_flg = 0) x JOIN T_LOT l ON l.lot_id = x.lot_id) AS nos
+                  FROM T_LOT_HENKAN c JOIN T_LOT_HENKAN h ON h.lot_henkan_id = c.torikeshi_taishou_lot_henkan_id
+                  LEFT JOIN M_USER us ON us.login_id = c.tourokusha AND us.sakujo_flg = 0
+                 WHERE c.sakujo_flg = 0 AND h.henkan_shubetsu_kbn IN ('SPLIT', 'MERGE')
+                   AND EXISTS (SELECT 1 FROM T_LOT_HENKAN_NYUURYOKU i JOIN T_LOT l ON l.lot_id = i.lot_id
+                                WHERE i.lot_henkan_id = h.lot_henkan_id AND l.shozai_kyoten_id = $1)
+                 ORDER BY c.hassei_nichiji DESC, h.lot_henkan_no DESC LIMIT {n}""", kid):
+            rows.append({"shubetsu": "HENKAN", "no": r["no"], "torikeshi_nichiji": r["nichiji"], "riyuu": r["riyuu"],
+                         "torikeshisha": r["sha"], "naiyou": label("HENKAN_SHUBETSU_KBN", r["henkan_shubetsu_kbn"]),
+                         "genpinhyo_nos": r["nos"].split(",") if r["nos"] else []})
+    for r in rows:
+        r["shubetsu_mei"] = TORIKESHI_SHUBETSU[r["shubetsu"]]
+    rows.sort(key=lambda r: (str(r["torikeshi_nichiji"] or ""), r["no"]), reverse=True)
+    return rows
