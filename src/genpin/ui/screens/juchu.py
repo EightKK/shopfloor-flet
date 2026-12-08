@@ -873,8 +873,8 @@ class Juchu:
                         scroll=False)
             t.set_rows([[C.txt(s["seizou_shiji_no"], T.FS_SUB, bold=True, no_wrap=True),
                          C.badge(label("SEIZOU_SHINCHOKU", s["shinchoku"]),
-                                 {"KANRYOU": "ok", "MI_HAKKOU": "neutral", "UCHIKIRI": "neutral", "TORIKESHI": "neutral"}
-                                 .get(s["shinchoku"], "primary")),
+                                 {"KANRYOU": "ok", "MI_HAKKOU": "neutral", "UCHIKIRI": "neutral", "TORIKESHI": "neutral",
+                                  "RYOUHIN_NASHI": "warn"}.get(s["shinchoku"], "primary")),
                          C.txt(f"{C.fmt_qty(s['chakushu_suu'])} / {C.fmt_qty(s['shiji_suuryou'])} {s['tani']}", T.FS_SUB), "",
                          C.txt(s["nouki_bi"], T.FS_SUB)] for s in shiji], [s["seizou_shiji_no"] for s in shiji])
             ctrls.append(t.control)

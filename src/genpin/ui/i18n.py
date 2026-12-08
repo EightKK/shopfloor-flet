@@ -270,6 +270,11 @@ EN: dict[str, str] = {
     "指示なし": "No order", "引き継げる在庫はありません": "No stock to hand over",
     "指示数量": "Order qty", "発行する品目": "Item to issue", "工程別の仕掛": "WIP by process", "理由": "Reason",
     "遅れ見込み": "Expected late", "製造指示を作る": "Create manufacturing order",
+    "良品なし": "No good output", "良品が出来ていません。「打切り」に理由を入れて閉じます":
+    "No good output was made. Close the order with a reason.",
+    "不合格のロットの処置（品質・訂正）を決めると、完了になるかを見直します":
+    "Decide the disposition of the failed lots (Quality) to re-check completion.",
+    "この指示を終えます。紐づいたロットはそのまま作れます。": "Ends this order. Linked lots can still be processed.",
     # かんばん（DESIGN_NOTES 190〜）
     "かんばん": "Kanban", "かんばんを選ぶ（任意）": "Select kanban (optional)", "かんばんなし": "No kanban",
     "かんばんへ戻る": "Back to kanban", "枚数": "Cards", "収容数": "Qty per card", "発行数量": "Issue qty",

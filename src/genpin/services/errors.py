@@ -212,6 +212,10 @@ MESSAGES: dict[str, dict] = {
                             "level": "WARN"},
     "SEIZOU_HAKKOU_OKURE": {"text": "着手期限 {kigen_bi}（納期 {nouki_bi} − 標準LT {lt} 日）を過ぎて、未着手が {mi_chakushu} 残っています。",
                             "level": "WARN"},
+    # 流し終えたのに良品が1つも出来ていない（DESIGN_NOTES 218）
+    "SEIZOU_RYOUHIN_NASHI": {"text": "着手した {chakushu} を流し終えましたが、良品が出来ていません{ushinai}。"
+                                     "作り直すときは新しい製造指示を登録し、この指示は理由を入れて打切りにしてください。",
+                             "level": "WARN"},
     # ---- 設備：装置の状態（services/souchi.py。DESIGN_NOTES 178〜） ----
     "SOUCHI_JOUTAI_FUSEI": {"text": "装置の状態 {joutai} は選べません。"},
     "SOUCHI_RIYUU_HITSUYOU": {"text": "{joutai}にする理由を選んでください。"},
