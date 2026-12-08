@@ -267,3 +267,24 @@ async def test_mukou_lot_wo_kiten_ni_trace(db):
     await t2.load()
     assert t2.error is not None and t2.error.code == "LOT_NASHI"
     await assert_balances(db)
+
+
+async def test_torikeshi_riyuu_zenbun_to_filt_ichidan(db):
+    """取り消せない理由は行数で切らない（Fiori 960px 幅で「…」に切れていた）。種類の絞り込みボタンは
+    1280px 幅の左の欄の内容の幅（約535px）に 1 段で収まる（標準で「移動の到着」が 2 段目に回っていた）。"""
+    from genpin.ui.screens import idou_shukka_ukeire as SI
+    from genpin.ui.torikeshi import FILT_W, FILT_W_ALL
+
+    sh = await _shukka(db)
+    set_clock(jst(28, 11))
+    await lot_henkan.bunkatsu(db, "nakamura", "JP1-0004821780", [10], "JP1", henkan_riyuu_kbn="OTHER")
+    ctx = await _ctx(db, "admin")
+    ctx.user["kyoten_cd"] = "JP1"
+    s = SI.IdouShukkaUkeire(ctx, {})
+    await s.load()
+    await s.open_torikeshi("SHUKKA")
+    i = next(i for i, x in enumerate(s.tk.kouho) if x["no"] == sh["shukka_no"])
+    why = _find_key(s.root, f"tk_why_{i}")
+    assert why.max_lines is None and why.overflow is None
+    n = 1 + len(s.tk.shubetsu)
+    assert FILT_W_ALL + FILT_W * (n - 1) + 6 * (n - 1) <= 535

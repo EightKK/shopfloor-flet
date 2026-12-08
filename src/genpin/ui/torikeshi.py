@@ -26,6 +26,8 @@ KENGEN_HENKAN_TORIKESHI: list[tuple[str, str]] = [("LOT_HENKAN", "APPROVE"), ("K
 IDOU_SHUBETSU = ["SHUKKA", "UKEIRE", "SHUPPATSU", "TOUCHAKU"]
 HENKAN_SHUBETSU = ["HENKAN"]
 KENSUU = 10   # 種類ごとの候補の数（候補ごとに取消を試すので多くしない）
+# 種類の絞り込みボタンの幅（すべて＋4 種類と間隔が、1280px 幅の左の欄の内容の幅 約535px に 1 段で収まる）
+FILT_W_ALL, FILT_W = 60, 104
 TZ_HOURS = {"Asia/Tokyo": 9, "Asia/Bangkok": 7}
 
 
@@ -235,7 +237,7 @@ class TorikeshiPanel:
             return []
         items = [(None, "すべて")] + [(s, idou.TORIKESHI_SHUBETSU[s]) for s in self.shubetsu]
         return [C.button(lbl, (lambda s=s: self.set_filt(s)), selected=self.filt == s, height=52, size=T.FS_SUB + 1,
-                         width=64 if s is None else 120, key=f"tk_filt_{s or 'all'}") for s, lbl in items]
+                         width=FILT_W_ALL if s is None else FILT_W, key=f"tk_filt_{s or 'all'}") for s, lbl in items]
 
     def kouho_list(self) -> ft.Control:
         rows: list[ft.Control] = []
@@ -243,8 +245,9 @@ class TorikeshiPanel:
             k = _key(r)
             dis = not r["kanou"]
             e = r.get("error") or {}
+            # 理由は行数で切らず全文を折り返して出す（切ると取り消せない理由が読めず、タッチ端末にはツールチップも無い）
             below = (C.txt(e.get("message") or "", T.FS_SMALL, color=T.ORANGE if e.get("level") == "WARN" else T.RED,
-                           max_lines=3, key=f"tk_why_{i}") if dis and e else None)
+                           key=f"tk_why_{i}") if dis and e else None)
             title = ft.Row([C.badge(r["shubetsu_mei"], "neutral"),
                             C.txt(r["no"], T.FS_BODY, bold=True, color=T.FAINT if dis else None, no_wrap=True)],
                            spacing=8, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
