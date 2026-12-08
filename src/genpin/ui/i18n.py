@@ -38,7 +38,11 @@ EN: dict[str, str] = {
     "品目コード": "Item code", "数量": "Qty", "状態": "Status", "工程": "Process", "区分": "Type", "所在": "Location",
     "所在拠点": "Site", "拠点": "Site", "法人": "Company", "所有法人": "Owner company", "作業区": "Work area",
     "作業者": "Operator", "装置": "Equipment", "装置型式": "Equipment type", "ステップ": "Step", "工程グループ": "Process group",
-    "製品BOP": "Product BOP", "製品BOP（版）": "Product BOP (version)", "版": "Version", "ロット": "Lot", "ロット数": "Lots",
+    "製品BOP": "Product BOP", "製品BOP（版）": "Product BOP (version)", "版": "Version", "製品BOP の版": "BOP version",
+    "新しい版を作って直す": "Create a new version to edit",
+    "新しい版（作成中）を作りました。直してから承認してください": "Created a new draft version. Edit it, then approve it",
+    "作業標準の新しい版（作成中）を作りました。直してから承認してください":
+    "Created a new draft of the work standard. Edit it, then approve it", "ロット": "Lot", "ロット数": "Lots",
     "ロット詳細": "Lot details", "ロット明細": "Lot list", "伝票番号": "Document no.", "種別": "Kind", "置き場所": "Storage",
     "便番号": "Shipment no.", "外部指示番号": "External order no.", "実施拠点": "Site", "使用箇所": "Usage", "単位": "Unit",
     "日時": "Date/time", "合計": "Total", "合計数量": "Total qty", "差異": "Difference", "帳簿": "Book", "実棚": "Counted",

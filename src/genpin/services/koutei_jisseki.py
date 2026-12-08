@@ -1354,16 +1354,19 @@ async def ikisaki_sentaku(db: Database, user: str, genpinhyo_no: str, bop_shiyou
 # ---------------------------------------------------------------------------
 # 次の製品BOPへの引継ぎ（DESIGN_NOTES 93）
 # ---------------------------------------------------------------------------
-# 製品BOP の最初の工程グループの最初のステップの投入品目（＝引き継いで流せる品目）。承認済の版だけ。
+# 製品BOP の最初の工程グループの最初のステップの投入品目（＝引き継いで流せる品目）。承認済の版と、未完了の製造指示が残る
+# 廃止の版（その指示を選んだときだけ引き継げる。DESIGN_NOTES 219）。
 _IRIGUCHI_SQL = """
-SELECT b.seihin_bop_id, b.houjin_id, b.han, b.hinmoku_id AS taishou_hinmoku_id, ti.itm_cd, ti.sub1, ti.hinmoku_mei,
+SELECT b.seihin_bop_id, b.houjin_id, b.han, b.joutai_kbn, b.hinmoku_id AS taishou_hinmoku_id, ti.itm_cd, ti.sub1, ti.hinmoku_mei,
        ti.hinmoku_kbn, w.hinmoku_id AS tounyuu_hinmoku_id, u.bop_shiyou_kasho_id, w.koutei_group_step_id
   FROM M_SEIHIN_BOP b
   JOIN M_HINMOKU ti ON ti.hinmoku_id = b.hinmoku_id
   JOIN M_BOP_SHIYOU_KASHO u ON u.seihin_bop_id = b.seihin_bop_id AND u.sakujo_flg = 0
   JOIN M_BOP_HINMOKU_WARIATE w ON w.bop_shiyou_kasho_id = u.bop_shiyou_kasho_id AND w.tounyuu_sanshutsu_kbn = 'IN'
                               AND w.sakujo_flg = 0
- WHERE b.sakujo_flg = 0 AND b.joutai_kbn = 'APPROVED' AND w.hinmoku_id = ANY($1::bigint[])
+ WHERE b.sakujo_flg = 0 AND w.hinmoku_id = ANY($1::bigint[])
+   AND (b.joutai_kbn = 'APPROVED' OR (b.joutai_kbn = 'OBSOLETE' AND EXISTS (
+        SELECT 1 FROM T_SEIZOU_SHIJI z WHERE z.seihin_bop_id = b.seihin_bop_id AND z.joutai_kbn = 'OPEN' AND z.sakujo_flg = 0)))
    AND u.shiyou_jun = (SELECT min(u2.shiyou_jun) FROM M_BOP_SHIYOU_KASHO u2
                         WHERE u2.seihin_bop_id = b.seihin_bop_id AND u2.sakujo_flg = 0)
    AND w.koutei_group_step_id = (
@@ -1448,10 +1451,13 @@ async def _hikitsugi_info_many(db: Database, lots: list[dict], *, shiji: bool = 
                           "jisshi_kyoten_id": si["jisshi_kyoten_id"], "jisshi_kyoten_cd": si["jisshi_kyoten_cd"],
                           "jisshi_kyoten_mei": si["jisshi_kyoten_mei"],
                           "idou_hitsuyou": si["jisshi_kyoten_id"] != lt["shozai_kyoten_id"],
-                          "genzai": j == "SUMI" and c["seihin_bop_id"] == lt["seihin_bop_id"]})
+                          "genzai": j == "SUMI" and c["seihin_bop_id"] == lt["seihin_bop_id"],
+                          "kyuuhan": c["joutai_kbn"] != "APPROVED"})
         out[lid] = {"joutai": j, "moto": moto, "moto_seihin_bop_id": mb.get("seihin_bop_id"), "kouho": kouho}
     if shiji:
         await _shiji_kouho(db, st, out)
+        for v in out.values():   # 廃止の版は、選べる製造指示があるときだけ候補に残す（DESIGN_NOTES 219）
+            v["kouho"] = [c for c in v["kouho"] if not c["kyuuhan"] or c["shiji"]]
     return out
 
 
@@ -1516,6 +1522,7 @@ async def hikitsugi_kouho(db: Database, genpinhyo_no: str) -> dict:
                         'bop_shiyou_kasho_id','koutei_group_step_id','step_no','koutei_cd','koutei_mei','koutei_group_mei',
                         'step_shubetsu_kbn','jisshi_kyoten_id','jisshi_kyoten_cd','jisshi_kyoten_mei'（最初の工程）,
                         'idou_hitsuyou'（実施拠点が今の所在と違う）,'genzai'（いま引き継いでいる製品）,
+                        'kyuuhan'（廃止の版。その版の製造指示を選んだときだけ引き継げる。DESIGN_NOTES 219）,
                         'shiji': [{'seizou_shiji_no','nouki_bi','yuusendo_kbn','shiji_suuryou','chakushu_suu','nokori','tani',
                                    'tariru'（ロットの数量 ≤ 残り）,'genzai'（いま充てている指示）}]（選べる製造指示。優先度→納期）,
                         'shiji_kitei'（最初に選んでおく指示の番号。無ければ None）}],
@@ -1541,7 +1548,8 @@ async def hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: i
           T_SEIZOU_SHIJI_JUUTOU（引継ぎ。選び直しでは前の行を論理削除）
     戻り値: {'lot': lot_summary, 'hikitsugi': 選んだ候補（hikitsugi_kouho の 'kouho' の1つ）, 'seizou_shiji_no'}
     例外: HIKITSUGI_FUKA（対象外）、HIKITSUGI_SAKI_FUMEI（候補に無い）、FUGOUKAKU、HORYUU_CHUU、HIKIATE_ZUMI（受注の引当がある）、
-          SEIZOU_SHIJI_JOUTAI、SEIZOU_SHIJI_FUICCHI、SEIZOU_HIKITSUGI_CHOUKA（製造指示を指定したとき）、REWORK_CHUU
+          SEIZOU_SHIJI_JOUTAI、SEIZOU_SHIJI_FUICCHI、SEIZOU_HIKITSUGI_CHOUKA（製造指示を指定したとき）、REWORK_CHUU、
+          BOP_MI_SHOUNIN（廃止の版へ指示なしで）
     """
     async with db.transaction():
         lot = await get_lot(db, genpinhyo_no)
@@ -1559,6 +1567,8 @@ async def hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: i
         if not c:
             raise GyoumuError("HIKITSUGI_SAKI_FUMEI")
         seizou_shiji_no = seizou_shiji_no or None
+        if c["kyuuhan"] and not seizou_shiji_no:   # 廃止の版へは、その版の指示を選んだときだけ（DESIGN_NOTES 219）
+            raise GyoumuError("BOP_MI_SHOUNIN", itm_cd=c["itm_cd"], han=c["han"])
         if c["genzai"] and seizou_shiji_no == lot["seizou_shiji_no"]:
             return {"lot": lot_summary(lot), "hikitsugi": c, "seizou_shiji_no": seizou_shiji_no}
         now = utcnow()
@@ -1989,7 +1999,7 @@ async def kensa_kekka_touroku(db: Database, user: str, genpinhyo_no: str, koutei
     """検査結果を登録し、判定でロットの品質状態を更新する。
 
     引数: hantei_kbn＝PASS/FAIL/COND、meisai＝[{'koumoku_no': int, 'sokuteichi': 数, 'hantei_kbn': 'OK'|'NG'}]
-    検査規格はロットの品目×工程の最新版。
+    検査規格はロットの品目×工程の承認済の版（無ければ KENSA_KIKAKU_NASHI。DESIGN_NOTES 220）。
     品質状態: 不合格の判定は FAIL にする。いま不合格（FAIL）のロットは、合格・条件付きの判定では品質状態を変えない
         （検査結果は記録する。不合格を戻すのは処置の特別採用・リワークだけ。DESIGN_NOTES 154）。
     戻り値: {'kensa_kekka_no', 'kensa_kekka_id', 'lot': lot_summary, 'jidou_kaijo': [..]（不合格で自動で外した受注の引当）,
@@ -2002,8 +2012,8 @@ async def kensa_kekka_touroku(db: Database, user: str, genpinhyo_no: str, koutei
     async with db.transaction():
         lot = await get_lot(db, genpinhyo_no)
         spec = await one(db, """SELECT s.*, p.koutei_cd FROM M_KENSA_KIKAKU s JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id
-                                 WHERE s.hinmoku_id = $1 AND p.koutei_cd = $2 AND s.sakujo_flg = 0
-                                 ORDER BY s.han DESC LIMIT 1""", [lot["hinmoku_id"], koutei_cd])
+                                 WHERE s.hinmoku_id = $1 AND p.koutei_cd = $2 AND s.joutai_kbn = 'APPROVED'
+                                   AND s.sakujo_flg = 0 ORDER BY s.han DESC LIMIT 1""", [lot["hinmoku_id"], koutei_cd])
         if not spec:
             raise GyoumuError("KENSA_KIKAKU_NASHI", itm_cd=lot["itm_cd"], koutei_cd=koutei_cd)
         k = await get_kyoten(db, kyoten_id=lot["shozai_kyoten_id"])

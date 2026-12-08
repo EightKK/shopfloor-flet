@@ -103,13 +103,13 @@ async def test_group_and_kensa_han(db):
     assert seni[0]["n"] == 2
     await hoshu.han_shounin(db, "admin", "M_KOUTEI_GROUP", n["id"])
     assert (await db.query("SELECT joutai_kbn FROM M_KOUTEI_GROUP WHERE koutei_group_id = $1", [g]))[0]["joutai_kbn"] == "OBSOLETE"
-    # 検査規格：検査結果に使われた版は変更できない
+    # 検査規格：承認済の版（とその項目）は変更できない。新しい版（作成中）は直せる（DESIGN_NOTES 220）
     used = await _id(db, "SELECT kensa_kikaku_id AS id FROM T_KENSA_KEKKA WHERE kensa_kikaku_id IS NOT NULL LIMIT 1")
     item = await _id(db, "SELECT kensa_kikaku_koumoku_id AS id FROM M_KENSA_KIKAKU_KOUMOKU WHERE kensa_kikaku_id = $1 LIMIT 1",
                      [used])
     with pytest.raises(GyoumuError) as e:
         await hoshu.hoshu_hozon(db, "admin", "M_KENSA_KIKAKU_KOUMOKU", {"jougen": "6"}, item)
-    assert e.value.code == "HOSHU_HAN_SHIYOU_ZUMI"
+    assert e.value.code == "HOSHU_HAN_KOTEI"
     k = await hoshu.han_shinki(db, "admin", "M_KENSA_KIKAKU", used)
     assert k["han"] == 2
     nitem = await _id(db, "SELECT kensa_kikaku_koumoku_id AS id FROM M_KENSA_KIKAKU_KOUMOKU WHERE kensa_kikaku_id = $1 "

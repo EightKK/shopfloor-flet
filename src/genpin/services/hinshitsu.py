@@ -281,7 +281,8 @@ async def horyuu_kaijo(db: Database, user: str, genpinhyo_no: str) -> dict:
 # 検査記録
 # ---------------------------------------------------------------------------
 async def kensa_kikaku_kouho(db: Database, genpinhyo_no: str) -> dict:
-    """ロットの品目に使える検査規格（工程ごとに最新の版）と項目。今の工程の規格を先頭にする。
+    """ロットの品目に使える検査規格（工程ごとの承認済の版。作成中・廃止の版は出さない。DESIGN_NOTES 220）と項目。
+    今の工程の規格を先頭にする。
 
     戻り値: {'lot': lot_summary, 'kikaku': [{'kensa_kikaku_id','koutei_cd','koutei_mei','han','nukitori_houshiki_kbn',
               'genzai': bool（今の工程）, 'koumoku': [{'koumoku_no','kensa_koumoku_mei','kagen','jougen','hantei_houshiki_kbn'}]}]}
@@ -294,7 +295,7 @@ async def kensa_kikaku_kouho(db: Database, genpinhyo_no: str) -> dict:
     specs = await db.query("""SELECT DISTINCT ON (s.koutei_id) s.kensa_kikaku_id, s.han, s.nukitori_houshiki_kbn,
                                      p.koutei_cd, p.koutei_mei
                                 FROM M_KENSA_KIKAKU s JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id
-                               WHERE s.hinmoku_id = $1 AND s.sakujo_flg = 0
+                               WHERE s.hinmoku_id = $1 AND s.joutai_kbn = 'APPROVED' AND s.sakujo_flg = 0
                                ORDER BY s.koutei_id, s.han DESC""", [lot["hinmoku_id"]])
     out = []
     for s in specs:
@@ -467,12 +468,13 @@ async def kanryou_ichiran(db: Database, genpinhyo_no: str) -> list[dict]:
 # 画面の「候補」（デモ用。スキャンの代わりに選ぶ）
 # ---------------------------------------------------------------------------
 async def kensa_kouho(db: Database, kyoten_cd: str | None = None, limit: int = 40) -> list[dict]:
-    """検査規格のある品目のロット（仕掛中・在庫、数量あり）。所在拠点で絞れる。
+    """検査規格（承認済の版）のある品目のロット（仕掛中・在庫、数量あり）。所在拠点で絞れる。
 
     戻り値: [{'genpinhyo_no','itm_cd','sub1','hinmoku_mei','suuryou','tani','shozai_kyoten_cd','hinshitsu_joutai_kbn'}]
     """
     sql = LOT_SELECT + """ AND l.genzai_suuryou > 0 AND l.butsuri_joutai_kbn IN ('WIP','STOCK')
-        AND EXISTS (SELECT 1 FROM M_KENSA_KIKAKU s WHERE s.hinmoku_id = l.hinmoku_id AND s.sakujo_flg = 0)"""
+        AND EXISTS (SELECT 1 FROM M_KENSA_KIKAKU s WHERE s.hinmoku_id = l.hinmoku_id AND s.joutai_kbn = 'APPROVED'
+                       AND s.sakujo_flg = 0)"""
     params: list = []
     if kyoten_cd:
         params.append(kyoten_cd)

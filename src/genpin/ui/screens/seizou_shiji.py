@@ -266,11 +266,30 @@ class SeizouShiji:
         self.ctx.page.show_dialog(dlg)
         return dlg
 
-    def henkou_dialog(self):
+    async def henkou_dialog(self):
         d = self.d
-        v = {"q": _plain(d["shiji_suuryou"]), "n": d["nouki_bi"], "y": d["yuusendo_kbn"], "b": d["bikou"] or ""}
+        # 未着手の指示は、同じ製品の別の承認済の版へ付け替えられる（DESIGN_NOTES 219）
+        hans = await C.run_guarded(self.ctx, lambda: seizou_shiji.han_tsukekae_kouho(self.db, d["seizou_shiji_no"])) or []
+        v = {"q": _plain(d["shiji_suuryou"]), "n": d["nouki_bi"], "y": d["yuusendo_kbn"], "b": d["bikou"] or "",
+             "bop": d["seihin_bop_id"]}
         orig = dict(v)
         yslot = ft.Container()
+        hslot = ft.Container()
+
+        def draw_h():
+            opts = [(d["seihin_bop_id"], d["bop_han"])] + [(h["seihin_bop_id"], h["han"]) for h in hans]
+            hslot.content = ft.Row([C.button(f"版{han}", (lambda i=i: set_h(i)), selected=v["bop"] == i, width=100,
+                                             key=f"hk_han_{han}") for i, han in opts], spacing=8, wrap=True)
+            try:
+                hslot.update()
+            except Exception:  # noqa: BLE001
+                pass
+
+        def set_h(i):
+            v["bop"] = i
+            draw_h()
+
+        draw_h()
 
         def draw_y():
             yslot.content = ft.Row([C.button(n, (lambda c=c: set_y(c)), selected=v["y"] == c, width=100, key=f"hk_y_{c}")
@@ -296,6 +315,8 @@ class SeizouShiji:
                 kw["yuusendo"] = v["y"]
             if v["b"].strip() != orig["b"].strip():
                 kw["bikou"] = v["b"].strip() or None
+            if v["bop"] != orig["bop"]:
+                kw["seihin_bop_id"] = v["bop"]
             if not kw:
                 return (d, "変更はありません")
             r = await seizou_shiji.henkou(self.db, self.u["user_cd"], d["seizou_shiji_no"], **kw)
@@ -312,6 +333,7 @@ class SeizouShiji:
                                                      on_change=lambda s: v.__setitem__("n", s)))],
                    spacing=16, wrap=True, run_spacing=10),
             C.label_value("優先度", yslot),
+            *([C.label_value("製品BOP の版", hslot)] if hans else []),
             C.label_value("備考", C.text_input(v["b"], hint="任意", width=420, key="hk_bikou",
                                              on_change=lambda s: v.__setitem__("b", s)))], "直す", run)
 

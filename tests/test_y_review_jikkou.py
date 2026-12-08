@@ -152,7 +152,7 @@ async def _ng_lot(db):
                              WHERE p.koutei_cd = 'GAIKAN' AND i.itm_cd = 'SEMI-2040' AND i.sub1 = 'A'
                              ORDER BY s.han DESC LIMIT 1"""))[0]
     hid = (await lot(db, A))["hinmoku_id"]
-    await db.execute("INSERT INTO M_KENSA_KIKAKU (houjin_id, hinmoku_id, koutei_id, han) VALUES ($1, $2, $3, 1)",
+    await db.execute("INSERT INTO M_KENSA_KIKAKU (houjin_id, hinmoku_id, koutei_id, han, joutai_kbn) VALUES ($1, $2, $3, 1, 'APPROVED')",
                      [src["houjin_id"], hid, src["koutei_id"]])
     nid = (await db.query("SELECT kensa_kikaku_id FROM M_KENSA_KIKAKU WHERE hinmoku_id = $1 AND koutei_id = $2",
                           [hid, src["koutei_id"]]))[0]["kensa_kikaku_id"]

@@ -187,22 +187,30 @@ async def test_hakkou_settei_chigai(db):
 
 
 async def test_han_no_erabikata(db):
-    """発行に使う版：承認済のうち、適用開始日が拠点の今日以前で最も新しい版。古い版での発行は止める。"""
+    """発行に使う版：承認済の版（承認したその場で切り替わる。適用開始日が先の版は承認できない）。かんばんと手での発行で
+    使える版が食い違わない（DESIGN_NOTES 221）。古い版での発行は止める。"""
     set_clock(jst(27, 12))
     v1 = await _bop(db, "MID-111")
-    # 版2 は保守の「新しい版」で作る（使用箇所・品目割当をコピー）。承認せずに状態と適用開始日だけを決める
+    # 版2 は保守の「新しい版」で作る（使用箇所・品目割当をコピー）
     from genpin.services import hoshu
     n = await hoshu.han_shinki(db, "admin", "M_SEIHIN_BOP", v1)
     v2 = n["id"]
-    await db.execute("UPDATE M_SEIHIN_BOP SET joutai_kbn = 'APPROVED', tekiyou_kaishi_bi = '2027-01-01' WHERE seihin_bop_id = $1",
-                     [v2])
-    assert (await kanban.shousai(db, K_MID))["bop"]["han"] == 1      # 版2 はまだ適用前
-    await db.execute("UPDATE M_SEIHIN_BOP SET tekiyou_kaishi_bi = '2026-11-20' WHERE seihin_bop_id = $1", [v2])
+    await hoshu.hoshu_hozon(db, "admin", "M_SEIHIN_BOP", {"tekiyou_kaishi_bi": "2027-01-01"}, v2)
+    with pytest.raises(GyoumuError) as e:                            # 適用開始日が先の版は承認できない
+        await hoshu.han_shounin(db, "admin", "M_SEIHIN_BOP", v2)
+    assert e.value.code == "HOSHU_HAN_TEKIYOU_MIRAI"
+    assert (await kanban.shousai(db, K_MID))["bop"]["han"] == 1      # 版2 は作成中のまま。かんばんも手でも版1
+    with pytest.raises(GyoumuError) as e:
+        await genpinhyo.hakkou(db, "nakamura", seihin_bop_id=v2, hinmoku_id=await _hin(db, "MID-111"), suuryou=100,
+                               kyoten_cd="JP1")
+    assert e.value.code == "BOP_MI_SHOUNIN"
+    await hoshu.hoshu_hozon(db, "admin", "M_SEIHIN_BOP", {"tekiyou_kaishi_bi": "2026-11-20"}, v2)
+    await hoshu.han_shounin(db, "admin", "M_SEIHIN_BOP", v2)
     s = await kanban.shousai(db, K_MID)
     assert (s["bop"]["seihin_bop_id"], s["bop"]["han"]) == (v2, 2)
     with pytest.raises(GyoumuError) as e:
         await _hakkou(db, bop=v1)
-    assert e.value.code == "KANBAN_FUICCHI" and "製品BOP の版" in e.value.message
+    assert e.value.code == "BOP_MI_SHOUNIN"                          # 版1 は廃止（手でも発行できない）
     r = await _hakkou(db, bop=v2)
     assert r["kanban_id"] == K_MID
     # 使える版が無ければ発行できない理由を返す

@@ -961,7 +961,7 @@ class Jisseki:
         C.choice_dialog(self.ctx, "保留の理由", items, go)
 
     async def sagyou_hyoujun(self):
-        """ロットの品目×今の工程の作業標準（最新の版）。手順を番号順に、管理のポイントを手順の下に出す。"""
+        """ロットの品目×今の工程の作業標準（承認済の版）。手順を番号順に、管理のポイントを手順の下に出す。"""
         kt, lot = self.y["koutei"], self.y["lot"]
         title = f"作業標準　{kt['step_no']} {kt['koutei_mei']}"
         sh = await C.run_guarded(self.ctx, lambda: master.sagyou_hyoujun(self.db, lot["hinmoku_id"], kt["koutei_cd"]))

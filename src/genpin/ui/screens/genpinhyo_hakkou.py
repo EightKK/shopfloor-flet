@@ -130,9 +130,11 @@ class Hakkou:
         kouho = await C.run_guarded(self.ctx, lambda: seizou_shiji.hakkou_kouho(self.ctx.db, self.ctx.user["kyoten_cd"]))
         if kouho is None:
             return
+        haishi = {b["seihin_bop_id"] for b in self.bops if b["joutai_kbn"] == "OBSOLETE"}
         items = [{"value": "", "label": "製造指示なし"}] + [
             {"value": x["seizou_shiji_no"],
-             "label": f"{x['seizou_shiji_no']}　{x['bop_itm_cd']} {x['bop_sub1'] or ''}".rstrip() + f" 版{x['bop_han']}",
+             "label": f"{x['seizou_shiji_no']}　{x['bop_itm_cd']} {x['bop_sub1'] or ''}".rstrip() + f" 版{x['bop_han']}"
+                      + ("（廃止の版）" if x["seihin_bop_id"] in haishi else ""),
              "sub": f"納期 {x['nouki_bi']}　未着手 {C.fmt_qty(x['mi_chakushu_suu'])} {x['tani']}"
                     + ("　急ぎ" if x["yuusendo_kbn"] == "HIGH" else "")
                     + ("　" + "・".join(dict.fromkeys(KEIKOKU_MEI.get(k["code"], "") for k in x["keikoku"]))
@@ -270,7 +272,8 @@ class Hakkou:
         bop_rows = []
         n_hoka = sum(1 for b in self.bops if b["joutai_kbn"] != "APPROVED")
         for b in self.bops:
-            ok = b["joutai_kbn"] == "APPROVED"
+            # 廃止の版は、その版で登録した製造指示を選んだときだけ使える（DESIGN_NOTES 219）
+            ok = b["joutai_kbn"] == "APPROVED" or bool(self.shiji and self.shiji["seihin_bop_id"] == b["seihin_bop_id"])
             if not ok and not self.show_all:
                 continue
             bop_rows.append(C.list_row(
