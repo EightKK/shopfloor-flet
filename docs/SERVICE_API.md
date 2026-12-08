@@ -43,6 +43,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | BUZAI_JUUFUKU |  | ERROR | この部材の現品票（{genpinhyo_no}）はすでに読みました。 |
 | BUZAI_HITSUYOU_NASHI |  | ERROR | この工程では部材を使いません。 |
 | BUZAI_SUMI |  | ERROR | {hitsuyou_mei} {hitsuyou_itm_cd} は必要量に達しています。 |
+| BUZAI_FUYOU |  | ERROR | {hitsuyou_mei} {hitsuyou_itm_cd} はこの数量では使いません（必要量 0）。スキャンしなくても完了できます。 |
 | BUZAI_MI_SCAN |  | ERROR | 部材があと{nokori_tensuu}点あります。すべての部材をスキャンしてから完了を入力してください。 |
 | SUURYOU_FUSOKU |  | ERROR | 残り {nokori}。入力済の合計が投入数と一致しません。残りの数量を入れてください。 |
 | FURYOU_RIYUU_FUMEI |  | ERROR | 不良理由 {riyuu_cd} はこの工程では使えません。 |
@@ -57,6 +58,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | HIKITSUGI_SAKI_FUMEI |  | ERROR | 選んだ製品は、このロットの次の製品の候補にありません。 |
 | HIKITSUGI_TORIKESHI_FUKA |  | ERROR | ロット {genpinhyo_no} は次の製品の工程に着手したか移動したため、次の製品を未定に戻せません。 |
 | KANRYOU_TORIKESHI_SHOCHI_ZUMI |  | ERROR | ロット {genpinhyo_no} は不適合 {futekigou_no} で処置（{shochi}）が決まっているため、この完了を取り消せません（処置は取り消せません）。 |
+| BUZAI_MODOSHI_FUKA |  | ERROR | 部材 {genpinhyo_no} は{riyuu}ため、この完了で使った数量を戻せません。後の取引から順に取り消してください。 |
 | HIKITSUGI_ZUMI |  | ERROR | ロット {genpinhyo_no} は次の製品に引き継いでいます。先に次の製品を未定に戻してください。 |
 | SAIBAN_HANI_NASHI |  | ERROR | 拠点 {kyoten_cd} に使える現品票番号の範囲がありません。システム管理者に範囲の割り当てを頼んでください。 |
 | GENPINHYO_NO_FUSEI |  | ERROR | 現品票番号 {genpinhyo_no} はこの拠点の番号範囲に無いか、すでに使われています。 |
@@ -269,7 +271,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
          'message': None | BUZAI_FUSOKU の to_dict（06章 No8「あと 0.39 L。もう1本スキャンしてください」）,
          'buzai_list': 全部材の行, 'nokori_tensuu': 未完了の品目数}
 例外: BUZAI_HINMOKU_CHIGAI（No7。記録しない）、BUZAI_SHIYOU_FUKA（保留中・不合格・消費済・着手中・
-      ほかの作業で使い切り など。No7）、KIGEN_GIRE（使用期限切れ）、HAIBUN_ZUMI（出荷の準備に配分済み）、HIKIATE_ZUMI（受注の引当を割る）、BUZAI_JUUFUKU、BUZAI_SUMI、BUZAI_HITSUYOU_NASHI、JISSEKI_JOUTAI、LOT_NASHI
+      ほかの作業で使い切り など。No7）、KIGEN_GIRE（使用期限切れ）、HAIBUN_ZUMI（出荷の準備に配分済み）、HIKIATE_ZUMI（受注の引当を割る）、BUZAI_JUUFUKU、BUZAI_SUMI、BUZAI_FUYOU（必要量が 0。DESIGN_NOTES 216）、BUZAI_HITSUYOU_NASHI、JISSEKI_JOUTAI、LOT_NASHI
 ```
 
 ### `koutei_jisseki.chakushu_torikeshi(db: Database, user: str, koutei_jisseki_id: int) -> dict`
@@ -451,7 +453,7 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
     空にする前の戻り先・復帰先を工程実績の MAE_MODORISAKI_・MAE_FUKKISAKI_KOUTEI_GROUP_STEP_ID に残す（DESIGN_NOTES 203・204・207。
     産出は受け継がない）。リワークの途中の品目が変わる工程では良品の産出1ロットが戻り先・復帰先を受け継ぎ、不適合をそのロットへ
     付け替える（良品のランクが2つ以上なら REWORK_RANK_FUKUSUU）。切り出す不良はリワークを受け継がない（DESIGN_NOTES 206）。
-対象ロットの完了の前の物理状態を工程実績ロットの MAE_BUTSURI_JOUTAI_KBN に残す（DESIGN_NOTES 205）。
+対象ロットと投入部材のロットの完了の前の物理状態を工程実績ロットの MAE_BUTSURI_JOUTAI_KBN に残す（DESIGN_NOTES 205・215）。
 戻り値:
   {'koutei_jisseki': _jisseki_view, 'lot_henkan_nos': [..], 'moto_lot': lot_summary,
    'kekka': {'tounyuu','ryouhin','furyou', 'rank': {ランク: 数}},
@@ -469,6 +471,8 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
 記録: 取消のロット変換（TORIKESHI_TAISHOU_LOT_HENKAN_ID＝元の変換）、打ち消しの T_LOT_UKEHARAI、
       T_LOT_KOUTEI_RIREKI（取消による戻り）。元の変換＝取消、工程実績＝取消。
       ロットの数量・状態・現在ステップを着手前（待ち）に戻す（物理状態は完了の前の値。DESIGN_NOTES 205）。この完了で作ったロットは数量0・論理削除。
+      投入部材のロットは数量を足して戻し、消費済なら完了の前の物理状態に戻す（値の無い移行前の完了は在庫。DESIGN_NOTES 215）。
+      後の作業の投入部材として残りを消費された部材ロットも戻す。
 受注に引き当てたロット（この完了で作ったロット・戻した対象）が使えなくなれば、その引当を自動で外す。
 この完了で作ったロットの処置前（起票だけ）の不適合は論理削除する（DESIGN_NOTES 198）。そのロットを指す記録も片付ける：
 保留は解除、検査結果と明細・使用期限の変更履歴・棚卸の明細は論理削除（DESIGN_NOTES 201）。
@@ -478,7 +482,9 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
 戻り値: {'koutei_jisseki_id', 'torikeshi_lot_henkan_nos': [..], 'lot': lot_summary（対象ロット）,
          'mukou_lots': [現品票番号]（無効にした新ロット）,'jidou_kaijo': [..]（自動で外した引当）}
 例外: KANRYOU_TORIKESHI_SHOCHI_ZUMI（この完了で作ったロットか、完了の後に起票した対象ロットの不適合の処置が決まっている）、
-      KASHU_SHIYOU_ZUMI（下流で使用済み。後の作業の一緒に加工する対象を含む）、HIKITSUGI_ZUMI（次の製品BOP へ引き継いだ）、JISSEKI_JOUTAI（完了でない）
+      KASHU_SHIYOU_ZUMI（下流で使用済み。後の作業の一緒に加工する対象を含む）、HIKITSUGI_ZUMI（次の製品BOP へ引き継いだ）、
+      BUZAI_MODOSHI_FUKA（部材ロットが出荷済・輸送中・廃棄・別の拠点・統合などで別のロットになった・後の工程で作業した。
+      DESIGN_NOTES 215）、JISSEKI_JOUTAI（完了でない）
 ```
 
 ### `koutei_jisseki.kensa_kekka_touroku(db: Database, user: str, genpinhyo_no: str, koutei_cd: str, hantei_kbn: str, *, meisai: list[dict] | None = None, nukitori_suu=None) -> dict`
@@ -518,8 +524,8 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
    'kansan_error': None | 換算が無いときの GyoumuError.to_dict()（TANI_KANSAN_NASHI・TANI_FUITCHI。完了できない）,
    'taishou': [{'genpinhyo_no','suuryou'}]（対象ロット。一緒に加工する対象を含む）,
    'taishou_tsuika_dekiru': bool（作業中で、品目が変わる工程＝対象を追加できる）,
-   'buzai': [{'hinmoku_id','itm_cd','hinmoku_mei','tani','hitsuyou','jisseki'(None=未スキャン),'fusoku',
-              'joutai'（'MI'/'SUMI'/'FUSOKU'）,'lots':[{genpinhyo_no,suuryou}]}], 'buzai_nokori_tensuu': int,
+   'buzai': [{'hinmoku_id','itm_cd','hinmoku_mei','tani','hitsuyou'（小数4桁）,'jisseki'(None=未スキャン),'fusoku',
+              'fuyou'（必要量が 0＝不要。済みの扱い。DESIGN_NOTES 216）,'joutai'（'MI'/'SUMI'/'FUSOKU'）,'lots':[{genpinhyo_no,suuryou}]}], 'buzai_nokori_tensuu': int,
    'kanryou_nyuuryoku': {'mode': 'RYOUHIN'|'RANK', 'ranks': [{'rank_cd','hinmoku_id','itm_cd','sub1','hinmoku_mei'}],
                          'furyou_riyuu': [{'code','mei'}], 'furyou_touroku': {理由コード: 数}},
    'hikitsugi': None | {'joutai': 'MACHI'|'SUMI','kouho','errors','torikeshi_dekiru'}（次の製品の候補。

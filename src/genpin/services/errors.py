@@ -91,6 +91,7 @@ MESSAGES: dict[str, dict] = {
     "BUZAI_JUUFUKU": {"text": "この部材の現品票（{genpinhyo_no}）はすでに読みました。"},
     "BUZAI_HITSUYOU_NASHI": {"text": "この工程では部材を使いません。"},
     "BUZAI_SUMI": {"text": "{hitsuyou_mei} {hitsuyou_itm_cd} は必要量に達しています。"},
+    "BUZAI_FUYOU": {"text": "{hitsuyou_mei} {hitsuyou_itm_cd} はこの数量では使いません（必要量 0）。スキャンしなくても完了できます。"},
     "BUZAI_MI_SCAN": {"text": "部材があと{nokori_tensuu}点あります。すべての部材をスキャンしてから完了を入力してください。"},
     "SUURYOU_FUSOKU": {"text": "残り {nokori}。入力済の合計が投入数と一致しません。残りの数量を入れてください。"},
     "FURYOU_RIYUU_FUMEI": {"text": "不良理由 {riyuu_cd} はこの工程では使えません。"},
@@ -110,6 +111,8 @@ MESSAGES: dict[str, dict] = {
                                          "次の製品を未定に戻せません。"},
     "KANRYOU_TORIKESHI_SHOCHI_ZUMI": {"text": "ロット {genpinhyo_no} は不適合 {futekigou_no} で処置（{shochi}）が決まっているため、"
                                               "この完了を取り消せません（処置は取り消せません）。"},
+    "BUZAI_MODOSHI_FUKA": {"text": "部材 {genpinhyo_no} は{riyuu}ため、この完了で使った数量を戻せません。"
+                                   "後の取引から順に取り消してください。"},
     "HIKITSUGI_ZUMI": {"text": "ロット {genpinhyo_no} は次の製品に引き継いでいます。先に次の製品を未定に戻してください。"},
     "SAIBAN_HANI_NASHI": {"text": "拠点 {kyoten_cd} に使える現品票番号の範囲がありません。システム管理者に範囲の割り当てを頼んでください。"},
     "GENPINHYO_NO_FUSEI": {"text": "現品票番号 {genpinhyo_no} はこの拠点の番号範囲に無いか、すでに使われています。"},

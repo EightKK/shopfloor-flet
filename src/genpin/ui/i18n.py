@@ -51,7 +51,7 @@ EN: dict[str, str] = {
     "経過／標準": "Elapsed / std", "標準LT": "Std LT", "現在ステップ": "Current step", "工程状態": "Process status",
     "物理状態": "Physical status", "品質状態": "Quality status", "品質": "Quality", "産出": "Output", "投入": "Input",
     "良品": "Good", "不良": "Defect", "残り": "Remaining", "入力済": "Entered", "部材": "Materials",
-    "実績 / 必要": "Actual / required", "不良の理由": "Defect reasons", "中断の理由": "Pause reason",
+    "実績 / 必要": "Actual / required", "不要": "Not needed", "不良の理由": "Defect reasons", "中断の理由": "Pause reason",
     "保留の理由": "Hold reason", "理由（画面に出す説明）": "Reason (shown)", "機能": "Function", "権限": "Permissions",
     "表示名": "Name", "表示名（英語）": "Name (English)", "コード": "Code", "説明": "Description", "値": "Value",
     "順": "Order", "型式": "Model", "稼働状態": "Operating status", "タイムゾーン": "Time zone",
