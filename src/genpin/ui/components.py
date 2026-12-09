@@ -16,7 +16,8 @@
 - SAP Fiori の型（is_fiori() のとき）: fiori_page, fcl, fcl_wide, list_column, select_list, column_page, object_page,
         object_header, obj_section, list_toolbar, footer_bar, empty_page, filter_field
 - SmartCraft の型（is_smartcraft() のとき）: sc_band（要点の帯）, slant_button（斜めの大ボタン）, state_card（色付きの
-        見出し帯のカード）, kv_row（ラベル左・値右の行）, guide_band（緑の案内帯）, float_field（枠線にラベルが浮く欄）
+        見出し帯のカード）, shiji_card（指示のカード。左端の色帯が状態）, kv_row（ラベル左・値右の行）, guide_band（緑の案内帯）,
+        float_field（枠線にラベルが浮く欄）
 - ダイアログ: confirm_dialog, choice_dialog, info_dialog, close_dialog
 - エラー表示: error_to_panel, run_guarded（GyoumuError を通知に変える）, report_exception, spawn, install_safety_net
 """
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import re
 import unicodedata
 import weakref
 from datetime import datetime, timedelta, timezone
@@ -70,11 +72,13 @@ def fmt_fun(minutes: Any) -> str:
 
 
 def fmt_hm(minutes: Any) -> str:
-    """経過分を「1:30」に（作業中の経過）。"""
+    """経過分を「1:30」（時:分）に（作業中の経過）。24時間を超えたら日を分けて「5日 13:26」（「133:26」では時:分か
+    分:秒か読めない）。"""
     if minutes is None:
         return ""
-    h, m = divmod(int(minutes), 60)
-    return f"{h}:{m:02d}"
+    d, rem = divmod(int(minutes), 1440)
+    h, m = divmod(rem, 60)
+    return f"{d}日 {h}:{m:02d}" if d else f"{h}:{m:02d}"
 
 
 def fmt_dt(iso: str | None, tz_hours: int = 9, fmt: str = "%Y-%m-%d %H:%M") -> str:
@@ -216,15 +220,29 @@ def _tr(s):
     return tr(s)
 
 
+_NOBR_RE = re.compile(r"(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])")
+
+
+def nobr_hyphen(s: str) -> str:
+    """英数字に挟まれたハイフンを改行しないハイフン（U+2011）にする（表示だけ。文の中の品目コード「PL-MAT-14」が
+    「PL-／MAT-14」と折れないように）。同梱の Noto Sans JP は U+2011 を「-」と同じ字形で持つ。読取の値には使わない
+    （ScanField は U+2011 を「-」に戻す）。"""
+    return _NOBR_RE.sub("\u2011", s) if "-" in s else s
+
+
 def txt(value: Any, size: float = T.FS_BODY, *, color: str | None = None, bold: bool = False, weight=None,
         align: ft.TextAlign | None = None, expand: bool | int | None = None, max_lines: int | None = None,
-        selectable: bool = False, no_wrap: bool = False, key: str | None = None) -> ft.Text:
+        selectable: bool = False, no_wrap: bool = False, key: str | None = None, nobr: bool = False) -> ft.Text:
     """文字。`txt("投入", T.FS_SUB, color=T.SUB)`、`txt(no, T.FS_NO, bold=True)`。color を省くと T.TEXT。
+    nobr=True はコードの中のハイフンで折り返さない（nobr_hyphen。訳を引いた後に置き換える）。
 
     色の既定引数は None にして呼んだ時点の T を読む（テーマの切り替え。theme.py の冒頭）。"""
     from .i18n import tr
 
-    return ft.Text("" if value is None else tr(str(value)), size=size, color=color or T.TEXT,
+    s = "" if value is None else tr(str(value))
+    if nobr:
+        s = nobr_hyphen(s)
+    return ft.Text(s, size=size, color=color or T.TEXT,
                    weight=weight or (ft.FontWeight.BOLD if bold else None), text_align=align or ft.TextAlign.START,
                    expand=expand, max_lines=max_lines, overflow=ft.TextOverflow.ELLIPSIS if max_lines else None,
                    selectable=selectable, no_wrap=no_wrap, key=key)
@@ -310,8 +328,9 @@ def button(text: str, on_click: Handler = None, *, kind: str = "outline", disabl
     if icon:
         label.append(ft.Icon(icon, color=fg, size=fs + 4))
     lines: list[ft.Control] = [txt(text, fs, color=fg, bold=True, align=ft.TextAlign.CENTER)]
-    if sub:
-        lines.append(txt(sub, T.FS_SMALL - 1, color=fg, align=ft.TextAlign.CENTER))
+    if sub:   # 押せない理由は読める濃さに（テーマの DISABLED_SUB。None はボタンの文字と同じ色）
+        lines.append(txt(sub, T.FS_SMALL - 1, color=(T.DISABLED_SUB or fg) if disabled else fg,
+                         align=ft.TextAlign.CENTER))
     label.append(ft.Column(lines, spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER))
     return ft.Container(
         content=ft.Row(label, spacing=8, alignment=ft.MainAxisAlignment.CENTER, tight=True),
@@ -422,7 +441,8 @@ class ScanField:
 
     async def _submit(self, e=None):
         # 全角で入った英数字・記号（日本語入力のまま読んだとき）は半角にそろえる
-        v = unicodedata.normalize("NFKC", self.field.value or "").strip()
+        # 画面の文から写した値の改行しないハイフン（nobr_hyphen）も「-」に戻す
+        v = unicodedata.normalize("NFKC", (self.field.value or "").replace("\u2011", "-")).strip()
         self.field.value = ""
         self.field.update()
         if v and not self._busy:
@@ -1135,7 +1155,7 @@ def slant_button(text: str, on_click: Handler = None, *, kind: str = "start", di
                  width: float = 248, height: float = 64, sub: str | None = None, key: str | None = None) -> ft.Control:
     """斜めの大ボタン（左辺が斜めの平行四辺形、24px の太字）。今いちばん押すものを1つだけ示す。
     kind："start"（開始する・再開する。水色）／"finish"（終了する。濃紺）／"light"（白地に青の文字）。
-    disabled=True は灰色で押せない（理由は sub に1行で書く）。"""
+    disabled=True は灰色で押せない（理由は sub に1行で書く。理由は読める濃さ＝T.DISABLED_SUB・13px）。"""
     import flet.canvas as cv
 
     if disabled:
@@ -1150,8 +1170,9 @@ def slant_button(text: str, on_click: Handler = None, *, kind: str = "start", di
                      cv.Path.LineTo(0, height), cv.Path.Close()],
                     paint=ft.Paint(color=bg, style=ft.PaintingStyle.FILL))
     lines: list[ft.Control] = [txt(text, 24, bold=True, color=fg, align=ft.TextAlign.CENTER, no_wrap=True)]
-    if sub:
-        lines.append(txt(sub, T.FS_SMALL - 1, color=fg, align=ft.TextAlign.CENTER, no_wrap=True))
+    if sub:   # 押せないときは大ボタンの中の唯一の手がかりなので、灰色の地でも読める濃さにする
+        lines.append(txt(sub, T.FS_SMALL, color=(T.DISABLED_SUB or T.SUB) if disabled else fg,
+                         bold=disabled, align=ft.TextAlign.CENTER, no_wrap=True))
     label = ft.Container(ft.Column(lines, spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
                          alignment=ft.Alignment.CENTER, padding=ft.Padding.only(left=SLANT // 2), width=width,
                          height=height)
@@ -1164,22 +1185,46 @@ def slant_button(text: str, on_click: Handler = None, *, kind: str = "start", di
 
 
 def sc_band(items: Sequence[tuple[str, Any]], *, action: ft.Control | None = None, height: float = 64,
-            key: str | None = None) -> ft.Control:
+            grow: dict[str, int] | None = None, key: str | None = None) -> ft.Control:
     """要点の帯（主操作色の地に「小さなラベル＋太字の値」を横に並べ、右端に action＝斜めの大ボタンを帯の高さいっぱいに置く）。
-    items=[(ラベル, 値)]。値は str か Control（Control は T.SHELL_TEXT の文字で作って渡す）。"""
+    items=[(ラベル, 値)]。値は str か Control（Control は T.SHELL_TEXT の文字で作って渡す）。
+    grow={ラベル: 重み} の欄は、入るときは値の幅のまま、入らないときだけ重みで縮めて「…」で切る（expand_loose。品名・装置・
+    作業者が長くても帯が横に送られて右端の値が隠れないように）。grow を省くと幅に入らないときは横に送る。"""
     cells: list[ft.Control] = []
     for label, value in items:
+        w = (grow or {}).get(label)
         v = value if isinstance(value, ft.Control) else txt("—" if value in (None, "") else value, T.FS_BODY + 1,
-                                                             bold=True, color=T.SHELL_TEXT, max_lines=1)
+                                                             bold=True, color=T.SHELL_TEXT, max_lines=1,
+                                                             no_wrap=not w)
         cells.append(ft.Column([txt(label, T.FS_SMALL - 1, color=f"{T.SHELL_TEXT},0.82", no_wrap=True), v],
-                               spacing=0, tight=True))
-    row: list[ft.Control] = [ft.Container(ft.Row(cells, spacing=28, scroll=ft.ScrollMode.AUTO,
+                               spacing=0, tight=True, expand=w, expand_loose=bool(w)))
+    row: list[ft.Control] = [ft.Container(ft.Row(cells, spacing=28, scroll=None if grow else ft.ScrollMode.AUTO,
                                                  vertical_alignment=ft.CrossAxisAlignment.CENTER),
                                           expand=True, padding=ft.Padding.only(left=20, right=12))]
     if action is not None:
         row.append(action)
     return ft.Container(ft.Row(row, spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER), height=height,
                         bgcolor=T.TOPBAR_BG, key=key)
+
+
+def shiji_card(lines: Sequence[ft.Control], *, state: str, tone: str = "info", tint: bool = False,
+               on_click: Handler = None, width: float = 372, height: float = 124,
+               key: str | None = None) -> ft.Container:
+    """指示のカード（作業リストの1件）：左端の色帯が状態（tone は state_card と同じ）、中に lines を縦に、右に状態の文字と「＞」。
+    tint=True は本体を淡いオレンジ赤（滞留など、長く止まっているもの）。帯の色には必ず state の文字を添える。"""
+    color = band_colors(tone)[0]
+    fg = {"run": T.BAND_RUN, "pause": T.ORANGE, "stop": T.BAND_STOP}.get(tone, T.PRIMARY_DARK)
+    side = ft.Row([txt(state, T.FS_SUB, bold=True, color=fg, no_wrap=True),
+                   ft.Icon(ft.Icons.CHEVRON_RIGHT, size=22, color=T.FAINT)], spacing=2, tight=True)
+    info = ft.Column(list(lines), spacing=2, tight=True, expand=True)
+    return ft.Container(
+        ft.Row([ft.Container(width=6, bgcolor=color),
+                ft.Container(ft.Row([info, side], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                             expand=True, padding=ft.Padding.only(left=12, right=8, top=8, bottom=8))],
+               spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH),
+        width=width, height=height, bgcolor=T.STOP_TINT if tint else T.SURFACE, border_radius=T.RADIUS_CARD,
+        shadow=T.SHADOW_CARD, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, key=key,
+        on_click=None if on_click is None else _guarded(on_click), ink=on_click is not None)
 
 
 def band_colors(tone: str) -> tuple[str, str]:
@@ -1275,10 +1320,10 @@ def message_panel(message: str, level: str = "ERROR", *, title: str | None = Non
     ctrls: list[ft.Control] = [ft.Row([ft.Icon(ft.Icons.ERROR if err else ft.Icons.WARNING_AMBER, color=color,
                                                size=30 if big else 24),
                                        txt(head, T.FS_H2 + (2 if big else 0) if big else T.FS_BODY + 1, bold=True,
-                                           color=color, expand=True)],
+                                           color=color, expand=True, nobr=True)],
                                       spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)]
     if body:
-        ctrls.append(ft.Container(txt(body, T.FS_BODY + (1 if big else 0), color=T.TEXT),
+        ctrls.append(ft.Container(txt(body, T.FS_BODY + (1 if big else 0), color=T.TEXT, nobr=True),
                                   padding=ft.Padding.only(left=40 if big else 34)))
     if actions:
         ctrls.append(ft.Container(ft.Row(list(actions), spacing=T.GAP, alignment=ft.MainAxisAlignment.END),

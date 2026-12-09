@@ -199,3 +199,110 @@ async def test_alive_selection_area(db):
     assert s.alive()
     s.ctx.shell.body.content = ft.SelectionArea(content=ft.Text("別の画面"))
     assert not s.alive()
+
+
+# ---------------------------------------------------------------------------
+# SmartCraft風の組み方（2段目。DESIGN_NOTES 236〜238）
+# ---------------------------------------------------------------------------
+async def test_smartcraft_sagyou_gamen_joutai(db):
+    """SmartCraft風の作業画面：大きな状態（未開始→作業中→中断中（休憩））、右の列は中断・不良だけで、作業標準・その他・
+    保留は左のカードの下（key は標準と同じ）。中断中は「中断する」を出さず、止まっている時間を出す。"""
+    from genpin.services import koutei_jisseki as kj
+
+    s = await _screen(db, theme="smartcraft")
+    await s.open_lot("JP1-0004821802")
+    assert _texts(_find_key(s.root, "sc_joutai")) == ["未開始"]
+    for k in ("btn_hyoujun", "btn_sonota", "btn_horyuu", "btn_chuudan", "btn_furyou"):
+        assert _find_key(s.root, k) is not None, k
+    assert "開始の後に押せます" in _texts(_find_key(s.root, "btn_chuudan"))
+    await s.kaishi()
+    assert _texts(_find_key(s.root, "sc_joutai")) == ["作業中"]
+    assert any(t.startswith("終了する") for t in _texts(_find_key(s.root, "btn_main")))
+    await kj.chuudan(db, "takahashi", s.jid(), "KYUUKEI", sagyousha_cd="S1001")
+    await s.reload()
+    s.draw()
+    assert _texts(_find_key(s.root, "sc_joutai")) == ["中断中（休憩）"]
+    assert _find_key(s.root, "btn_chuudan") is None and _find_key(s.root, "teishi") is not None
+    assert "再開する" in _texts(_find_key(s.root, "btn_main"))
+    assert "作業時間（時:分）" in _texts(_find_key(s.root, "sc_work_card"))
+
+
+async def test_smartcraft_horyuu_to_koutei_kanryou(db):
+    """保留中のロットは「保留中」、工程がすべて終わった在庫は「工程完了」（どちらも作業時間の行を出さない）。"""
+    from genpin.services import koutei_jisseki as kj
+
+    await kj.horyuu(db, "takahashi", "JP1-0004821808", "INVEST", "調査")
+    s = await _screen(db, theme="smartcraft")
+    await s.open_lot("JP1-0004821808")
+    card = _texts(_find_key(s.root, "sc_work_card"))
+    assert _texts(_find_key(s.root, "sc_joutai")) == ["保留中"] and "作業時間" not in card
+    assert _find_key(s.root, "btn_chuudan") is None   # 着手できないロットでは中断・不良を出さない
+    assert "保留中です" in _texts(_find_key(s.root, "btn_horyuu"))
+    s2 = await _screen(db, theme="smartcraft", user="nakamura", ku="SM1")
+    await s2.open_lot("JP1-0004790911")
+    assert _texts(_find_key(s2.root, "sc_joutai")) == ["工程完了"]
+
+
+async def test_smartcraft_kanryou_to_kekka(db):
+    """「終了する」の先（完了入力）と登録結果も SmartCraft風：要点の帯が残り、「終了して登録」→「終了しました」。
+    結果では作業リストへ戻るのは左上だけ。新ラベルの指示・完了の取消の入口は出る。テンキー・項目の key は標準と同じ。"""
+    s = await _screen(db, theme="smartcraft")
+    await s.open_lot("JP1-0004821802")
+    await s.kaishi()
+    s.to_kanryou()
+    assert _find_key(s.root, "left_no") is not None and _find_key(s.root, "tk_5") is not None
+    reg = _find_key(s.root, "btn_touroku")
+    assert reg.on_click is None and any(t.startswith("終了して登録") for t in _texts(reg))
+    assert _find_key(s.root, "k_teisei") is not None and _find_key(s.root, "btn_k_back") is not None
+    s.k["vals"]["GOOD"] = "490"
+    s.k["furyou"][s.k["reasons"][0]["code"]] = 10
+    s.k_refresh()
+    assert _find_key(s.root, "btn_touroku").on_click is not None
+    await s.k_touroku()
+    assert s.scene == "result"
+    texts = _texts(s.root)
+    assert any(t.startswith("終了しました") for t in texts)
+    assert _find_key(s.root, "btn_to_list") is None and _find_key(s.root, "btn_back_list") is not None
+    assert _texts(_find_key(s.root, "sc_joutai")) == ["終了"] and _find_key(s.root, "left_no") is not None
+    assert _find_key(s.root, "btn_machigai") is not None
+    if s.res["label_maisuu"]:
+        assert _find_key(s.root, "label_shiji") is not None
+
+
+async def test_smartcraft_list_to_annai(db):
+    """作業リストのカード：滞留でも状態（未開始・作業中など）を残す。工程の絞り込みは浮くラベルの欄（key 同じ）。
+    案内（次にすること）は SmartCraft風のボタン名。作業中のタブはルートの引数 tab=1 で開ける。"""
+    from genpin.ui import components as C
+    from genpin.ui.screens import koutei_jisseki as SJ
+
+    s = await _screen(db, theme="smartcraft")
+    r = next(x for x in s.slist["chakushu_dekiru"] if x.get("hyoujun_chouka"))
+    card = _texts(_find_key(s.root, f"row_{r['genpinhyo_no']}"))
+    assert "滞留" in card and ("未開始" in card or "リワーク" in card)
+    assert _texts(_find_key(s.root, "btn_koutei")) == ["すべて"]   # 枠の上に「工程」のラベルが浮く欄
+    await s.open_lot("JP1-0004821802")
+    assert s.tsugi() == "「開始する」を押して着手します"
+    s3 = await _screen(db)
+    await s3.open_lot("JP1-0004821802")
+    assert s3.tsugi() == "「開始」を押して着手します"
+    assert SJ.Jisseki(s.ctx, {"tab": "1"}).tab == 1 and SJ.Jisseki(s.ctx, {"tab": "x"}).tab == 0
+    assert C.is_smartcraft() is False   # _screen(db) で標準に戻っている
+
+
+def test_fmt_hm_to_nobr():
+    """作業時間は 24時間を超えたら日を分ける（DESIGN_NOTES 237）。文の中のコードのハイフンは折り返さない形にする（238）。"""
+    from genpin.ui import components as C
+
+    assert C.fmt_hm(90) == "1:30" and C.fmt_hm(135 * 60 + 2) == "5日 15:02" and C.fmt_hm(1440) == "1日 0:00"
+    assert C.nobr_hyphen("品目 PL-MAT-14 ではありません") == "品目 PL‑MAT‑14 ではありません"
+    assert C.nobr_hyphen("－ 1 - 2") == "－ 1 - 2"
+
+
+def test_guide_smartcraft_no_kotoba():
+    """使い方：SmartCraft風ではボタンの名前（開始する・終了する・終了して登録）に言い換える。"""
+    from genpin.ui import guide
+
+    g = guide.for_smartcraft(guide.of("/koutei-jisseki"))
+    text = "".join(g["tejun"])
+    assert "「開始する」" in text and "「終了する」" in text and "「終了して登録」" in text
+    assert "「完了入力」" not in text and "「開始」" not in text

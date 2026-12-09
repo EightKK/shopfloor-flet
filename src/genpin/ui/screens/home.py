@@ -149,7 +149,7 @@ def _launchpad(ctx, dekiru: list, chuu: list, chouka: list, yusou, alert_n, coun
         _tile("着手できる", icon=ft.Icons.PENDING_ACTIONS, value=len(dekiru), unit="件", footer="工程実績入力",
               on_click=go("/koutei-jisseki"), key="home_kpi_dekiru"),
         _tile("作業中", icon=ft.Icons.PRECISION_MANUFACTURING, value=len(chuu), unit="件", footer="工程実績入力",
-              on_click=go("/koutei-jisseki"), key="home_kpi_chuu"),
+              on_click=go("/koutei-jisseki", tab=1), key="home_kpi_chuu"),
         _tile("滞留", icon=ft.Icons.WARNING_AMBER_ROUNDED, value=len(chouka), unit="件", footer="標準LT超過",
               tone="warn" if chouka else "neutral", on_click=go("/zaiko", view=4), key="home_kpi_chouka"),
         _tile("輸送中", icon=ft.Icons.LOCAL_SHIPPING_OUTLINED, value="" if yusou is None else yusou, unit="件",
@@ -264,7 +264,7 @@ def _sc_home(ctx, dekiru: list, chuu: list, chouka: list, yusou, alert_n, counts
     stats = ft.Row([
         _sc_stat("着手できる", len(dekiru), "件", tone="info", state="未開始", on_click=go("/koutei-jisseki"),
                  key="home_kpi_dekiru"),
-        _sc_stat("作業中", len(chuu), "件", tone="run", state="作業中", on_click=go("/koutei-jisseki"),
+        _sc_stat("作業中", len(chuu), "件", tone="run", state="作業中", on_click=go("/koutei-jisseki", tab=1),
                  key="home_kpi_chuu"),
         _sc_stat("滞留", len(chouka), "件", tone="stop" if chouka else "neutral", state="標準LT超過" if chouka else "なし",
                  on_click=go("/zaiko", view=4), key="home_kpi_chouka"),
@@ -287,15 +287,18 @@ def _sc_home(ctx, dekiru: list, chuu: list, chouka: list, yusou, alert_n, counts
             if m is None or not ctx.can_open(m):
                 continue
             label, n = waiting.get(r) or (None, None)
-            trail: list[ft.Control] = []
+            # 画面名を待ちの件数の小札に押し出させない：小札は名前の下の2行目に置き、名前は2行まで折り返す
+            # （960 幅で4段のカードが細くなっても「工程実…」「移…」と欠けないように）
+            name: list[ft.Control] = [C.txt(m.TITLE, T.FS_BODY, bold=True, max_lines=2)]
             if label is not None and n is not None:
-                trail.append(C.badge(f"{label} {n}", "primary" if n else "neutral"))
-            trail.append(ft.Icon(ft.Icons.CHEVRON_RIGHT, size=20, color=T.FAINT))
+                name.append(ft.Row([C.badge(f"{label} {n}", "primary" if n else "neutral")], tight=True))
             rows.append(ft.Container(
                 ft.Row([ft.Icon(getattr(m, "ICON", ft.Icons.CIRCLE_OUTLINED), size=20, color=T.PRIMARY),
-                        C.txt(m.TITLE, T.FS_BODY, bold=True, expand=True, max_lines=1), *trail],
+                        ft.Column(name, spacing=2, tight=True, expand=True),
+                        ft.Icon(ft.Icons.CHEVRON_RIGHT, size=20, color=T.FAINT)],
                        spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                height=48, padding=ft.Padding.only(left=12, right=8), border_radius=999, bgcolor=T.PANEL_BG,
+                min_height=48, padding=ft.Padding.only(left=12, right=8, top=6, bottom=6),
+                border_radius=24, bgcolor=T.PANEL_BG,
                 on_click=lambda e, rr=r: ctx.navigate(rr), ink=True, key=f"home_{m.__name__.rsplit('.', 1)[-1]}"))
         if not rows:
             continue
@@ -392,7 +395,8 @@ async def build(ctx, params: dict) -> ft.Control:
     kpis = ft.Row([
         _kpi("着手できる", len(dekiru), ft.Icons.PENDING_ACTIONS, on_click=lambda: ctx.navigate("/koutei-jisseki"),
              key="home_kpi_dekiru"),
-        _kpi("作業中", len(chuu), ft.Icons.PRECISION_MANUFACTURING, on_click=lambda: ctx.navigate("/koutei-jisseki"),
+        _kpi("作業中", len(chuu), ft.Icons.PRECISION_MANUFACTURING,
+             on_click=lambda: ctx.navigate("/koutei-jisseki", tab=1),
              key="home_kpi_chuu"),
         _kpi("滞留", len(chouka), ft.Icons.WARNING_AMBER_ROUNDED, tone="warn" if chouka else "neutral",
              on_click=lambda: ctx.navigate("/zaiko", view=4), key="home_kpi_chouka"),

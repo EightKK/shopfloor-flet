@@ -110,7 +110,7 @@ def _texts(c) -> list[str]:
     """部品の木の文字（ft.Text の value）をすべて集める。"""
     out = []
     if isinstance(c, ft.Text) and isinstance(c.value, str):
-        out.append(c.value)
+        out.append(c.value.replace("\u2011", "-"))   # 改行しないハイフン（C.nobr_hyphen）は「-」として比べる
     for attr in ("content", "controls", "actions", "title"):
         v = getattr(c, attr, None)
         if isinstance(v, ft.Control):

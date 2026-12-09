@@ -36,6 +36,7 @@ PANEL_BG = "#f7f9fa"       # 端末画面の左右の区画
 HEAD_BG = "#f6f8f9"        # 表の見出し行
 SELECTED_BG = "#e8f3f4"    # 選択中の行・項目
 DISABLED_BG = "#e7ebee"    # 無効のボタン
+DISABLED_SUB = None        # 押せないボタンの理由（ボタンの下の1行）の文字。None はボタンの文字（FAINT）と同じ
 RED = "#b3261e"
 RED_BG = "#fbe4e2"
 ORANGE = "#a35a00"
@@ -230,6 +231,7 @@ SMARTHR: dict = dict(
     SCROLL_SHADE="#030302,0.15",
     BAND_RUN="#0f7f85", BAND_STOP="#e01e5a", STOP_TINT="#fdecf1", BAND_INFO=_SHR_MAIN, START_BG=_SHR_MAIN,
     FINISH_BG="#00609f",
+    DISABLED_SUB=None,               # 標準と同じ（ボタンの文字の色）
 )
 
 # SAP Fiori風：SAP Fiori の Horizon テーマ（Morning Horizon）の公開トークンに倣う
@@ -298,6 +300,7 @@ FIORI: dict = dict(
     SCROLL_SHADE="#223548,0.16",
     BAND_RUN="#256f3a", BAND_STOP="#aa0808", STOP_TINT="#ffeaf4", BAND_INFO=_FIO_BRAND, START_BG=_FIO_BRAND,
     FINISH_BG=_FIO_HIGHLIGHT,
+    DISABLED_SUB=None,               # 標準と同じ（ボタンの文字の色）
 )
 
 # SmartCraft風：製造現場向けクラウド MES の考え方と公開画像に倣ったスタイル（docs/ui-patterns/styles/S6_smartcraft.md の
@@ -324,6 +327,7 @@ SMARTCRAFT: dict = dict(
     HEAD_LINE="#d5dce5",             # 表は縦罫なし・横罫だけ
     SELECTED_BG="#e3f0fd",
     DISABLED_BG="#e4e9ef",
+    DISABLED_SUB="#5a6675",          # --c-text-subtle（押せない理由。灰色の地 #e4e9ef の上で 5:1）
     RED="#c23f15",                   # --c-danger
     RED_BG="#fcede6",                # --c-danger-bg（「中断する」「保留する」の丸ボタンの地）
     ORANGE="#8a6300",                # --c-warning

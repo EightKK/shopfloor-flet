@@ -5,6 +5,7 @@
 文は現場と業務部門の言葉で書く（設計の用語は「ことば」で言い換える）。日本語だけ（組み立てる文と同じ扱い。DESIGN_NOTES 72）。
 
 GUIDE[ルート] = {'nani': 入口の1行, 'dare': だれが使うか, 'tejun': [手順], 'yougo': [(ことば, 意味)], 'kanren': [(表示名, ルート)]}
+         任意で 'smartcraft': [(標準の言葉, SmartCraft風の言葉)]（ボタンの名前がテーマで違う画面。for_smartcraft）
 FLOW = 業務の流れ（ホーム）。[{'key', 'title', 'nani', 'route', 'params'}]。件数はホームが services から引く。
 """
 from __future__ import annotations
@@ -111,6 +112,9 @@ GUIDE: dict[str, dict] = {
                                "前の製造指示からは外れ、選んだ製品の指示に充てられる")],
         "kanren": [("分割・統合", "/bunkatsu-tougou"), ("品質・訂正", "/hinshitsu"), ("移動・出荷・受入", "/idou"),
                    ("マスタ参照（作業標準）", "/master?tab=hyoujun")],
+        # SmartCraft風はボタンの名前が違う（斜めの大ボタン）。使い方の文言もその場のボタンの名前にする（open_help）
+        "smartcraft": [("「開始」", "「開始する」"), ("「完了入力」", "「終了する」"), ("完了入力・中断", "終了・中断"),
+                       ("「完了を登録」", "「終了して登録」")],
     },
     "/bunkatsu-tougou": {
         "nani": "1つのロットを分ける／複数のロットを1つにまとめる（新しい現品票が出る）",
@@ -352,6 +356,17 @@ def nani(route: str) -> str:
     return (GUIDE.get(route) or {}).get("nani", "")
 
 
+def for_smartcraft(g: dict) -> dict:
+    """SmartCraft風のボタンの名前に言い換えた案内（GUIDE の 'smartcraft'＝[(標準の言葉, SmartCraft風の言葉)]）。"""
+    def kae(t: str) -> str:
+        for a, b in g.get("smartcraft") or []:
+            t = t.replace(a, b)
+        return t
+
+    return {**g, "nani": kae(g["nani"]), "tejun": [kae(t) for t in g["tejun"]],
+            "yougo": [(kae(a), kae(b)) for a, b in g.get("yougo") or []]}
+
+
 def open_help(ctx, module) -> None:
     """今の画面の使い方を開く（上部バーの「使い方」）。"""
     route = getattr(module, "ROUTE", "/")
@@ -360,6 +375,8 @@ def open_help(ctx, module) -> None:
     if not g:
         C.info_dialog(ctx, f"使い方　{title}", C.txt("この画面の案内はありません", T.FS_BODY, color=T.SUB))
         return
+    if C.is_smartcraft() and g.get("smartcraft"):
+        g = for_smartcraft(g)
 
     def head(text: str) -> ft.Control:
         return C.txt(text, T.FS_SUB, color=T.SUB, bold=True)
