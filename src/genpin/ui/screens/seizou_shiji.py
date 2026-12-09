@@ -236,6 +236,21 @@ class SeizouShiji:
     def to_hikitsugi(self, genpinhyo_no: str):
         self.ctx.navigate("/koutei-jisseki", no=genpinhyo_no, shiji=self.sel)
 
+    def to_kousei(self):
+        self.ctx.navigate("/kousei", bop=self.d["seihin_bop_id"])
+
+    def links(self) -> list[ft.Control]:
+        """詳細の画面間リンク（受注・製品構成）。"""
+        d = self.d
+        out: list[ft.Control] = []
+        if d["juchu_no"] and self.can("/juchu"):
+            out.append(C.button(f"受注 {d['juchu_no']} を開く", self.to_juchu, kind="text", icon=ft.Icons.RECEIPT_LONG_OUTLINED,
+                                key="btn_to_juchu"))
+        if self.can("/kousei"):
+            out.append(C.button("製品構成で開く", self.to_kousei, kind="text", icon=ft.Icons.ACCOUNT_TREE_OUTLINED,
+                                key="btn_to_kousei"))
+        return out
+
     def to_juchu(self):
         self.ctx.navigate("/juchu", no=self.d["juchu_no"])
 
@@ -661,9 +676,8 @@ class SeizouShiji:
         acts = self.header_actions()
         if acts:
             ctrls.append(ft.Row(acts, spacing=T.GAP, wrap=True, run_spacing=T.GAP))
-        if d["juchu_no"] and self.can("/juchu"):
-            ctrls.append(ft.Row([C.button(f"受注 {d['juchu_no']} を開く", self.to_juchu, kind="text", icon=ft.Icons.RECEIPT_LONG_OUTLINED,
-                                          key="btn_to_juchu")]))
+        if self.links():
+            ctrls.append(ft.Row(self.links(), spacing=8, wrap=True))
         ctrls += self.keikoku_panel() + self.status() + [self.next_hint()]
         ctrls += [C.section_title("進み具合", size=T.FS_H2 - 2), C.txt(_uchiwake(d), T.FS_SUB)]
         if self.hikitsugi_ok():
@@ -751,9 +765,8 @@ class SeizouShiji:
                     C.obj_section("ロット", self.lot_table(), count=len(d["lots"]))]
         if self.hikitsugi_ok():
             sections.insert(1, C.obj_section("引き継げる在庫", self.hikitsugi_table(), count=len(d["hikitsugi_lots"])))
-        if d["juchu_no"] and self.can("/juchu"):
-            sections.insert(0, ft.Row([C.button(f"受注 {d['juchu_no']} を開く", self.to_juchu, kind="text",
-                                                icon=ft.Icons.RECEIPT_LONG_OUTLINED, key="btn_to_juchu")]))
+        if self.links():
+            sections.insert(0, ft.Row(self.links(), spacing=8, wrap=True))
         acts = self.header_actions()
         footer = C.footer_bar(acts, layout="wrap") if acts else None
         return C.object_page(header, sections, footer=footer, top=self.keikoku_panel() + self.status() + [self.next_hint()])

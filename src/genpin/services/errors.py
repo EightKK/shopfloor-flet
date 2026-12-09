@@ -165,6 +165,10 @@ MESSAGES: dict[str, dict] = {
                                         "適用開始日が来てから承認するか、適用開始日を今日以前に直してください。"},
     "HOSHU_HAN_GROUP_SAKUSEI_CHUU": {"text": "製品BOP {itm_cd} 版{han} は作成中の工程グループ（{groups}）を使っているため承認できません。"
                                              "先に工程グループを承認してください。"},
+    "HOSHU_HAN_KORITSU": {"text": "承認できません。{basho} に、今の工程グループの版に無い工程を指す品目の割当などが {kensuu} 件あります。"
+                                  "その工程グループを「直す」で保存し直すと、同じ工程へ移せます。"},
+    "BOP_TSUKEKAE_FUKA": {"text": "工程グループを {group} に変えられません。{koutei} の品目の割当など {kensuu} 件を移す先の工程がありません。"
+                                  "先にその品目を外すか、同じ工程のある版を選んでください。"},
     "HOSHU_TORIKOMI_ERR": {"text": "取込めませんでした（{kensuu}件のエラー。何も登録していません）：{ichiran}"},
     "TORIKOMI_FILE_FUSEI": {"text": "ファイルを読めません：{riyuu}"},
     # ---- 倉庫：出荷の配分・ピッキング、棚卸（services/souko.py） ----

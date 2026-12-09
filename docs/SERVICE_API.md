@@ -102,6 +102,8 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | HOSHU_HAN_MIKANSEI |  | ERROR | 承認できません（{riyuu}）。 |
 | HOSHU_HAN_TEKIYOU_MIRAI |  | ERROR | {taishou}の版{han}は適用開始日 {tekiyou_kaishi_bi} が今日（{kyou}）より先のため、まだ承認できません。適用開始日が来てから承認するか、適用開始日を今日以前に直してください。 |
 | HOSHU_HAN_GROUP_SAKUSEI_CHUU |  | ERROR | 製品BOP {itm_cd} 版{han} は作成中の工程グループ（{groups}）を使っているため承認できません。先に工程グループを承認してください。 |
+| HOSHU_HAN_KORITSU |  | ERROR | 承認できません。{basho} に、今の工程グループの版に無い工程を指す品目の割当などが {kensuu} 件あります。その工程グループを「直す」で保存し直すと、同じ工程へ移せます。 |
+| BOP_TSUKEKAE_FUKA |  | ERROR | 工程グループを {group} に変えられません。{koutei} の品目の割当など {kensuu} 件を移す先の工程がありません。先にその品目を外すか、同じ工程のある版を選んでください。 |
 | HOSHU_TORIKOMI_ERR |  | ERROR | 取込めませんでした（{kensuu}件のエラー。何も登録していません）：{ichiran} |
 | TORIKOMI_FILE_FUSEI |  | ERROR | ファイルを読めません：{riyuu} |
 | HAIBUN_ZUMI |  | ERROR | {genpinhyo_no} は出荷準備 {shukka_no} に配分済みです。その出荷を確定するか、配分を取り消してください。 |
@@ -2298,12 +2300,14 @@ schema.sql と設計の全テーブル定義から生成。列の日本語名・
 作成中の版を承認する（製品BOP・工程グループ・検査規格・作業標準）。同じ対象（製品BOP は品目、工程グループは法人＋
 コード、検査規格・作業標準は品目×工程）の承認済の版は廃止にする。承認したその場で有効な版が切り替わる（DESIGN_NOTES 220・221）。
 
-検証: 製品BOPは使用箇所が1つ以上で、使う工程グループに作成中の版が無いこと。工程グループはステップ、検査規格は検査項目が
+検証: 製品BOPは使用箇所が1つ以上で、使う工程グループに作成中の版が無く、工程グループの版に無い工程を指す行（koritsu）が
+無いこと。工程グループはステップ、検査規格は検査項目が
 1つ以上。製品BOP・工程グループは適用開始日が法人の今日（法人の基準タイムゾーンの暦日）以前であること（空なら今日を入れる）。
 戻り値: {'id','haishi': [廃止にした版の ID],
          'kyuuhan_shiji': [廃止にした製品BOP の版で登録した未完了の製造指示の番号]（製品BOP のとき。旧版のまま作り切れる。
          DESIGN_NOTES 219）}
-例外: HOSHU_HAN_KOTEI（作成中でない）、HOSHU_HAN_MIKANSEI、HOSHU_HAN_TEKIYOU_MIRAI、HOSHU_HAN_GROUP_SAKUSEI_CHUU
+例外: HOSHU_HAN_KOTEI（作成中でない）、HOSHU_HAN_MIKANSEI、HOSHU_HAN_TEKIYOU_MIRAI、HOSHU_HAN_GROUP_SAKUSEI_CHUU、
+      HOSHU_HAN_KORITSU
 ```
 
 ### `hoshu.hoshu_fukusei(db: Database, table: str, row_id: int) -> dict`
@@ -2319,9 +2323,12 @@ schema.sql と設計の全テーブル定義から生成。列の日本語名・
 1行を登録（row_id なし）または変更する。値は {列名（小文字）: 値}（画面の文字列でよい。型は列に合わせて変換）。
 
 製品BOP・工程グループ・検査規格・作業標準の状態は登録時に作成中、変更では変えない（承認は han_shounin）。
+使用箇所（M_BOP_SHIYOU_KASHO）の工程グループを変えると、品目割当・実施拠点の上書き・入る工程を、変えた先の同じ工程へ
+移す（tsukekae_keikaku。移せない行があれば BOP_TSUKEKAE_FUKA で止める。DESIGN_NOTES 239）。品目割当・実施拠点の上書き・
+進み方の入る工程は、その使用箇所の工程グループの版の工程でなければ断る（HOSHU_CHECK）。
 戻り値: hoshu_ichigyou と同じ形（保存後の行）
 例外: HOSHU_HISSU、HOSHU_ATAI_FUSEI、HOSHU_JUUFUKU（一意キーの重複）、HOSHU_SANSHOU_NASHI、HOSHU_KASANARI（採番範囲の重なり）、
-      HOSHU_CHECK、HOSHU_HAN_KOTEI（承認済・廃止の版とその子）
+      HOSHU_CHECK、HOSHU_HAN_KOTEI（承認済・廃止の版とその子）、BOP_TSUKEKAE_FUKA
 ```
 
 ### `hoshu.hoshu_ichigyou(db: Database, table: str, row_id: int) -> dict`
@@ -2352,6 +2359,14 @@ schema.sql と設計の全テーブル定義から生成。列の日本語名・
 参照先の表の選択肢。戻り値: [{'value': id, 'label', 'cd'}]（表示名順）
 ```
 
+### `hoshu.koritsu(db: Database, seihin_bop_id: int) -> list[dict]`
+
+```text
+製品BOP の中で、使用箇所の工程グループの版に無いステップを指す行（品目割当・実施拠点の上書き・進み方の入る工程）。
+付け替えの前の不具合で残ったものを見つける（DESIGN_NOTES 239）。
+戻り値: [{'bop_shiyou_kasho_id','shiyou_jun','koutei_group_mei','kensuu'}]（使用順）
+```
+
 ### `hoshu.template_csv(db: Database, table: str, *, data: bool = True) -> tuple[str, bytes]`
 
 ```text
@@ -2368,6 +2383,18 @@ schema.sql と設計の全テーブル定義から生成。列の日本語名・
 
 戻り値: {'touroku','koushin','mushi': [無視した見出し]}
 例外: HOSHU_TORIKOMI_ERR（detail の errors＝['3行目：…']。最初の10件）
+```
+
+### `hoshu.tsukekae_keikaku(db: Database, bop_shiyou_kasho_id: int, koutei_group_id: int) -> dict`
+
+```text
+使用箇所（製品BOP の中の工程グループ）を工程グループ koutei_group_id（別の版など）に付け替えるとき、その使用箇所の
+品目割当・実施拠点の上書き・入ってくる進み方の「入る工程」を、どのステップへ移すかの見通し（DESIGN_NOTES 239）。
+
+移す先：今のステップと同じ工程（koutei_id）の、付け替え先のステップ。同じ工程が複数あれば同じステップ番号のもの、
+それも無ければ移せない。付け替え先のステップをすでに指している行はそのまま。
+戻り値: {'wariate','kyoten','seni': 移す行の数, 'utsusu': [(表, 行の ID, 列, 移す先のステップ ID)],
+         'utsusenai': [{'step_no','koutei_mei','kensuu'}]（移す先の無い工程と行の数）}
 ```
 
 ## kousei.py
@@ -2389,11 +2416,13 @@ schema.sql と設計の全テーブル定義から生成。列の日本語名・
 
 戻り値: {'seihin_bop_id','houjin_id','houjin_cd','hinmoku_id','itm_cd','sub1','hinmoku_mei','hinmoku_kbn','kijun_tani','han',
          'joutai_kbn','tekiyou_kaishi_bi','henshuu_ka'（作成中＝直せる）,'kakunin': [見直す点の文],
+         'kakunin_ichi': [{'text','bop_shiyou_kasho_id','koutei_group_step_id'}]（見直す点と、その場所。場所が無ければ None）,
          'shiyou_kasho': [{'bop_shiyou_kasho_id','shiyou_jun','nagare_jun'（進み方をたどった実際に流れる順。0 から。
              リワークの戻りは数えない。リストの並びは使用順のまま）,'tsugi': [{'shiyou_jun','koutei_group_mei',
              'seni_shubetsu_kbn'}]（次に進む工程グループ。無ければ最後）,'koutei_group_id','koutei_group_cd','koutei_group_mei',
              'koutei_group_han','koutei_group_joutai_kbn','kitei_jisshi_kyoten_id','kitei_jisshi_kyoten_cd',
-             'kitei_jisshi_kyoten_mei','hyoujun_lt',
+             'kitei_jisshi_kyoten_mei','hyoujun_lt','koritsu'（工程グループの版に無い工程を指す品目割当・拠点の上書き・
+             入る工程の数。DESIGN_NOTES 239）,
              'steps': [{'koutei_group_step_id','step_no','nagare_jun'（グループ内遷移をたどった順）,'koutei_id','koutei_cd',
                  'koutei_mei','koutei_kbn','step_shubetsu_kbn','shikyuu_keitai_kbn','jisshi_kyoten_id','jisshi_kyoten_cd','jisshi_kyoten_mei','uwagaki','bop_step_kyoten_id',
                  'tounyuu': [{'bop_hinmoku_wariate_id','hinmoku_id','itm_cd','sub1','hinmoku_mei','hinmoku_kbn','kijun_tani',
@@ -2417,6 +2446,17 @@ schema.sql と設計の全テーブル定義から生成。列の日本語名・
                        'step_no','koutei_mei'}]（入口の品目：最初の工程に投入する主材。次の製品BOP へ引き継げる品目）,
          'moto': moto_bop の戻り値（元になる中間品の製品BOP を遡ったもの。bop_kousei だけ。kousei_ichiran には無い）}
 例外: MASTER_NASHI
+```
+
+### `kousei.hiraku_saki(db: Database, table: str, row_id: int) -> dict`
+
+```text
+マスタ保守の行から製品構成の画面（/kousei）を開くときの開く先。製品BOP 関連の表なら製品BOP、工程グループ関連の表
+なら工程グループ。
+
+引数: table＝マスタ保守の表（M_SEIHIN_BOP・M_BOP_SHIYOU_KASHO・M_BOP_SENI・M_BOP_HINMOKU_WARIATE・M_BOP_STEP_KYOTEN・
+      M_KOUTEI_GROUP・M_KOUTEI_GROUP_STEP・M_KOUTEI_GROUP_SENI）、row_id＝その行の ID
+戻り値: {'bop': 製品BOP の ID か None, 'group': 工程グループの ID か None}（対象外の表・見つからない行はどちらも None）
 ```
 
 ### `kousei.kousei_ichiran(db: Database, houjin_cd: str | None = None) -> list[dict]`
@@ -2456,7 +2496,9 @@ schema.sql と設計の全テーブル定義から生成。列の日本語名・
 ```text
 入力欄の選択肢。shurui＝'hinmoku'／'koutei'／'koutei_group'（廃止の版は除く）／'souchi_katashiki'／'kyoten'／'houjin'。
 houjin_id を渡すとその法人のものだけ（拠点・法人は絞らない。実施拠点は外注先・グループ工場も選べるため）。
-戻り値: [{'value': id, 'label', 'sub': 補足（区分の表示名・単位・版など）}]（表示名順）
+戻り値: [{'value': id, 'label', 'sub': 補足（区分の表示名・単位・版など）, 'kbn': 区分のコード（品目区分・版の状態など。無ければ None）,
+         'tani': 品目の基準単位（'hinmoku' のとき。ほかは None。入力欄の数量の単位に出す）}]
+（表示名順）
 ```
 
 ### `kousei.shiyou_kasho_tsuika(db: Database, user: str, values: dict) -> dict`
@@ -2470,6 +2512,22 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
 例外: hoshu.hoshu_hozon と同じ（HOSHU_HAN_KOTEI・HOSHU_HISSU・HOSHU_JUUFUKU ほか）
 ```
 
+### `kousei.shounin_mitooshi(db: Database, table: str, row_id: int) -> dict`
+
+```text
+版を承認する前の確認（製品BOP・工程グループ・作業標準・検査規格）。承認（hoshu.han_shounin）の前に、何が承認され、
+どの版が廃止になり、前の承認済の版と何が違い、何に効くかを見せる（DESIGN_NOTES 242）。
+
+戻り値: {'taishou': '製品BOP FG-111X 製品111X 版2' など（対象と版）, 'han',
+         'mae': {'id','han'}（廃止になる承認済の版。無ければ None）,
+         'sa': [前の承認済の版との差の要約の文]（前の版が無ければ []）,
+         'kyuuhan_shiji': [前の版で登録した未完了の製造指示の番号]（製品BOP。旧版のまま作り切る。DESIGN_NOTES 219）,
+         'eikyou_bop': [{'seihin_bop_id','itm_cd','sub1','hinmoku_mei','han','joutai_kbn'}]（工程グループ：前の承認済の版を
+             使う、廃止でない製品BOP。承認後は廃止の版を使うことになり、新しい版で付け替えが要る）,
+         'kakunin': [見直す点の文]（製品BOP）}
+例外: HOSHU_TAISHOU_GAI、MASTER_NASHI
+```
+
 ### `kousei.step_tsuika(db: Database, user: str, values: dict) -> dict`
 
 ```text
@@ -2479,6 +2537,14 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
 引数: values＝M_KOUTEI_GROUP_STEP の列（koutei_group_id・step_no・koutei_id・step_shubetsu_kbn・shikyuu_keitai_kbn）
 戻り値: {'id': 足したステップの ID, 'seni': 足した遷移の ID（足さなければ None）}
 例外: hoshu.hoshu_hozon と同じ
+```
+
+### `kousei.tsukekae_mitooshi(db: Database, bop_shiyou_kasho_id: int, koutei_group_id: int) -> dict`
+
+```text
+製品BOP の中の工程グループ（使用箇所）を別の工程グループ（別の版など）に変える前の見通し。保存（hoshu.hoshu_hozon）で
+同じ工程の新しいステップへ移る行の数と、移す先の無い工程（あれば保存は BOP_TSUKEKAE_FUKA で止まる）。DESIGN_NOTES 239。
+戻り値: {'wariate','kyoten','seni': 移る行の数, 'utsusenai': [{'step_no','koutei_mei','kensuu'}]}
 ```
 
 ## kanri.py
@@ -2731,7 +2797,8 @@ JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129�
 ```text
 品目の使用箇所（どの製品BOPのどのステップで投入・産出されるか）と、その品目を使う仕掛・在庫のロット（変更の影響確認用）。
 
-戻り値: {'wariate': [{'itm_cd'(製品),'han','shiyou_jun','koutei_group_mei','step_no','koutei_mei','tounyuu_sanshutsu_kbn'}],
+戻り値: {'wariate': [{'seihin_bop_id','itm_cd'(製品),'han','joutai_kbn'(製品BOP の版の状態),'shiyou_jun','koutei_group_mei',
+                      'step_no','koutei_mei','tounyuu_sanshutsu_kbn'}],
          'lots': [{'genpinhyo_no','butsuri_joutai_kbn','genzai_suuryou','kyoten_cd'}]}
 ```
 

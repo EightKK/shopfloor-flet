@@ -566,7 +566,9 @@ def kousei_step(ui: UI, shots: bool = True):
     ui.go("/kousei", needle="[GENPIN] kousei-load", settle=1500)
     shot("kousei_ichiran")
     ui.act("[GENPIN] kousei-view", lambda: ui.click_text("構成を開く", exact=True, pick="top"))
-    ui.act("[GENPIN] kousei-pick", lambda: ui.click_text("リード加工", pick="bottom"))   # 最後の工程が上に並ぶ
+    ui.click_text("承認済", pick="top", wait=1200)                 # 製品の切替ボタン（版・状態つき）
+    ui.act("[GENPIN] kousei-view", lambda: ui.click_text("FG-7310-A"))   # 外注のリード加工を通る製品
+    ui.act("[GENPIN] kousei-pick", lambda: ui.click_text("リード加工", pick="bottom"))   # 既定の並び（逆順）は最後の工程が上
     shot("kousei_seihin")
     ui.click_text("部材表", exact=True, wait=1200)
     shot("kousei_buzai")

@@ -62,7 +62,9 @@ class AppContext:
 
     # ---- 画面遷移 ----
     def navigate(self, route: str, **params: Any) -> None:
-        """ハッシュルートを変える。params はクエリ文字列（?a=1&b=2）になり、build(ctx, params) に dict で渡る。"""
+        """ハッシュルートを変える。params はクエリ文字列（?a=1&b=2）になり、build(ctx, params) に dict で渡る。
+        _kiroku=True なら画面を作り直さず、URL（ブラウザの履歴）だけを変える（画面の中のタブ・対象の切替を、戻る・再読込・
+        URL の受け渡しで再現できるようにする。build が同じ params から同じ状態を作れること）。"""
         if self._navigate:
             self._navigate(route, {k: v for k, v in params.items() if v is not None})
 

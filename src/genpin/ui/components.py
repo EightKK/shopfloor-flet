@@ -9,7 +9,7 @@
 - ボタン: button, primary_button, outline_button, icon_button
 - 入力: ScanField（スキャン欄。demo_mode の「一覧」つき）, Tenkey（テンキー）, text_input
 - 一覧: list_row, Table（表）, SelTable（選択の印つきの表）, FrozenTable（左の列を固定して右を横に送る表）, tabs（タブ）,
-        filter_bar（絞り込みの帯。テーマで形が変わる）
+        view_switch（見方の切替）, filter_bar（絞り込みの帯。テーマで形が変わる）
 - 状態: message_panel（赤・橙の面）, status_line（緑・赤・橙の1行）, next_step（次にすることの1行）, step_strip（工程の順路）,
         badge（状態の小札）, loading, loading_center, empty_state
 - 面: card（白いカード）
@@ -18,7 +18,7 @@
 - SmartCraft の型（is_smartcraft() のとき）: sc_band（要点の帯）, slant_button（斜めの大ボタン）, state_card（色付きの
         見出し帯のカード）, shiji_card（指示のカード。左端の色帯が状態）, kv_row（ラベル左・値右の行）, guide_band（緑の案内帯）,
         float_field（枠線にラベルが浮く欄）
-- ダイアログ: confirm_dialog, choice_dialog, info_dialog, close_dialog
+- ダイアログ: confirm_dialog, choice_dialog（多いときは検索・区分の絞り込みつき）, info_dialog, close_dialog
 - エラー表示: error_to_panel, run_guarded（GyoumuError を通知に変える）, report_exception, spawn, install_safety_net
 """
 from __future__ import annotations
@@ -882,15 +882,46 @@ def tabs(items: Sequence[tuple[str, Any]], selected: int, on_select: Callable[[i
     return ft.Container(ft.Row(ctrls, spacing=0), border=T.border_bottom())
 
 
-def filter_bar(fields: Sequence[dict], *, on_clear: Handler = None, clear_disabled: bool = False) -> ft.Control:
+def view_switch(items: Sequence[str], selected: int, on_select: Callable[[int], Any], *,
+                keys: Sequence[str] | None = None) -> ft.Control:
+    """見方の切替（例：工程の流れ／部材表、並び順）。タブより一段小さい、つながった枠のボタン（選択中は淡い地と主操作色の
+    太字）。LAYOUT="smartcraft" では丸い切替のタブと見分けられるよう、文字＋下線の小さいタブにする。
+    on_select(i)。押せる部品の key は keys[i]（無ければ vs_<i>）。"""
+    keys = list(keys or [f"vs_{i}" for i in range(len(items))])
+    if is_smartcraft():
+        segs = []
+        for i, t in enumerate(items):
+            sel = i == selected
+            segs.append(ft.Container(
+                txt(t, T.FS_SUB, bold=sel, color=T.PRIMARY_DARK if sel else T.SUB, no_wrap=True),
+                height=T.BTN_H - 8, padding=ft.Padding.symmetric(horizontal=12), alignment=ft.Alignment.CENTER,
+                border=ft.Border.only(bottom=ft.BorderSide(2, T.PRIMARY if sel else "#00000000")),
+                on_click=_guarded(lambda ii=i: on_select(ii)), ink=True, key=keys[i]))
+        return ft.Row(segs, spacing=2, tight=True)
+    segs = []
+    for i, t in enumerate(items):
+        sel = i == selected
+        segs.append(ft.Container(
+            txt(t, T.FS_SUB, bold=sel, color=T.PRIMARY_DARK if sel else T.TEXT, no_wrap=True),
+            height=T.BTN_H - 8, padding=ft.Padding.symmetric(horizontal=12), alignment=ft.Alignment.CENTER,
+            bgcolor=T.SELECTED_BG if sel else T.SURFACE,
+            border=ft.Border.only(left=ft.BorderSide(1, T.LINE_STRONG)) if i else None,
+            on_click=_guarded(lambda ii=i: on_select(ii)), ink=True, key=keys[i]))
+    return ft.Container(ft.Row(segs, spacing=0, tight=True), border=T.border_all(T.LINE_STRONG),
+                        border_radius=T.BTN_RADIUS or T.RADIUS, clip_behavior=ft.ClipBehavior.HARD_EDGE)
+
+
+def filter_bar(fields: Sequence[dict], *, on_clear: Handler = None, clear_disabled: bool = False,
+               lead: Sequence[ft.Control] | None = None) -> ft.Control:
     """絞り込みの帯。fields=[{"key", "label", "value"（今の値の表示。未指定は「すべて」）, "active", "on_click"}]。
+    lead は項目の前に置くもの（検索欄など。SAP Fiori風では filter_field で包んだ欄を渡すとラベルの高さがそろう）。
 
     標準・SmartHR風：「所有法人：すべて」の形のボタンを横に並べる（選んでいる条件は選択中の枠）。
     LAYOUT="fiori"：SAP Fiori のフィルターバー（ラベルを上に置いた値の欄＋値の候補の記号。条件は選ぶとすぐ効く）。
     LAYOUT="smartcraft"：枠線の上にラベルが浮く欄を横に並べる（選ぶとすぐ効く。検索ボタンなし）。
     どれも押せる部品の key は f_<key>、クリアは f_clear。"""
     if is_smartcraft():
-        cells: list[ft.Control] = []
+        cells: list[ft.Control] = list(lead or [])
         for f in fields:
             cells.append(float_field(f["label"], f.get("value") or "すべて", f["on_click"], active=bool(f.get("active")),
                                      key=f"f_{f['key']}", expand=1))
@@ -898,7 +929,7 @@ def filter_bar(fields: Sequence[dict], *, on_clear: Handler = None, clear_disabl
                             height=T.BTN_H - 6, key="f_clear"))
         return ft.Row(cells, spacing=14, vertical_alignment=ft.CrossAxisAlignment.END)
     fiori = T.LAYOUT == "fiori"
-    ctrls: list[ft.Control] = []
+    ctrls: list[ft.Control] = list(lead or [])
     for f in fields:
         shown = f.get("value") or "すべて"
         if not fiori:
@@ -987,9 +1018,11 @@ def list_column(title: str, count: Any, body: ft.Control, *, filt: ft.Control | 
 
 def select_list(items: Sequence[dict], selected: Any, on_select: Callable[[Any], Any], *, key: str) -> ft.Control:
     """列いっぱいの選択リスト（一覧の列で、選ぶと右の列に詳細を出すもの）。
-    items=[{"value", "label", "sub"?, "color"?}]。行の key は f"{key}_{i}"。"""
+    items=[{"value", "label", "sub"?, "color"?, "tags"?}]。tags（状態の小札などの部品）は表示名の下に横に並べる。
+    行の key は f"{key}_{i}"。"""
     rows = [list_row(txt(it["label"], T.FS_BODY, bold=it["value"] == selected, color=it.get("color")),
                      subtitle=it.get("sub"), selected=it["value"] == selected,
+                     below=ft.Row(list(it["tags"]), spacing=6, run_spacing=4, wrap=True) if it.get("tags") else None,
                      on_click=lambda v=it["value"]: on_select(v), key=f"{key}_{i}")
             for i, it in enumerate(items)]
     return ft.Column(rows or [empty_state("ありません")], spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)
@@ -1046,7 +1079,12 @@ def object_header(title: Any, *, sub: str | None = None, tags: Sequence[ft.Contr
     t = title if isinstance(title, ft.Control) else txt(title, T.FS_H1, bold=True, key=key)
     top: list[ft.Control] = [ft.Column([t] + ([txt(sub, T.FS_SUB, color=T.SUB)] if sub else []), spacing=0, tight=True)]
     if actions:
-        top.append(ft.Row(list(actions), spacing=8, tight=True))
+        # 操作が多くて列に入らなければ、操作どうしも折り返す（はみ出さない）。
+        # 折り返す行の中では alignment のある Container が横いっぱいに広がるので、ボタンは文字の幅にする
+        for a in actions:
+            if isinstance(a, ft.Container) and _btn_kind(a) and not a.width and not a.expand:
+                a.alignment = None
+        top.append(ft.Row(list(actions), spacing=8, run_spacing=6, tight=True, wrap=True))
     # 狭い列では操作を表題の下へ折り返す（表題を切らない）
     title_row = ft.Row(top, spacing=12, run_spacing=6, wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                        vertical_alignment=ft.CrossAxisAlignment.START)
@@ -1336,7 +1374,8 @@ def message_panel(message: str, level: str = "ERROR", *, title: str | None = Non
 def status_line(text: str, kind: str = "ok", *, sub: str | None = None, size: float = T.FS_BODY,
                 wrap: bool = False, key: str | None = None) -> ft.Row:
     """記号つきの1行。kind: "ok"（緑のチェック）/ "error"（赤）/ "warn"（橙の三角）/ "info"（記号なし）。
-    wrap=True は幅に収まらない文を折り返す（幅の決まった区画に置くとき。横幅が決まらない Row の中では使わない）。"""
+    wrap=True で文を欄の幅で折り返す（狭い右の欄で長い文が切れないように。記号は1行目にそろえる。幅の決まった区画に
+    置くとき用で、横幅が決まらない Row の中では使わない）。"""
     icon, color = {"ok": (ft.Icons.CHECK_CIRCLE_OUTLINE, T.GREEN), "error": (ft.Icons.ERROR, T.RED),
                    "warn": (ft.Icons.WARNING_AMBER, T.ORANGE)}.get(kind, (None, T.TEXT))
     row: list[ft.Control] = []
@@ -1346,7 +1385,7 @@ def status_line(text: str, kind: str = "ok", *, sub: str | None = None, size: fl
                    expand=True if wrap else None, key=key))
     if sub:
         row.append(txt(sub, T.FS_SMALL, color=T.SUB))
-    return ft.Row(row, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+    return ft.Row(row, spacing=8, vertical_alignment=ft.CrossAxisAlignment.START if wrap else ft.CrossAxisAlignment.CENTER)
 
 
 _annai_on = False                 # 画面内の案内を出しているか（上部バーの「案内」で切替。既定は出さない）
@@ -1468,12 +1507,14 @@ def empty_state(text: str) -> ft.Control:
 # ダイアログ
 # ---------------------------------------------------------------------------
 def _dialog(ctx, title: str, content: ft.Control, actions: list[ft.Control], width: float = 520,
-            modal: bool = True) -> ft.AlertDialog:
+            modal: bool = True, scrollable: bool = False) -> ft.AlertDialog:
+    """scrollable=True はダイアログ自身が中身を送る（中身の高さに合わせ、画面より高いときだけ送る。中身を送れる Column で
+    包むと、ダイアログが画面の高さいっぱいに伸びて下に空きができるため）。"""
     dlg = ft.AlertDialog(
         modal=modal, title=txt(title, T.FS_H2, bold=True),
         content=ft.Container(content, width=width), actions=actions,
         actions_alignment=ft.MainAxisAlignment.END, shape=ft.RoundedRectangleBorder(radius=T.RADIUS_CARD),
-        bgcolor=T.SURFACE,
+        bgcolor=T.SURFACE, scrollable=scrollable,
         # 閉じたら（やめる・閉じる・外側を押した・選んだ）今のスキャン欄にフォーカスを戻す（ScanField の説明）
         on_dismiss=lambda e: refocus_scan(),
     )
@@ -1531,17 +1572,20 @@ def close_notices(page) -> int:
                if isinstance(d, ft.SnackBar) and getattr(d, "open", False) and _close(d))
 
 
-def confirm_dialog(ctx, title: str, message: str, on_ok: Handler, *, ok_text: str = "実行する",
+def confirm_dialog(ctx, title: str, message: str | ft.Control, on_ok: Handler, *, ok_text: str = "実行する",
                    cancel_text: str = "やめる", danger: bool = False) -> ft.AlertDialog:
-    """確認ダイアログ。「やめる」と「実行する」（danger=True なら赤の枠）。on_ok は閉じた後に呼ぶ。"""
+    """確認ダイアログ。「やめる」と「実行する」（danger=True なら赤の枠）。on_ok は閉じた後に呼ぶ。
+    message は文か部品（承認の確認のように、対象・影響を何行かに分けて見せるとき。ダイアログは中身の高さに合わせ、
+    画面より長ければ送れる）。"""
     async def ok():
         close_dialog(ctx)
         await call(on_ok)
 
-    return _dialog(ctx, title, txt(message, T.FS_BODY), [
+    body = message if isinstance(message, ft.Control) else txt(message, T.FS_BODY)
+    return _dialog(ctx, title, body, [
         outline_button(cancel_text, lambda: close_dialog(ctx), width=140, key="dlg_cancel"),
         button(ok_text, ok, kind="danger" if danger else "primary", width=180, height=T.BTN_H, key="dlg_ok"),
-    ])
+    ], scrollable=isinstance(message, ft.Control))
 
 
 def info_dialog(ctx, title: str, content: ft.Control | str, *, width: float = 560,
@@ -1552,31 +1596,102 @@ def info_dialog(ctx, title: str, content: ft.Control | str, *, width: float = 56
         outline_button(close_text, lambda: close_dialog(ctx), width=140, key="dlg_close")], width=width, modal=False)
 
 
+CHOICE_SEARCH_MIN = 15   # choice_dialog が既定で検索欄を出す候補の数
+
+
 def choice_dialog(ctx, title: str, items: Sequence[dict], on_select: Callable[[Any], Any], *,
                   empty_text: str = "選べるものがありません", width: float = 560, height: float | None = None,
-                  cancel_text: str = "やめる") -> ft.AlertDialog:
-    """一覧から1つ選ぶダイアログ。items=[{'value','label','sub'?,'trailing'?,'disabled'?,'danger'?}]。
+                  cancel_text: str = "やめる", search: bool | None = None,
+                  kubun: Sequence[tuple[str, Any]] | None = None,
+                  kakusu: tuple[str, Callable[[dict], bool]] | None = None) -> ft.AlertDialog:
+    """一覧から1つ選ぶダイアログ。items=[{'value','label','sub'?,'trailing'?,'disabled'?,'danger'?,'kbn'?}]。
 
     選ぶとダイアログを閉じてから on_select(value) を呼ぶ。理由の選択（中断・保留）や候補の表示に使う。
     押せない項目は sub に理由を書く。danger=True の項目（取消など壊す操作）は区切りの下に赤い文字で置く。
+    - search：上に検索欄（表示名・補足の部分一致。大文字・小文字は区別しない）と件数。None（既定）なら候補が
+      CHOICE_SEARCH_MIN 件以上のときだけ出す（少ない候補の選び方は今までどおり）。
+    - kubun：区分の絞り込み [(表示名, 値)]。値 None は「すべて」。候補の 'kbn' と比べる（例：品目区分）。
+    - kakusu：(切替の文言, 判定)。判定が真の候補は既定で隠し、切替を押すと出す（例：("廃止の版も出す", 廃止か)）。
+    押せる候補の key は choice_<元の並びの番号>（絞っても変わらない）。
     """
     async def pick(v):
         close_dialog(ctx)
         await call(on_select, v)
 
-    rows: list[ft.Control] = []
-    for i, it in enumerate(items):
-        dis = it.get("disabled")
-        if it.get("danger") and rows:
-            rows.append(ft.Container(height=14))
-        rows.append(list_row(txt(it.get("label", it.get("value")), T.FS_BODY, bold=bool(it.get("danger")) and not dis,
-                                 color=T.FAINT if dis else (T.RED if it.get("danger") else T.TEXT)),
-                             subtitle=it.get("sub"), trailing=it.get("trailing"),
-                             on_click=None if dis else (lambda v=it["value"]: pick(v)), key=f"choice_{i}"))
-    if not rows:
-        rows.append(empty_state(empty_text))
-    h = height or min(480, max(T.ROW_H + 8, len(rows) * 62))
-    return _dialog(ctx, title, ft.Container(ft.Column(rows, spacing=0, scroll=ft.ScrollMode.AUTO), height=h),
+    items = list(items)
+    use_search = search if search is not None else len(items) >= CHOICE_SEARCH_MIN
+    st = {"q": "", "kbn": None, "show": False}
+    lst = ft.Column(spacing=0, scroll=ft.ScrollMode.AUTO)
+    count = txt("", T.FS_SMALL, color=T.SUB)
+    chips = ft.Row(spacing=6, wrap=True)
+
+    def shown() -> list[tuple[int, dict]]:
+        q = st["q"].strip().lower()
+        out = []
+        for i, it in enumerate(items):
+            if kakusu and not st["show"] and kakusu[1](it):
+                continue
+            if st["kbn"] is not None and it.get("kbn") != st["kbn"]:
+                continue
+            if q and q not in f"{it.get('label', it.get('value'))} {it.get('sub') or ''}".lower():
+                continue
+            out.append((i, it))
+        return out
+
+    def fill():
+        rows: list[ft.Control] = []
+        hits = shown()
+        for i, it in hits:
+            dis = it.get("disabled")
+            if it.get("danger") and rows:
+                rows.append(ft.Container(height=14))
+            rows.append(list_row(txt(it.get("label", it.get("value")), T.FS_BODY, bold=bool(it.get("danger")) and not dis,
+                                     color=T.FAINT if dis else (T.RED if it.get("danger") else T.TEXT)),
+                                 subtitle=it.get("sub"), trailing=it.get("trailing"),
+                                 on_click=None if dis else (lambda v=it["value"]: pick(v)), key=f"choice_{i}"))
+        count.value = f"{len(hits)} 件"
+        if not rows:
+            rows.append(empty_state("当てはまるものがありません" if items else empty_text))
+        lst.controls = rows
+        chips.controls = ([button(n, (lambda v=v: set_kbn(v)), selected=st["kbn"] == v, height=40, size=T.FS_SUB,
+                                  key=f"choice_kbn_{j}") for j, (n, v) in enumerate(kubun or [])]
+                          + ([button(kakusu[0], toggle, selected=st["show"], height=40, size=T.FS_SUB, key="choice_kakusu")]
+                             if kakusu else []))
+
+    def refresh():
+        fill()
+        for c in (lst, count, chips):
+            try:
+                c.update()
+            except Exception:  # noqa: BLE001  (まだ画面に出ていない)
+                pass
+
+    def on_q(v):
+        st["q"] = v
+        refresh()
+
+    def set_kbn(v):
+        st["kbn"] = v
+        refresh()
+
+    def toggle():
+        st["show"] = not st["show"]
+        refresh()
+
+    fill()
+    n0 = len(lst.controls)
+    h = height or min(480, max(T.ROW_H + 8, n0 * 62))
+    head: list[ft.Control] = []
+    if use_search:
+        head.append(ft.Row([text_input("", hint="検索（コード・名称など）", on_change=on_q, expand=True, autofocus=True,
+                                       size=T.FS_BODY, key="choice_kensaku"), count],
+                           spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+    if kubun or kakusu:
+        head.append(chips)
+    body: ft.Control = ft.Container(lst, height=h)
+    if head:
+        body = ft.Column(head + [body], spacing=8, tight=True)
+    return _dialog(ctx, title, body,
                    [outline_button(cancel_text, lambda: close_dialog(ctx), width=140, key="dlg_cancel")], width=width,
                    modal=False)
 
