@@ -86,6 +86,9 @@ MESSAGES: dict[str, dict] = {
     "SOUCHI_MI_SCAN": {"text": "装置をスキャンしてください（型式 {hitsuyou_katashiki}）。"},
     "SAGYOUSHA_NASHI": {"text": "作業者 {sagyousha_cd} が見つかりません。作業者カードを確かめてください。"},
     "SAGYOUSHA_JUUFUKU": {"text": "{sagyousha_mei}さんはすでにこの作業に入っています。"},
+    # 加わっていない作業者の完了・中断・再開・不良・部材の記録（DESIGN_NOTES 231）
+    "SAGYOU_MI_SANKA": {"text": "この作業に加わっていません（{sagyousha_mei}さんが作業中）。"
+                                "「作業に加わる」を押してから操作してください。"},
     "JISSEKI_NASHI": {"text": "工程実績が見つかりません。"},
     "JISSEKI_JOUTAI": {"text": "この工程実績は{joutai}のため、この操作はできません。"},
     "BUZAI_JUUFUKU": {"text": "この部材の現品票（{genpinhyo_no}）はすでに読みました。"},

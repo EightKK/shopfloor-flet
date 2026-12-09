@@ -381,12 +381,10 @@ class Shell:
                               color=T.SHELL_TEXT, box=40, key="annai_btn",
                               tooltip="画面の中の案内を隠す" if on else "画面の中に案内を出す"),
                 bgcolor=f"{T.SHELL_TEXT},0.22" if on else None, border_radius=999)
-        if T.LAYOUT == "fiori":   # シェルバーでは記号のボタン（入のときは選択中の淡い面）
-            return ft.Container(
-                C.icon_button(ft.Icons.LIGHTBULB if on else ft.Icons.LIGHTBULB_OUTLINE, self.toggle_annai, size=22,
-                              color=T.PRIMARY_DARK if on else T.TEXT, box=40, key="annai_btn",
-                              tooltip="画面の中の案内を隠す" if on else "画面の中に案内を出す"),
-                bgcolor=T.SELECTED_BG if on else None, border_radius=T.RADIUS)
+        if T.LAYOUT == "fiori":   # シェルバーでは記号＋短い文字のボタン（記号だけだと入／切が見分けにくい。入は選択中の枠）
+            return C.button("案内", self.toggle_annai, kind="outline" if on else "text", selected=on,
+                            icon=ft.Icons.LIGHTBULB if on else ft.Icons.LIGHTBULB_OUTLINE, height=40, size=T.FS_SUB,
+                            key="annai_btn", tooltip="画面の中の案内を隠す" if on else "画面の中に案内を出す")
         return C.button("案内", self.toggle_annai, kind="outline" if on else "text", selected=on,
                         icon=ft.Icons.LIGHTBULB if on else ft.Icons.LIGHTBULB_OUTLINE, height=40, size=T.FS_SUB + 1,
                         key="annai_btn", tooltip="画面の中の案内を隠す" if on else "画面の中に案内を出す")
@@ -397,6 +395,7 @@ class Shell:
         self.annai_holder.content = self.annai_button()
         log("annai", C.annai_on())
         self.page.update()
+        C.refocus_scan()   # 押した「案内」にフォーカスを残さない（次の読取がスキャン欄に入るように）
 
     def open_help(self):
         from .guide import open_help

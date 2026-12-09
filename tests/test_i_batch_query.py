@@ -91,6 +91,12 @@ async def ref_sagyou_list(db, kyoten_cd, koutei_cds=None):
             row["joutai"] = "中断" if j["joutai_kbn"] == "PAUSED" else "作業中"
             row["koutei_jisseki_id"] = j["koutei_jisseki_id"]
             row["machi_fun"] = int(kj._minutes(j["chakushu_nichiji"], now))
+            # 作業者名と着手日時（DESIGN_NOTES 233。作業中の一覧に誰がいつ始めたかを出すために足した）
+            row["sagyousha"] = [w["sagyousha_mei"] for w in await db.query(
+                "SELECT w.sagyousha_mei FROM T_KOUTEI_JISSEKI_SAGYOUSHA x JOIN M_SAGYOUSHA w ON w.sagyousha_id = x.sagyousha_id "
+                "WHERE x.koutei_jisseki_id = $1 AND x.sakujo_flg = 0 ORDER BY x.tsuika_nichiji, x.koutei_jisseki_sagyousha_id",
+                [j["koutei_jisseki_id"]])]
+            row["chakushu_nichiji"] = j["chakushu_nichiji"]
             chuu.append(row)
     dekiru.sort(key=kj.sagyou_jun)
     chuu.sort(key=kj.sagyou_jun)
@@ -181,4 +187,4 @@ async def test_query_count_does_not_grow_with_lots(db):
     finally:
         db.query = orig
     assert len(r["chakushu_dekiru"]) + len(r["sagyouchuu"]) > 5
-    assert len(calls) <= 8, len(calls)   # かんばんの在庫切れの照会1回を足した（DESIGN_NOTES 194）
+    assert len(calls) <= 9, len(calls)   # かんばんの在庫切れの照会1回（DESIGN_NOTES 194）・作業者名の照会1回（DESIGN_NOTES 233）を足した

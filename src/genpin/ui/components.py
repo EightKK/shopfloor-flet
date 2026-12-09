@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import unicodedata
 import weakref
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -386,6 +387,10 @@ class ScanField:
     - candidates は async 関数で、[{'value','label','sub'}] を返す。ctx.demo_mode が True のときだけ
       欄の右に「一覧」ボタンを出し、押すと一覧から選べる（選んだ値で on_scan を呼ぶ）。
     - result_line に直前の結果を1行出す（set_result で設定）。
+    - 作ったスキャン欄は「今のスキャン欄」として覚え、ダイアログを閉じた後（_dialog の on_dismiss）や上部バーの
+      「案内」の後・画面を描き直した後（工程実績入力の draw）に refocus_scan() でフォーカスを戻す（リーダーの読取が押したボタンに入り、末尾の Enter でそのボタンが
+      もう一度押されるのを防ぐ）。
+    - 半角英数の入力にする（keyboard_type=URL：日本語入力に切り替わらない。読取の値を化けさせない）。
     """
 
     def __init__(self, ctx, hint: str, on_scan: Callable[[str], Any], *,
@@ -400,8 +405,15 @@ class ScanField:
             prefix_icon=ft.Icons.QR_CODE_SCANNER, border_color=T.PRIMARY, focused_border_color=T.PRIMARY,
             border_width=1.5, focused_border_width=2.5, border_radius=T.FIELD_RADIUS or T.RADIUS, bgcolor=T.SURFACE,
             content_padding=ft.Padding.symmetric(horizontal=12, vertical=16), cursor_color=T.PRIMARY,
-            on_submit=self._submit, hint_style=ft.TextStyle(color=T.SUB),
+            on_submit=self._submit, hint_style=ft.TextStyle(color=T.SUB), keyboard_type=ft.KeyboardType.URL,
+            on_focus=self._on_focus, on_blur=self._on_blur,
         )
+        # Flutter 側でフォーカスを持っているか（refocus_scan は持っていないときだけ戻す）。描き直しで同じ key の欄を
+        # 作り直したときは、Flutter が同じ欄を使い続けて on_focus が来ないことがあるので、前の欄の状態を引き継ぐ
+        global _scan_ref
+        prev = _scan_ref() if _scan_ref else None
+        self.focused = bool(prev is not None and prev.field.key == key and prev.focused)
+        _scan_ref = weakref.ref(self)
         row: list[ft.Control] = [self.field]
         if ctx.demo_mode and candidates is not None:
             row.append(button("一覧", self._open_candidates, width=104, height=56, key=f"{key}_kouho",
@@ -409,7 +421,8 @@ class ScanField:
         self.control = ft.Row(row, spacing=T.GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
     async def _submit(self, e=None):
-        v = (self.field.value or "").strip()
+        # 全角で入った英数字・記号（日本語入力のまま読んだとき）は半角にそろえる
+        v = unicodedata.normalize("NFKC", self.field.value or "").strip()
         self.field.value = ""
         self.field.update()
         if v and not self._busy:
@@ -421,6 +434,12 @@ class ScanField:
             finally:
                 self._busy = False
         await self.focus()
+
+    def _on_focus(self, e=None):
+        self.focused = True
+
+    def _on_blur(self, e=None):
+        self.focused = False
 
     async def focus(self):
         """欄にフォーカスを戻す（ダイアログを閉じた後など）。"""
@@ -442,6 +461,57 @@ class ScanField:
 
         choice_dialog(self.ctx, "一覧から選ぶ（スキャンの代わり）", items, chosen,
                       empty_text="この場面で読めるものはありません")
+
+
+_scan_ref = None   # 今のスキャン欄（ScanField の弱参照。いちばん新しく作ったもの）
+
+
+
+def _in_tree(root: Any, target: Any, depth: int = 0) -> bool:
+    if root is target:
+        return True
+    if depth > 60 or root is None:
+        return False
+    for attr in ("content", "controls"):
+        v = getattr(root, attr, None)
+        for x in (v if isinstance(v, list) else [v]):
+            if isinstance(x, ft.Control) and _in_tree(x, target, depth + 1):
+                return True
+    return False
+
+
+def refocus_scan(delay: float = 0.8) -> bool:
+    """今のスキャン欄にフォーカスを戻す（ダイアログを閉じた後・ボタンを押して描き直した後・上部バーの操作の後。
+    ダイアログが開いているあいだと、スキャン欄が今の画面に無いときは何もしない）。戻しにいったら True。
+    押したボタンのクリックの処理が終わってから戻すように少し待ち、待った後にもう一度ダイアログと画面を確かめる。
+    欄がもうフォーカスを持っているとき（読取の Enter の後・autofocus が効いたとき）は何もしない（持っている欄に
+    focus() を重ねると、セマンティクスを有効にしたブラウザで入力が入らなくなる。check_web で確認）。"""
+    sf = _scan_ref() if _scan_ref else None
+    ctx = _APP_CTX
+    if sf is None or ctx is None:
+        return False
+
+    def ok() -> bool:
+        try:
+            if _open_dialogs(ctx.page):
+                return False
+            sh = getattr(ctx, "shell", None)
+            body = getattr(getattr(sh, "body", None), "content", None)
+            return sh is None or _in_tree(body, sf.field)
+        except Exception:  # noqa: BLE001
+            return False
+
+    if not ok():
+        return False
+
+    async def _later():
+        if delay:
+            await asyncio.sleep(delay)
+        if ok() and not sf.focused:
+            await sf.focus()
+
+    spawn(_later)
+    return True
 
 
 class Tenkey:
@@ -1257,16 +1327,17 @@ def message_panel(message: str, level: str = "ERROR", *, title: str | None = Non
 
 
 def status_line(text: str, kind: str = "ok", *, sub: str | None = None, size: float = T.FS_BODY,
-                wrap: bool = False) -> ft.Row:
+                wrap: bool = False, key: str | None = None) -> ft.Row:
     """記号つきの1行。kind: "ok"（緑のチェック）/ "error"（赤）/ "warn"（橙の三角）/ "info"（記号なし）。
-    wrap=True で文を欄の幅で折り返す（狭い右の欄で長い文が切れないように。記号は1行目にそろえる）。"""
+    wrap=True で文を欄の幅で折り返す（狭い右の欄で長い文が切れないように。記号は1行目にそろえる。幅の決まった区画に
+    置くとき用で、横幅が決まらない Row の中では使わない）。"""
     icon, color = {"ok": (ft.Icons.CHECK_CIRCLE_OUTLINE, T.GREEN), "error": (ft.Icons.ERROR, T.RED),
                    "warn": (ft.Icons.WARNING_AMBER, T.ORANGE)}.get(kind, (None, T.TEXT))
     row: list[ft.Control] = []
     if icon:
         row.append(ft.Icon(icon, color=color, size=size + 6))
     row.append(txt(text, size, color=T.TEXT if kind in ("ok", "info") else color, bold=kind != "info",
-                   expand=True if wrap else None))
+                   expand=True if wrap else None, key=key))
     if sub:
         row.append(txt(sub, T.FS_SMALL, color=T.SUB))
     return ft.Row(row, spacing=8, vertical_alignment=ft.CrossAxisAlignment.START if wrap else ft.CrossAxisAlignment.CENTER)
@@ -1399,6 +1470,8 @@ def _dialog(ctx, title: str, content: ft.Control, actions: list[ft.Control], wid
         content=ft.Container(content, width=width), actions=actions,
         actions_alignment=ft.MainAxisAlignment.END, shape=ft.RoundedRectangleBorder(radius=T.RADIUS_CARD),
         bgcolor=T.SURFACE, scrollable=scrollable,
+        # 閉じたら（やめる・閉じる・外側を押した・選んだ）今のスキャン欄にフォーカスを戻す（ScanField の説明）
+        on_dismiss=lambda e: refocus_scan(),
     )
     ctx.page.show_dialog(dlg)
     return dlg
@@ -1446,6 +1519,14 @@ def close_all_dialogs(page) -> int:
     return sum(1 for dlg in reversed(_open_dialogs(page) or []) if _close(dlg))
 
 
+def close_notices(page) -> int:
+    """出ている通知（ctx.notify のスナックバー）を閉じる。別のロットを開いたときなど、前の通知が次の画面に重なって
+    残り、新しい対象のことと読み違えないようにする。閉じた数を返す。"""
+    stack = getattr(page, "_dialogs", None)
+    return sum(1 for d in list(getattr(stack, "controls", None) or [])
+               if isinstance(d, ft.SnackBar) and getattr(d, "open", False) and _close(d))
+
+
 def confirm_dialog(ctx, title: str, message: str | ft.Control, on_ok: Handler, *, ok_text: str = "実行する",
                    cancel_text: str = "やめる", danger: bool = False) -> ft.AlertDialog:
     """確認ダイアログ。「やめる」と「実行する」（danger=True なら赤の枠）。on_ok は閉じた後に呼ぶ。
@@ -1478,9 +1559,10 @@ def choice_dialog(ctx, title: str, items: Sequence[dict], on_select: Callable[[A
                   cancel_text: str = "やめる", search: bool | None = None,
                   kubun: Sequence[tuple[str, Any]] | None = None,
                   kakusu: tuple[str, Callable[[dict], bool]] | None = None) -> ft.AlertDialog:
-    """一覧から1つ選ぶダイアログ。items=[{'value','label','sub'?,'trailing'?,'disabled'?,'kbn'?}]。
+    """一覧から1つ選ぶダイアログ。items=[{'value','label','sub'?,'trailing'?,'disabled'?,'danger'?,'kbn'?}]。
 
     選ぶとダイアログを閉じてから on_select(value) を呼ぶ。理由の選択（中断・保留）や候補の表示に使う。
+    押せない項目は sub に理由を書く。danger=True の項目（取消など壊す操作）は区切りの下に赤い文字で置く。
     - search：上に検索欄（表示名・補足の部分一致。大文字・小文字は区別しない）と件数。None（既定）なら候補が
       CHOICE_SEARCH_MIN 件以上のときだけ出す（少ない候補の選び方は今までどおり）。
     - kubun：区分の絞り込み [(表示名, 値)]。値 None は「すべて」。候補の 'kbn' と比べる（例：品目区分）。
@@ -1513,12 +1595,16 @@ def choice_dialog(ctx, title: str, items: Sequence[dict], on_select: Callable[[A
 
     def fill():
         rows: list[ft.Control] = []
-        for i, it in shown():
+        hits = shown()
+        for i, it in hits:
             dis = it.get("disabled")
-            rows.append(list_row(txt(it.get("label", it.get("value")), T.FS_BODY, color=T.FAINT if dis else T.TEXT),
+            if it.get("danger") and rows:
+                rows.append(ft.Container(height=14))
+            rows.append(list_row(txt(it.get("label", it.get("value")), T.FS_BODY, bold=bool(it.get("danger")) and not dis,
+                                     color=T.FAINT if dis else (T.RED if it.get("danger") else T.TEXT)),
                                  subtitle=it.get("sub"), trailing=it.get("trailing"),
                                  on_click=None if dis else (lambda v=it["value"]: pick(v)), key=f"choice_{i}"))
-        count.value = f"{len(rows)} 件"
+        count.value = f"{len(hits)} 件"
         if not rows:
             rows.append(empty_state("当てはまるものがありません" if items else empty_text))
         lst.controls = rows
@@ -1563,6 +1649,51 @@ def choice_dialog(ctx, title: str, items: Sequence[dict], on_select: Callable[[A
     return _dialog(ctx, title, body,
                    [outline_button(cancel_text, lambda: close_dialog(ctx), width=140, key="dlg_cancel")], width=width,
                    modal=False)
+
+
+def multi_choice_dialog(ctx, title: str, items: Sequence[dict], selected: Iterable[Any],
+                        on_apply: Callable[[list], Any], *, apply_text: str = "絞り込む", all_text: str = "すべて表示",
+                        empty_text: str = "選べるものがありません", width: float = 560) -> ft.AlertDialog:
+    """一覧から複数を選ぶダイアログ（行を押すと入／切。左に四角の印）。items=[{'value','label','sub'?}]。
+    「すべて表示」は選択を空にして閉じ、apply_text のボタンは選んだ値の list（items の順）で on_apply を呼ぶ。"""
+    sel = set(selected or [])
+    rows: list[ft.Control] = []
+    marks: dict[Any, ft.Icon] = {}
+
+    def toggle(v):
+        if v in sel:
+            sel.discard(v)
+        else:
+            sel.add(v)
+        ic = marks[v]
+        ic.icon = ft.Icons.CHECK_BOX if v in sel else ft.Icons.CHECK_BOX_OUTLINE_BLANK
+        ic.color = T.PRIMARY if v in sel else T.SUB
+        try:
+            ic.update()
+        except Exception:  # noqa: BLE001
+            pass
+
+    for i, it in enumerate(items):
+        v = it["value"]
+        marks[v] = ft.Icon(ft.Icons.CHECK_BOX if v in sel else ft.Icons.CHECK_BOX_OUTLINE_BLANK,
+                           color=T.PRIMARY if v in sel else T.SUB, size=28)
+        rows.append(list_row(txt(it.get("label", v), T.FS_BODY), leading=marks[v], subtitle=it.get("sub"),
+                             on_click=lambda v=v: toggle(v), key=f"mchoice_{i}"))
+    if not rows:
+        rows.append(empty_state(empty_text))
+
+    async def apply():
+        close_dialog(ctx)
+        await call(on_apply, [it["value"] for it in items if it["value"] in sel])
+
+    async def clear():
+        close_dialog(ctx)
+        await call(on_apply, [])
+
+    h = min(480, max(T.ROW_H + 8, len(rows) * 62))
+    return _dialog(ctx, title, ft.Container(ft.Column(rows, spacing=0, scroll=ft.ScrollMode.AUTO), height=h), [
+        outline_button(all_text, clear, width=160, key="dlg_all"),
+        button(apply_text, apply, kind="primary", width=160, height=T.BTN_H, key="dlg_ok")], width=width, modal=False)
 
 
 # ---------------------------------------------------------------------------

@@ -38,6 +38,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | SOUCHI_MI_SCAN |  | ERROR | 装置をスキャンしてください（型式 {hitsuyou_katashiki}）。 |
 | SAGYOUSHA_NASHI |  | ERROR | 作業者 {sagyousha_cd} が見つかりません。作業者カードを確かめてください。 |
 | SAGYOUSHA_JUUFUKU |  | ERROR | {sagyousha_mei}さんはすでにこの作業に入っています。 |
+| SAGYOU_MI_SANKA |  | ERROR | この作業に加わっていません（{sagyousha_mei}さんが作業中）。「作業に加わる」を押してから操作してください。 |
 | JISSEKI_NASHI |  | ERROR | 工程実績が見つかりません。 |
 | JISSEKI_JOUTAI |  | ERROR | この工程実績は{joutai}のため、この操作はできません。 |
 | BUZAI_JUUFUKU |  | ERROR | この部材の現品票（{genpinhyo_no}）はすでに読みました。 |
@@ -273,7 +274,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 画面との対応は工程実績入力画面 第3版（03〜06章）。
 人・装置・時間は T_KOUTEI_JISSEKI 系に、物の変化（系譜と数量）は T_LOT_HENKAN と T_LOT_UKEHARAI に記録する。
 
-### `koutei_jisseki.buzai_scan(db: Database, user: str, koutei_jisseki_id: int, genpinhyo_no: str, suuryou=None) -> dict`
+### `koutei_jisseki.buzai_scan(db: Database, user: str, koutei_jisseki_id: int, genpinhyo_no: str, suuryou=None, *, sagyousha_cd: str | None = None) -> dict`
 
 ```text
 部材の現品票を照合する。照合OKの行だけを T_KOUTEI_JISSEKI_LOT（区分＝投入部材）に保存する。
@@ -286,7 +287,8 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
          'message': None | BUZAI_FUSOKU の to_dict（06章 No8「あと 0.39 L。もう1本スキャンしてください」）,
          'buzai_list': 全部材の行, 'nokori_tensuu': 未完了の品目数}
 例外: BUZAI_HINMOKU_CHIGAI（No7。記録しない）、BUZAI_SHIYOU_FUKA（保留中・不合格・消費済・着手中・
-      ほかの作業で使い切り など。No7）、KIGEN_GIRE（使用期限切れ）、HAIBUN_ZUMI（出荷の準備に配分済み）、HIKIATE_ZUMI（受注の引当を割る）、BUZAI_JUUFUKU、BUZAI_SUMI、BUZAI_FUYOU（必要量が 0。DESIGN_NOTES 216）、BUZAI_HITSUYOU_NASHI、JISSEKI_JOUTAI、LOT_NASHI
+      ほかの作業で使い切り など。No7）、SAGYOU_MI_SANKA（sagyousha_cd を渡し、その作業者がこの作業に加わっていない。
+      DESIGN_NOTES 231）、KIGEN_GIRE（使用期限切れ）、HAIBUN_ZUMI（出荷の準備に配分済み）、HIKIATE_ZUMI（受注の引当を割る）、BUZAI_JUUFUKU、BUZAI_SUMI、BUZAI_FUYOU（必要量が 0。DESIGN_NOTES 216）、BUZAI_HITSUYOU_NASHI、JISSEKI_JOUTAI、LOT_NASHI
 ```
 
 ### `koutei_jisseki.chakushu_torikeshi(db: Database, user: str, koutei_jisseki_id: int) -> dict`
@@ -299,7 +301,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 例外: TORIKESHI_KANRYOU_ZUMI（06章 No14）、JISSEKI_JOUTAI
 ```
 
-### `koutei_jisseki.chuudan(db: Database, user: str, koutei_jisseki_id: int, chuudan_riyuu_cd: str) -> dict`
+### `koutei_jisseki.chuudan(db: Database, user: str, koutei_jisseki_id: int, chuudan_riyuu_cd: str, *, sagyousha_cd: str | None = None) -> dict`
 
 ```text
 中断：作業中の区間を中断理由つきで閉じ、工程実績を中断にする（ロットは着手中のまま）。
@@ -307,10 +309,11 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 ほかの工程実績も中断になる（souchi.chuudan_teishi。DESIGN_NOTES 179）。
 
 戻り値: _jisseki_view の dict ＋ 'souchi_teishi': [停止にした装置コード]
-例外: CHUUDAN_RIYUU_HITSUYOU、JISSEKI_JOUTAI
+引数: sagyousha_cd＝端末で操作する作業者。渡すと、この作業に加わっていなければ SAGYOU_MI_SANKA（DESIGN_NOTES 231）
+例外: CHUUDAN_RIYUU_HITSUYOU、JISSEKI_JOUTAI、SAGYOU_MI_SANKA
 ```
 
-### `koutei_jisseki.furyou_touroku(db: Database, user: str, koutei_jisseki_id: int, furyou: dict) -> dict`
+### `koutei_jisseki.furyou_touroku(db: Database, user: str, koutei_jisseki_id: int, furyou: dict, *, sagyousha_cd: str | None = None) -> dict`
 
 ```text
 作業中の不良を理由ごとに数える（右の「不良」）。渡した理由の数で置き換える（0 の理由は行を消す）。
@@ -318,7 +321,8 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 引数: furyou＝{不良理由コード: 数}（例 {'DAKON': 3, 'IBUTSU': 1}）
 数量の受払はまだ動かさない（完了時に分割または変換の出力で切り出す）。
 戻り値: {'furyou': {理由コード: Decimal}, 'goukei': Decimal}
-例外: FURYOU_RIYUU_FUMEI、SUURYOU_FUSEI、JISSEKI_JOUTAI
+sagyousha_cd＝端末で操作する作業者。渡すと、この作業に加わっていなければ SAGYOU_MI_SANKA（DESIGN_NOTES 231）
+例外: FURYOU_RIYUU_FUMEI、SUURYOU_FUSEI、JISSEKI_JOUTAI、SAGYOU_MI_SANKA
 ```
 
 ### `koutei_jisseki.hikitsugi(db: Database, user: str, genpinhyo_no: str, seihin_bop_id: int, *, seizou_shiji_no: str | None = None) -> dict`
@@ -442,12 +446,12 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
       T_LOT_KOUTEI_RIREKI（着手）。T_LOT.KOUTEI_JOUTAI_KBN＝着手中。
 同じ tanmatsu_torihiki_id で2回呼ばれたら（オフライン再送）、作り直さず最初の結果を返す。
 戻り値: _jisseki_view の dict（koutei_jisseki_id, koutei_jisseki_no, joutai_kbn, chakushu_nichiji, sagyousha, souchi, keika_fun）
-        ＋ 'saisou': bool（再送で既存を返したとき True）
+        ＋ 'saisou': bool（再送で既存を返したとき True）＋ 'chakushu_jikoku'（拠点の時刻 HH:MM。画面の「開始しました」）
 例外: 検証NGの GyoumuError（KOUTEI_MIKANRYOU, JISSHI_KYOTEN_CHIGAI, SHOZAI_CHIGAI, YUSOU_CHUU, HORYUU_CHUU, FUGOUKAKU, KIGEN_GIRE）、
       TACHAKUSHU（他の作業者が作業中）、SOUCHI_MI_SCAN, SOUCHI_KATASHIKI_CHIGAI, SOUCHI_KADOU_FUKA, SAGYOUSHA_NASHI
 ```
 
-### `koutei_jisseki.kanryou(db: Database, user: str, koutei_jisseki_id: int, *, ryouhin_suu=None, rank_suu: dict | None = None, furyou: dict | None = None) -> dict`
+### `koutei_jisseki.kanryou(db: Database, user: str, koutei_jisseki_id: int, *, ryouhin_suu=None, rank_suu: dict | None = None, furyou: dict | None = None, sagyousha_cd: str | None = None) -> dict`
 
 ```text
 「完了を登録」。1トランザクションで工程実績の完了から受払・新ロット・発行履歴までを確定する。
@@ -456,6 +460,7 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
     ryouhin_suu … 良品数（品目が変わらない工程、または産出品目が1つの工程）
     rank_suu    … ランク別の数 {ランクコード: 数}（産出品目が複数＝ランク選別の工程。ランクコード＝産出品目の SUB1）
     furyou      … 不良の理由別の数 {理由コード: 数}。省略時は作業中に登録した数（furyou_touroku）を使う
+    sagyousha_cd … 端末で操作する作業者。渡すと、この作業に加わっていなければ SAGYOU_MI_SANKA（DESIGN_NOTES 231）
 検証: 部材がすべて照合済み（BUZAI_MI_SCAN）、対象ロットのすべて（一緒に加工する対象を含む）がまだ使える
     （保留 HORYUU_CHUU・不合格 FUGOUKAKU・使用期限切れ KIGEN_GIRE・状態や数量 LOT_SHIYOU_FUKA。文言の頭に現品票番号。DESIGN_NOTES 152）、
     読み込んだ部材ロットがまだ使える（保留・不合格・状態・所在・数量。BUZAI_KANRYOU_FUKA）、良品（ランク計）＋不良＝投入数（超過 SUURYOU_CHOUKA＝06章 No9、不足 SUURYOU_FUSOKU）
@@ -519,6 +524,15 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
 例外: KENSA_KIKAKU_NASHI、KENSA_HANTEI_FUSEI（項目に NG があるのに合格）
 ```
 
+### `koutei_jisseki.kyoten_koutei_list(db: Database, kyoten_cd: str) -> list[dict]`
+
+```text
+作業リストの工程の絞り込みの選択肢：この拠点で行う工程（製品BOP のステップの実施拠点＝この拠点。法人間移動の
+ステップは除く）。作業区と工程の対応はマスタに無いので、作業リストの画面が選んだ工程を作業区ごとに覚え、
+sagyou_list の koutei_cds に渡す（DESIGN_NOTES 28・233）。
+戻り値: [{'koutei_cd','koutei_mei'}]（工程コードの順）
+```
+
 ### `koutei_jisseki.lot_yomikomi(db: Database, genpinhyo_no: str, kyoten_cd: str, *, koutei_group_step_id: int | None = None, sagyousha_cd: str | None = None) -> dict`
 
 ```text
@@ -580,7 +594,9 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
         'joutai'（'開始待ち'/'リワーク'/'作業中'/'中断'）,'machi_fun'（現在ステップに着いてからの分）,
         'hyoujun_chouka': bool（使用箇所に入ってからの稼働日数が標準LTを超えた）, 'koutei_jisseki_id'（作業中のみ）,
         'seizou_shiji_no','nouki_bi'（製造指示の納期 'YYYY-MM-DD'。指示なしは None）,'yuusendo_kbn'（指示なしは None）,
-        'nouki_okure': bool（拠点の今日が納期の後）,'zaiko_kire': bool（この拠点の在庫切れのかんばんの対象品目を作るロット）}
+        'nouki_okure': bool（拠点の今日が納期の後）,'zaiko_kire': bool（この拠点の在庫切れのかんばんの対象品目を作るロット）,
+        'sagyousha': [作業者名]・'chakushu_nichiji'（作業中のみ。誰がいつ始めたか。DESIGN_NOTES 233）}
+工程の絞り込みの選択肢は kyoten_koutei_list（作業リストの画面が作業区ごとに覚える。DESIGN_NOTES 233）。
 ```
 
 ### `koutei_jisseki.sagyousha_tsuika(db: Database, user: str, koutei_jisseki_id: int, sagyousha_cd: str) -> dict`
@@ -593,7 +609,7 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
 例外: SAGYOUSHA_JUUFUKU（同じ作業者を重ねて追加）、JISSEKI_JOUTAI
 ```
 
-### `koutei_jisseki.saikai(db: Database, user: str, koutei_jisseki_id: int) -> dict`
+### `koutei_jisseki.saikai(db: Database, user: str, koutei_jisseki_id: int, *, sagyousha_cd: str | None = None) -> dict`
 
 ```text
 再開：保留（対象ロットのすべて。一緒に加工する対象を含む）と装置（稼働状態）を再検証し、新しい区間を始めて
@@ -601,7 +617,22 @@ seizou_shiji_no を指定すると、ロットをその指示に付け替え、�
 保全中・廃止なら SOUCHI_KADOU_FUKA（souchi.saikai_fukki。DESIGN_NOTES 179）。
 
 戻り値: _jisseki_view の dict ＋ 'souchi_fukki': [稼働に戻した装置コード]
-例外: HORYUU_CHUU・KIGEN_GIRE（文言の頭に対象ロットの現品票番号）、SOUCHI_KADOU_FUKA、JISSEKI_JOUTAI
+引数: sagyousha_cd＝端末で操作する作業者。渡すと、この作業に加わっていなければ SAGYOU_MI_SANKA（DESIGN_NOTES 231）
+例外: HORYUU_CHUU・KIGEN_GIRE（文言の頭に対象ロットの現品票番号）、SOUCHI_KADOU_FUKA、JISSEKI_JOUTAI、SAGYOU_MI_SANKA
+```
+
+### `koutei_jisseki.scan_hantei(db: Database, koutei_jisseki_id: int, genpinhyo_no: str) -> dict`
+
+```text
+作業中に読んだ現品票が、この作業の何にあたるかを判定する（何も記録しない。作業画面のスキャンの振り分け。
+DESIGN_NOTES 234）。
+
+'BUZAI'   … この作業の部材の品目、または原材料（品目区分 RAW）のロット。部材の照合（buzai_scan）に回す
+            （部材の品目でなければ buzai_scan が BUZAI_HINMOKU_CHIGAI を返す）
+'TAISHOU' … 最初の対象と同じ品目のロット。品目が変わる工程なら一緒に加工の確認（taishou_kakunin）に回す
+'BETSU'   … それ以外（別の仕掛・在庫のロット）。部材の誤りとして扱わず、画面はそのロットを開くかを聞く
+戻り値: {'kind', 'lot': lot_summary＋{'step_no','koutei_mei'}（今のステップ。工程がすべて終わったロットは None）}
+例外: LOT_NASHI、JISSEKI_NASHI
 ```
 
 ### `koutei_jisseki.souchi_scan(db: Database, genpinhyo_no: str, souchi_cd: str, kyoten_cd: str, koutei_group_step_id: int | None = None) -> dict`
