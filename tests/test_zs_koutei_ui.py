@@ -81,7 +81,7 @@ async def test_koutei_shiborikomi(db):
     set_clock(jst(27, 12))
     opts = await kj.kyoten_koutei_list(db, "JP1")
     cds = [o["koutei_cd"] for o in opts]
-    assert cds == sorted(cds) and len(cds) == len(set(cds)) and all(o["koutei_mei"] for o in opts)
+    assert len(cds) == len(set(cds)) and all(o["koutei_mei"] for o in opts)   # 並びは流れの順（DESIGN_NOTES 262）
     zen = await kj.sagyou_list(db, "JP1")
     rows = zen["chakushu_dekiru"] + zen["sagyouchuu"]
     assert {r["koutei_cd"] for r in rows} <= set(cds)     # 一覧に出る工程はすべて選べる

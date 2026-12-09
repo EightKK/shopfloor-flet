@@ -201,12 +201,20 @@ def _guarded(handler: Handler) -> Callable[[Any], Awaitable[None]]:
         if state["busy"]:
             return
         state["busy"] = True
+        # 押したボタンにフォーカスを残さない：処理（DB）の前にスキャン欄へ戻す。押した直後の読取を落とさず、ボタンが
+        # 開いたダイアログを閉じたときは Flutter が前のフォーカス（スキャン欄）に戻す（Esc で閉じた直後の読取も入る）。
+        # ダイアログが開いているとき・画面にスキャン欄が無いときは何もしない（DESIGN_NOTES 259）
+        await focus_scan_now()
+        _scan_state["hold"] += 1   # この処理中に読んだ値は、処理が終わってから処理する（列に積む）
         try:
             await call(handler)
         except Exception as ex:  # noqa: BLE001
             report_exception(ex, getattr(handler, "__qualname__", "handler"))
         finally:
             state["busy"] = False
+            _scan_state["hold"] = max(0, _scan_state["hold"] - 1)
+            if _scan_q and not _scan_state["hold"]:
+                spawn(_scan_drain)
 
     return on_event
 
@@ -377,6 +385,7 @@ def text_input(value: str = "", *, hint: str = "", on_change: Callable[[str], An
         border_radius=T.FIELD_RADIUS or T.RADIUS, content_padding=ft.Padding.symmetric(horizontal=14, vertical=14),
         key=key,
         bgcolor=T.SURFACE, cursor_color=T.PRIMARY,
+        on_focus=_bump_focus,   # 利用者が移したフォーカスをスキャン欄が奪い返さない（refocus_scan の世代）
     )
     if on_change:
         async def _ch(e):
@@ -405,10 +414,12 @@ class ScanField:
     - on_scan(value: str) は引数1つの関数か async 関数。確定すると欄を空にしてフォーカスを戻す。
     - candidates は async 関数で、[{'value','label','sub'}] を返す。ctx.demo_mode が True のときだけ
       欄の右に「一覧」ボタンを出し、押すと一覧から選べる（選んだ値で on_scan を呼ぶ）。
-    - result_line に直前の結果を1行出す（set_result で設定）。
-    - 作ったスキャン欄は「今のスキャン欄」として覚え、ダイアログを閉じた後（_dialog の on_dismiss）や上部バーの
-      「案内」の後・画面を描き直した後（工程実績入力の draw）に refocus_scan() でフォーカスを戻す（リーダーの読取が押したボタンに入り、末尾の Enter でそのボタンが
-      もう一度押されるのを防ぐ）。
+    - 作ったスキャン欄は「今のスキャン欄」として覚え、ダイアログを閉じた後（_dialog の on_dismiss）・ボタンを押した
+      とき（_guarded）・上部バーの「案内」の後・画面を描き直した後（工程実績入力の draw）に refocus_scan() で
+      フォーカスを戻す（リーダーの読取が押したボタンに入り、末尾の Enter でそのボタンがもう一度押されるのを防ぐ）。
+    - 描き直しても同じ欄を使い続けられる（reuse で文言とハンドラだけ替える。読取の途中で欄を作り直すと、それまでに
+      入った文字が消える。DESIGN_NOTES 259）。
+    - 処理中に届いた読取は捨てずに順に処理する（列に積む。同じ画面の今のスキャン欄のハンドラで処理する）。
     - 半角英数の入力にする（keyboard_type=URL：日本語入力に切り替わらない。読取の値を化けさせない）。
     """
 
@@ -418,7 +429,9 @@ class ScanField:
         self.ctx = ctx
         self.on_scan = on_scan
         self.candidates = candidates
-        self._busy = False
+        self.hint = hint
+        self.born = _monotonic()
+        self._consumed = ""   # 欄に残っている読取済みの値（_submit・_clear_later）
         self.field = ft.TextField(
             hint_text=_tr(hint), text_size=T.FS_BODY + 2, expand=True, autofocus=autofocus, key=key,
             prefix_icon=ft.Icons.QR_CODE_SCANNER, border_color=T.PRIMARY, focused_border_color=T.PRIMARY,
@@ -426,37 +439,95 @@ class ScanField:
             content_padding=ft.Padding.symmetric(horizontal=12, vertical=16), cursor_color=T.PRIMARY,
             on_submit=self._submit, hint_style=ft.TextStyle(color=T.SUB), keyboard_type=ft.KeyboardType.URL,
             on_focus=self._on_focus, on_blur=self._on_blur,
+            # 欄の外を押してもフォーカスを外さない：Flet 1.1.4 の TextField は on_tap_outside を渡すと Flutter の既定
+            # （デスクトップ・Web では外を押すとフォーカスを外す）の代わりにこれを呼ぶ。ボタンを押してもリーダーの読取が
+            # この欄に入り続ける（押した直後の読取を落とさない。ダイアログを閉じると Flutter がこの欄に戻す。DESIGN_NOTES 259）
+            on_tap_outside=self._on_tap_outside,
+            # Enter で確定してもフォーカスを外さない（既定の DONE は確定のたびにフォーカスを外し、前の読取の処理中に届いた
+            # 次の読取が欄に入らなかった）
+            text_input_action=ft.TextInputAction.CONTINUE_ACTION,
         )
         # Flutter 側でフォーカスを持っているか（refocus_scan は持っていないときだけ戻す）。描き直しで同じ key の欄を
         # 作り直したときは、Flutter が同じ欄を使い続けて on_focus が来ないことがあるので、前の欄の状態を引き継ぐ
-        global _scan_ref
         prev = _scan_ref() if _scan_ref else None
         self.focused = bool(prev is not None and prev.field.key == key and prev.focused)
-        _scan_ref = weakref.ref(self)
+        self.activate()
         row: list[ft.Control] = [self.field]
         if ctx.demo_mode and candidates is not None:
             row.append(button("一覧", self._open_candidates, width=104, height=56, key=f"{key}_kouho",
                               icon=ft.Icons.FORMAT_LIST_BULLETED))
         self.control = ft.Row(row, spacing=T.GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
+    def activate(self) -> "ScanField":
+        """この欄を「今のスキャン欄」にする（refocus_scan・読取の列の行き先）。"""
+        global _scan_ref
+        _scan_ref = weakref.ref(self)
+        return self
+
+    def reuse(self, hint: str, on_scan: Callable[[str], Any] | None = None,
+              candidates: Callable[[], Awaitable[list[dict]]] | None = None) -> "ScanField":
+        """描き直しで同じ欄を使い続ける：文言とハンドラだけを替え、今のスキャン欄にする。文言が変わったら
+        hint_changed を立てる（描き直しの後に update_hint() で欄だけを更新する）。"""
+        if on_scan is not None:
+            self.on_scan = on_scan
+        if candidates is not None:
+            self.candidates = candidates
+        if hint != self.hint:
+            self.hint = hint
+            self.field.hint_text = _tr(hint)
+            self.hint_changed = True
+        return self.activate()
+
+    def update_hint(self) -> None:
+        if getattr(self, "hint_changed", False):
+            self.hint_changed = False
+            try:
+                self.field.update()
+            except Exception:  # noqa: BLE001  (画面から外れた後など)
+                pass
+
+    def _owner(self):
+        return getattr(self.on_scan, "__self__", None)
+
     async def _submit(self, e=None):
+        # Enter を押した時点の欄の文字（Flet 1.1.4 の TextField は submit の data に入れて送る）。self.field.value は
+        # 後から届いた次の読取の打鍵を含んでいることがある（続けて読んだ2つが1つにつながった）
+        data = getattr(e, "data", None)
+        raw = data if isinstance(data, str) else (self.field.value or "")
+        # 前の読取の後に欄を空にする前に次の読取が入ったとき（Python から欄を空にする指示は Flutter に遅れて届く）は、
+        # 欄に前の値が残ったまま続けて入る。消していない前の値（_consumed）を頭から外して、今の読取だけを取り出す
+        part = raw[len(self._consumed):] if self._consumed and raw.startswith(self._consumed) else raw
+        self._consumed = raw
         # 全角で入った英数字・記号（日本語入力のまま読んだとき）は半角にそろえる
         # 画面の文から写した値の改行しないハイフン（nobr_hyphen）も「-」に戻す
-        v = unicodedata.normalize("NFKC", (self.field.value or "").replace("\u2011", "-")).strip()
+        v = unicodedata.normalize("NFKC", part.replace("\u2011", "-")).strip()
+        if v:
+            _scan_q.append((self, v))
+        spawn(self._clear_later)
+        await _scan_drain()
+
+    SCAN_CLEAR_SEC = 0.5   # 読取の後、欄が静かになってから空にするまでの秒数
+
+    async def _clear_later(self):
+        """読み終えた値を欄から消す。次の打鍵が届いていない（欄の値が読んだときのまま）ときだけ消す（打っている途中の
+        次の読取を消さない）。"""
+        await asyncio.sleep(self.SCAN_CLEAR_SEC)
+        if not self._consumed or (self.field.value or "") != self._consumed:
+            return
+        self._consumed = ""
         self.field.value = ""
-        self.field.update()
-        if v and not self._busy:
-            self._busy = True
-            try:
-                await call(self.on_scan, v)
-            except Exception as ex:  # noqa: BLE001
-                report_exception(ex, "ScanField.on_scan")
-            finally:
-                self._busy = False
-        await self.focus()
+        try:
+            self.field.update()
+        except Exception:  # noqa: BLE001  (画面から外れた欄：次に載るときは空で出る)
+            pass
 
     def _on_focus(self, e=None):
         self.focused = True
+        _bump_focus()
+        self.focus_gen = _focus["gen"]
+
+    def _on_tap_outside(self, e=None):
+        return None
 
     def _on_blur(self, e=None):
         self.focused = False
@@ -483,8 +554,46 @@ class ScanField:
                       empty_text="この場面で読めるものはありません")
 
 
-_scan_ref = None   # 今のスキャン欄（ScanField の弱参照。いちばん新しく作ったもの）
+_scan_ref = None   # 今のスキャン欄（ScanField の弱参照。いちばん新しく作ったか reuse したもの）
+_scan_q: list = []   # 処理を待つ読取 [(ScanField, 値)]（前の読取の処理中に届いたもの）
+_scan_state = {"busy": False, "hold": 0}   # busy＝読取の処理中、hold＝ボタンの処理中の数
+_focus = {"gen": 0}   # 入力欄（ScanField・text_input）がフォーカスを得た回数（refocus_scan が奪い返さない判定）
 
+
+async def _scan_drain() -> None:
+    """列に積んだ読取を順に処理する。前の読取の処理中・ボタンの処理中（_guarded。開始の登録の途中に読んだ部材を、
+    開始前の状態で処理しない）は何もしない（それが終わったときにもう一度呼ぶ）。"""
+    if _scan_state["busy"] or _scan_state["hold"]:
+        return
+    _scan_state["busy"] = True
+    try:
+        while _scan_q and not _scan_state["hold"]:
+            sf, val = _scan_q.pop(0)
+            # 前の読取で描き直した後は、同じ画面の今のスキャン欄のハンドラで処理する（作業リストで開いたロットの
+            # 作業画面で、続けて読んだ部材を処理するなど）。読んだ欄が画面から外れていれば、今の画面の欄で処理する
+            cur = _scan_ref() if _scan_ref else None
+            tgt = sf
+            if cur is not None and cur is not sf:
+                same = sf._owner() is not None and cur._owner() is sf._owner()
+                if same or (_APP_CTX is not None and not _scan_usable(_APP_CTX, sf) and _scan_usable(_APP_CTX, cur)):
+                    tgt = cur
+            try:
+                await call(tgt.on_scan, val)
+            except Exception as ex:  # noqa: BLE001
+                report_exception(ex, "ScanField.on_scan")
+    finally:
+        _scan_state["busy"] = False
+    refocus_scan(delay=0, now=True)
+
+
+def _bump_focus(e=None) -> None:
+    _focus["gen"] += 1
+
+
+def _monotonic() -> float:
+    import time
+
+    return time.monotonic()
 
 
 def _in_tree(root: Any, target: Any, depth: int = 0) -> bool:
@@ -500,35 +609,68 @@ def _in_tree(root: Any, target: Any, depth: int = 0) -> bool:
     return False
 
 
-def refocus_scan(delay: float = 0.8) -> bool:
-    """今のスキャン欄にフォーカスを戻す（ダイアログを閉じた後・ボタンを押して描き直した後・上部バーの操作の後。
+def _scan_usable(ctx, sf) -> bool:
+    """スキャン欄にフォーカスを戻してよいか：ダイアログが開いていない、欄が今の画面にある。"""
+    try:
+        if _open_dialogs(ctx.page):
+            return False
+        sh = getattr(ctx, "shell", None)
+        body = getattr(getattr(sh, "body", None), "content", None)
+        return sh is None or _in_tree(body, sf.field)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def focus_scan_now() -> None:
+    """今のスキャン欄に、待たずにフォーカスを戻す（ボタンを押したとき。_guarded）。持っているとき・作ったばかりの欄・
+    ダイアログが開いているとき・欄が画面に無いときは何もしない。"""
+    sf = _scan_ref() if _scan_ref else None
+    ctx = _APP_CTX
+    if sf is None or ctx is None or sf.focused or _monotonic() - sf.born < SCAN_NEW_SEC:
+        return
+    if getattr(sf, "focus_gen", None) is not None and sf.focus_gen != _focus["gen"]:
+        return   # 欄の後に利用者が別の入力欄を押した（数量の欄など）：そちらのフォーカスを奪わない
+    if _scan_usable(ctx, sf):
+        await sf.focus()
+
+
+SCAN_NEW_SEC = 0.6   # 作ったばかりの欄（autofocus が効く前・on_focus が届く前）とみなす秒数
+
+
+def refocus_scan(delay: float = 0.8, *, now: bool = True) -> bool:
+    """今のスキャン欄にフォーカスを戻す（ボタンを押したとき・ダイアログを閉じた後・描き直した後・上部バーの操作の後。
     ダイアログが開いているあいだと、スキャン欄が今の画面に無いときは何もしない）。戻しにいったら True。
-    押したボタンのクリックの処理が終わってから戻すように少し待ち、待った後にもう一度ダイアログと画面を確かめる。
-    欄がもうフォーカスを持っているとき（読取の Enter の後・autofocus が効いたとき）は何もしない（持っている欄に
-    focus() を重ねると、セマンティクスを有効にしたブラウザで入力が入らなくなる。check_web で確認）。"""
+
+    - now=True：すぐに（今の処理の区切りで）戻す。描き直しても同じ欄を使い続けるので、押したボタンの処理の後を待たなくて
+      よい（待つと、その間に読んだ値が入らない。DESIGN_NOTES 259）。作ったばかりの欄（SCAN_NEW_SEC 以内）にはすぐには
+      戻さない（autofocus が効く前に focus() を重ねると、セマンティクスを有効にしたブラウザで入力が入らなくなる）。
+    - delay 秒後にもう一度確かめ、まだ持っていなければ戻す（ダイアログが閉じ終わる前・作ったばかりの欄の保険）。
+    - 欄がもうフォーカスを持っているとき（読取の Enter の後・autofocus が効いたとき）は何もしない。
+    - 予約した後に利用者が別の入力欄（ScanField・text_input）を押してフォーカスを移していたら奪い返さない（世代で判定）。"""
     sf = _scan_ref() if _scan_ref else None
     ctx = _APP_CTX
     if sf is None or ctx is None:
         return False
 
     def ok() -> bool:
-        try:
-            if _open_dialogs(ctx.page):
-                return False
-            sh = getattr(ctx, "shell", None)
-            body = getattr(getattr(sh, "body", None), "content", None)
-            return sh is None or _in_tree(body, sf.field)
-        except Exception:  # noqa: BLE001
-            return False
+        return _scan_usable(ctx, sf)
 
     if not ok():
         return False
+    gen = _focus["gen"]
+
+    def need() -> bool:
+        return ok() and not sf.focused and _focus["gen"] == gen and (_scan_ref() if _scan_ref else None) is sf
 
     async def _later():
+        if now:
+            await asyncio.sleep(0)
+            if need() and _monotonic() - sf.born >= SCAN_NEW_SEC:
+                await sf.focus()
         if delay:
             await asyncio.sleep(delay)
-        if ok() and not sf.focused:
-            await sf.focus()
+            if need():
+                await sf.focus()
 
     spawn(_later)
     return True
@@ -1346,15 +1488,28 @@ def split_message(message: str) -> tuple[str, str]:
 
 
 def message_panel(message: str, level: str = "ERROR", *, title: str | None = None,
-                  actions: Sequence[ft.Control] | None = None, big: bool = False) -> ft.Container:
+                  actions: Sequence[ft.Control] | None = None, big: bool = False, compact: bool = False) -> ft.Container:
     """メッセージ面（色の付いた面はこれだけ）。level: "ERROR"（赤・止める）/ "WARN"（橙・続けられる）。
 
     title を省くと message の最初の文を見出しにする。actions にボタンを並べられる（右寄せ）。
     big=True は「着手できないとき」のように中央を置き換える大きさ。
+    compact=True は狭い区画で下の行（部材など）を押し出さないよう、本文を小さくしてボタンを文の右に縦に並べる
+    （SmartCraft風の作業画面。DESIGN_NOTES 268）。
     """
     err = (level or "ERROR").upper() != "WARN"
     color, bg = (T.RED, T.RED_BG) if err else (T.ORANGE, T.ORANGE_BG)
     head, body = (title, message) if title else split_message(message)
+    if compact:
+        texts: list[ft.Control] = [txt(head, T.FS_BODY, bold=True, color=color, nobr=True)]
+        if body:
+            texts.append(txt(body, T.FS_SUB, color=T.TEXT, nobr=True))
+        row: list[ft.Control] = [ft.Icon(ft.Icons.ERROR if err else ft.Icons.WARNING_AMBER, color=color, size=22),
+                                 ft.Column(texts, spacing=2, tight=True, expand=True)]
+        if actions:
+            row.append(ft.Column(list(actions), spacing=8, tight=True))
+        return ft.Container(ft.Row(row, spacing=10, vertical_alignment=ft.CrossAxisAlignment.START), bgcolor=bg,
+                            border_radius=T.RADIUS, border=T.border_all(f"{color},0.28"),
+                            padding=ft.Padding.symmetric(horizontal=12, vertical=8))
     ctrls: list[ft.Control] = [ft.Row([ft.Icon(ft.Icons.ERROR if err else ft.Icons.WARNING_AMBER, color=color,
                                                size=30 if big else 24),
                                        txt(head, T.FS_H2 + (2 if big else 0) if big else T.FS_BODY + 1, bold=True,
@@ -1371,11 +1526,12 @@ def message_panel(message: str, level: str = "ERROR", *, title: str | None = Non
                         padding=ft.Padding.symmetric(horizontal=20 if big else 14, vertical=18 if big else 10))
 
 
-def status_line(text: str, kind: str = "ok", *, sub: str | None = None, size: float = T.FS_BODY,
+def status_line(text: str, kind: str = "ok", *, sub: str | None = None, size: float | None = None,
                 wrap: bool = False, key: str | None = None) -> ft.Row:
     """記号つきの1行。kind: "ok"（緑のチェック）/ "error"（赤）/ "warn"（橙の三角）/ "info"（記号なし）。
     wrap=True で文を欄の幅で折り返す（狭い右の欄で長い文が切れないように。記号は1行目にそろえる。幅の決まった区画に
-    置くとき用で、横幅が決まらない Row の中では使わない）。"""
+    置くとき用で、横幅が決まらない Row の中では使わない）。size を省くと呼んだ時点の T.FS_BODY。"""
+    size = size or T.FS_BODY
     icon, color = {"ok": (ft.Icons.CHECK_CIRCLE_OUTLINE, T.GREEN), "error": (ft.Icons.ERROR, T.RED),
                    "warn": (ft.Icons.WARNING_AMBER, T.ORANGE)}.get(kind, (None, T.TEXT))
     row: list[ft.Control] = []
@@ -1697,19 +1853,17 @@ def choice_dialog(ctx, title: str, items: Sequence[dict], on_select: Callable[[A
 
 
 def multi_choice_dialog(ctx, title: str, items: Sequence[dict], selected: Iterable[Any],
-                        on_apply: Callable[[list], Any], *, apply_text: str = "絞り込む", all_text: str = "すべて表示",
-                        empty_text: str = "選べるものがありません", width: float = 560) -> ft.AlertDialog:
+                        on_apply: Callable[[list], Any], *, apply_text: str = "絞り込む", clear_text: str = "選択を外す",
+                        cancel_text: str = "やめる", empty_text: str = "選べるものがありません",
+                        width: float = 560) -> ft.AlertDialog:
     """一覧から複数を選ぶダイアログ（行を押すと入／切。左に四角の印）。items=[{'value','label','sub'?}]。
-    「すべて表示」は選択を空にして閉じ、apply_text のボタンは選んだ値の list（items の順）で on_apply を呼ぶ。"""
+    「選択を外す」はダイアログの中の印を全部外すだけで閉じない（そのまま apply_text を押すと絞り込みなし＝すべて）。
+    apply_text のボタンは選んだ値の list（items の順）で on_apply を呼ぶ。「やめる」は何も変えずに閉じる。"""
     sel = set(selected or [])
     rows: list[ft.Control] = []
     marks: dict[Any, ft.Icon] = {}
 
-    def toggle(v):
-        if v in sel:
-            sel.discard(v)
-        else:
-            sel.add(v)
+    def paint(v):
         ic = marks[v]
         ic.icon = ft.Icons.CHECK_BOX if v in sel else ft.Icons.CHECK_BOX_OUTLINE_BLANK
         ic.color = T.PRIMARY if v in sel else T.SUB
@@ -1717,6 +1871,13 @@ def multi_choice_dialog(ctx, title: str, items: Sequence[dict], selected: Iterab
             ic.update()
         except Exception:  # noqa: BLE001
             pass
+
+    def toggle(v):
+        if v in sel:
+            sel.discard(v)
+        else:
+            sel.add(v)
+        paint(v)
 
     for i, it in enumerate(items):
         v = it["value"]
@@ -1731,13 +1892,15 @@ def multi_choice_dialog(ctx, title: str, items: Sequence[dict], selected: Iterab
         close_dialog(ctx)
         await call(on_apply, [it["value"] for it in items if it["value"] in sel])
 
-    async def clear():
-        close_dialog(ctx)
-        await call(on_apply, [])
+    def clear():
+        for v in list(sel):
+            sel.discard(v)
+            paint(v)
 
     h = min(480, max(T.ROW_H + 8, len(rows) * 62))
     return _dialog(ctx, title, ft.Container(ft.Column(rows, spacing=0, scroll=ft.ScrollMode.AUTO), height=h), [
-        outline_button(all_text, clear, width=160, key="dlg_all"),
+        outline_button(cancel_text, lambda: close_dialog(ctx), width=120, key="dlg_cancel"),
+        outline_button(clear_text, clear, width=140, key="dlg_clear"),
         button(apply_text, apply, kind="primary", width=160, height=T.BTN_H, key="dlg_ok")], width=width, modal=False)
 
 

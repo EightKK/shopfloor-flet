@@ -20,8 +20,8 @@
 案内の線引き（DESIGN_NOTES 235、UI_GUIDELINES §3）：今の状態（左の欄の上の小札）、押せないボタンの理由（ボタンの下の1行）、
 操作を受け付けた一言（「開始しました」など）、現物に対する指示（新しいラベルを付ける）は案内が切でも出す。C.next_step は手順の補足。
 
-他の人が作業中のロットは、加わるまで主ボタンを「作業に加わる」にし、完了入力・中断・不良を止める（サービスも
-sagyousha_cd で照合する。DESIGN_NOTES 231）。作業リストは工程で絞り込め、選んだ工程を作業区ごとに覚える（DESIGN_NOTES 233）。
+他の人が作業中のロットは、加わるまで主ボタンを「作業に加わる」にし、完了入力・中断・不良・着手の取消・一緒に加工を
+止める（サービスも sagyousha_cd で照合する。DESIGN_NOTES 231・257・258）。作業リストは工程で絞り込め、選んだ工程を作業区ごとに覚える（DESIGN_NOTES 233）。
 """
 from __future__ import annotations
 
@@ -135,6 +135,9 @@ class Jisseki:
         self.mae_sagyousha: dict[str, str] = {}   # 開始の前に読んだ作業者カード（コード → 名前。開始のときに加える）
         self.koutei_opts: list[dict] = []   # 工程の絞り込みの選択肢（kj.kyoten_koutei_list）
         self.koutei_sel: list[str] = []     # 選んだ工程コード（空＝すべて）
+        self.slist_zen: dict | None = None  # 工程で絞る前の作業リスト（タブの「3／全12」。DESIGN_NOTES 263）
+        self._scans: dict[str, C.ScanField] = {}   # key → スキャン欄（描き直しでも同じ欄を使い続ける。DESIGN_NOTES 259）
+        self._cur_scan: C.ScanField | None = None
 
     # ------------------------------------------------------------------
     # 共通
@@ -146,26 +149,42 @@ class Jisseki:
     async def guarded(self, fn, on_error=None):
         return await C.run_guarded(self.ctx, fn, on_error=on_error)
 
+    def scan_field(self, key: str, hint: str, on_scan, candidates) -> C.ScanField:
+        """スキャン欄（key ごとに1つを作り、描き直しでは同じ欄を使い続ける。読取の途中で描き直しても、それまでに入った
+        文字とフォーカスが消えない。DESIGN_NOTES 259）。"""
+        sf = self._scans.get(key)
+        if sf is None:
+            sf = self._scans[key] = C.ScanField(self.ctx, hint, on_scan, candidates=candidates, key=key)
+        else:
+            sf.reuse(hint, on_scan, candidates)
+        self._cur_scan = sf
+        return sf
+
     def draw(self):
+        self._cur_scan = None
         body = {"list": self.draw_list, "work": self.draw_work, "kanryou": self.draw_kanryou,
                 "result": self.draw_result}[self.scene]()
-        self.root.content = body
+        # 場面ごとに同じ key の外枠に載せる：Flet 1.1.4 は同じ key の部品を作り直しても前の部品と突き合わせて差分だけを
+        # 送る（flet/controls/object_patch.py の「rebuilt object scenario」）。外枠ごと入れ替えると、使い続けている
+        # スキャン欄も Flutter 側で作り直され、読取の途中の文字とフォーカスが消える（DESIGN_NOTES 259）
+        self.root.content = ft.Container(body, expand=True, key=f"kj_{self.scene}")
         self.root.bgcolor = T.BG if C.is_smartcraft() else None
         try:
             self.root.update()
         except Exception:  # noqa: BLE001  (まだページに載っていない)
             pass
+        if self._cur_scan is not None:
+            self._cur_scan.update_hint()
         # 押したボタンにフォーカスを残さない（次の読取がスキャン欄に入り、末尾の Enter でボタンがもう一度押されないように）
         C.refocus_scan()
 
     # ---- 経過時間の自動更新（作業中のとき1分ごと） ----
-    def keika_value(self, plain: bool = False) -> str:
-        """作業時間（時:分。24時間を超えたら「n日 h:mm」）。標準は中断中なら頭に「中断中」を付ける（plain=True は付けない）。"""
+    def keika_value(self, plain: bool = True) -> str:
+        """作業時間（時:分。24時間を超えたら「n日 h:mm」）。中断中であることは状態の小札だけに出す（時間に「中断中」を
+        重ねない。DESIGN_NOTES 260）。"""
         base, t0, running = self.keika_base or (0, time.monotonic(), False)
-        jj = (self.y or {}).get("jisseki") or {}
         add = int((time.monotonic() - t0) // 60) if running else 0
-        pre = "中断中　" if jj.get("joutai_kbn") == "PAUSED" and not plain else ""
-        return pre + C.fmt_hm(base + add)
+        return C.fmt_hm(base + add)
 
     def teishi_value(self) -> str:
         base, t0 = self.teishi_base or (0, time.monotonic())
@@ -198,7 +217,7 @@ class Jisseki:
             t = getattr(self, "keika_text", None)
             if t is None or not (self.keika_base or (0, 0, False))[2]:
                 continue
-            v = self.keika_value(plain=C.is_smartcraft())
+            v = self.keika_value()
             if v != t.value:
                 t.value = v
                 try:
@@ -275,7 +294,11 @@ class Jisseki:
         self.koutei_opts = await kj.kyoten_koutei_list(self.db, self.u["kyoten_cd"])
         cds = {o["koutei_cd"] for o in self.koutei_opts}
         self.koutei_sel = [c for c in self.koutei_sel if c in cds]
-        self.slist = await kj.sagyou_list(self.db, self.u["kyoten_cd"], koutei_cds=self.koutei_sel or None)
+        # 絞る前の一覧を1回だけ引き、選んだ工程の行に絞る（タブに「3／全12」と出すため。DESIGN_NOTES 263）
+        zen = await kj.sagyou_list(self.db, self.u["kyoten_cd"])
+        sel = set(self.koutei_sel)
+        self.slist_zen = zen if sel else None
+        self.slist = ({k: [r for r in v if r.get("koutei_cd") in sel] for k, v in zen.items()} if sel else dict(zen))
         self.slist["hikitsugi_machi"] = await kj.hikitsugi_machi(self.db, self.u["kyoten_cd"])
 
     # ---- 工程の絞り込み（作業区ごとに SharedPreferences に覚える。DESIGN_NOTES 233） ----
@@ -324,8 +347,17 @@ class Jisseki:
             self.ctx.log("koutei-filter", {"sagyouku": self.u.get("sagyouku_cd"), "koutei": self.koutei_sel})
             await self.to_list()
 
+        # 並びは工程の流れの順（kj.kyoten_koutei_list）。「選択を外す」は印を外すだけで、「絞り込む」を押すまで覚えた
+        # 選択は変えない（印が無いまま絞り込むと、すべての工程を出す）。「やめる」は何も変えない（DESIGN_NOTES 262）
         C.multi_choice_dialog(self.ctx, "表示する工程", items, self.koutei_sel, apply,
                               empty_text="この拠点で行う工程がありません")
+
+    async def clear_koutei(self):
+        """0件の行の「工程の絞り込みを外す」（覚えた選択も消す）。"""
+        self.koutei_sel = []
+        await self.save_koutei_sel()
+        self.ctx.log("koutei-filter", {"sagyouku": self.u.get("sagyouku_cd"), "koutei": []})
+        await self.to_list()
 
     async def to_list(self):
         self.scene = "list"
@@ -437,7 +469,7 @@ class Jisseki:
         if self.list_loading:
             body: ft.Control = C.loading_center("作業リストを読み込んでいます")
         elif not rows:
-            body = C.card(C.empty_state(empty), padding=12)
+            body = C.card(self.empty_control() if self.tab != 2 else C.empty_state(empty), padding=12)
         else:
             body = ft.Column([ft.Row([card(r) for r in rows], spacing=14, run_spacing=14, wrap=True)],
                              scroll=ft.ScrollMode.AUTO, expand=True)
@@ -450,15 +482,36 @@ class Jisseki:
         what = "着手できるロット" if self.tab == 0 else "作業中のロット"
         return f"選んだ工程の{what}はありません" if self.koutei_sel else f"{what}はありません"
 
+    def empty_control(self) -> ft.Control:
+        """0件の行。工程で絞り込んでいれば、絞り込みを外すボタンを添える（ほかの工程にロットがあることがある）。"""
+        msg = C.empty_state(self.empty_text())
+        if not self.koutei_sel:
+            return msg
+        n = len((self.slist_zen or {}).get("chakushu_dekiru" if self.tab == 0 else "sagyouchuu") or [])
+        return ft.Row([msg, C.outline_button("工程の絞り込みを外す", self.clear_koutei, icon=ft.Icons.FILTER_LIST_OFF,
+                                              sub=f"全 {n} 件" if n else None, width=280, key="btn_koutei_clear")],
+                      spacing=16, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    def tab_count(self, key: str):
+        """タブの件数。工程で絞り込んでいれば「3／全12」（DESIGN_NOTES 263）。"""
+        if self.list_loading:
+            return None
+        n = len(self.slist.get(key) or [])
+        if self.slist_zen is None or key == "hikitsugi_machi":
+            return n
+        return f"{n}／全{len(self.slist_zen.get(key) or [])}"
+
     def draw_list(self) -> ft.Control:
         dekiru, chuu = self.slist["chakushu_dekiru"], self.slist["sagyouchuu"]
         machi = self.slist.get("hikitsugi_machi") or []
         rows = dekiru if self.tab == 0 else chuu
-        scan = C.ScanField(self.ctx, "現品票をスキャン", self.on_scan_list, candidates=self.kouho_lots, key="scan_list")
+        scan = self.scan_field("scan_list", "現品票をスキャン", self.on_scan_list, self.kouho_lots)
         err = C.error_to_panel(self.list_err) if self.list_err else None
         if self.tab == 1:   # 作業中：誰がいつ始めたか（引継ぎ先を探す。DESIGN_NOTES 233）
-            table = C.Table([("現品票番号", 200), ("品名", 3), ("数量", 100, "right"), ("", 20), ("工程", 3),
-                             ("状態", 90), ("作業者・着手", 2), ("着手から", 110, "right")], on_row_click=self.open_lot)
+            # 作業者・着手は幅を決め、値は「11/27 07:00」だけ（見出しに「着手」があるので値に重ねない。折り返さない）
+            # 960px でも工程名が折れにくいよう、番号と状態の列は詰める
+            table = C.Table([("現品票番号", 180), ("品名", 3), ("数量", 100, "right"), ("", 16), ("工程", 3),
+                             ("状態", 80), ("作業者・着手", 150), ("着手から", 100, "right")], on_row_click=self.open_lot)
         else:
             # 数量（右寄せ）と工程（左寄せ）が接して読み違えないよう、間に空きの列を置き、工程番号は小札にする
             table = C.Table([("現品票番号", 200), ("品名", 3), ("数量", 100, "right"), ("", 20), ("工程", 3),
@@ -479,9 +532,9 @@ class Jisseki:
             koutei = ft.Row([C.badge(str(r["step_no"]), "neutral"), C.txt(r["koutei_mei"], T.FS_BODY, expand=True)],
                             spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
             if self.tab == 1:
-                who = ft.Column([C.txt("、".join(r.get("sagyousha") or []) or "—", T.FS_BODY),
-                                 C.txt(C.fmt_dt(r.get("chakushu_nichiji"), fmt="%m/%d %H:%M") + " 着手", T.FS_SMALL,
-                                       color=T.SUB)], spacing=0, tight=True)
+                who = ft.Column([C.txt("、".join(r.get("sagyousha") or []) or "—", T.FS_BODY, max_lines=1),
+                                 C.txt(C.fmt_dt(r.get("chakushu_nichiji"), fmt="%m/%d %H:%M"), T.FS_SMALL,
+                                       color=T.SUB, no_wrap=True)], spacing=0, tight=True)
                 cells.append([no, name, qty, "", koutei,
                               C.badge(r["joutai"], "warn" if r["joutai"] == "中断" else "ok"), who,
                               C.txt(C.fmt_fun(r["machi_fun"]), T.FS_BODY)])
@@ -489,9 +542,10 @@ class Jisseki:
             cells.append([no, name, qty, "", koutei, _joutai_cell(r),
                           ft.Row(wait, spacing=8, alignment=ft.MainAxisAlignment.END, tight=True)])
         table.set_rows(cells, keys=[r["genpinhyo_no"] for r in rows], empty_text=self.empty_text())
-        tabs = C.tabs([("着手できる", None if self.list_loading else len(dekiru)),
-                       ("作業中", None if self.list_loading else len(chuu)),
-                       ("次の製品待ち", None if self.list_loading else len(machi))], self.tab, self.set_tab)
+        if not rows and self.koutei_sel and not self.list_loading:
+            table = None   # 0件：絞り込みを外すボタンを添えた行にする
+        tabs = C.tabs([("着手できる", self.tab_count("chakushu_dekiru")), ("作業中", self.tab_count("sagyouchuu")),
+                       ("次の製品待ち", self.tab_count("hikitsugi_machi"))], self.tab, self.set_tab)
         # 工程の絞り込み（タブの右。次の製品待ちは工程の前なので出さない）
         sc = C.is_smartcraft()
         tabs = ft.Row([ft.Container(tabs, expand=True)]
@@ -502,7 +556,8 @@ class Jisseki:
         body = ft.Column([scan.control] + ([err] if err else []) + [
             tabs,
             C.loading_center("作業リストを読み込んでいます") if self.list_loading else (
-                self.machi_table() if self.tab == 2 else table.control),
+                self.machi_table() if self.tab == 2 else (table.control if table is not None else
+                                                          ft.Container(self.empty_control(), padding=12))),
         ], spacing=12, expand=True)
         return ft.Container(body, expand=True, padding=ft.Padding.only(left=24, right=24, top=16))
 
@@ -520,7 +575,8 @@ class Jisseki:
         async def on_err(ge):
             # 読めなかった理由は欄の下の面に残す（トーストは消えて見落とし、次の画面に重なる。次の読取で消す）
             if self.scene == "work":
-                self.scan_err, self.betsu = ge.to_dict(), None
+                # 作業画面で読んだ別の現品票：今のロットのことに見えないよう、読んだ番号を頭に付ける（DESIGN_NOTES 264）
+                self.scan_err, self.betsu = await self.yonda_err(no, ge), None
             else:
                 self.list_err = ge.to_dict()
             self.ctx.log("lot-ng", ge.code, no)
@@ -541,11 +597,42 @@ class Jisseki:
         self.ctx.log("lot", {"no": no, "joutai": y["joutai"], "step": y["koutei"]["step_no"],
                              "errors": [e["code"] for e in y["errors"]]})
 
+    async def yonda_err(self, no: str, ge) -> dict:
+        """作業画面で読んだ別の現品票を開けなかった理由：頭に「読んだ現品票 {no}：」を付ける。材料（RAW）のロットなら
+        部材の文言にする（開始の前・部材の無い工程で材料を読んだ。DESIGN_NOTES 264）。"""
+        d = ge.to_dict()
+        lot = None
+        if ge.code != "LOT_NASHI":
+            try:
+                lot = await genpinhyo.lot_shousai(self.db, no)
+            except GyoumuError:
+                lot = None
+        if lot and lot.get("hinmoku_kbn") == "RAW":
+            y = self.y or {}
+            what = f"読んだ現品票 {no}（{lot.get('hinmoku_mei') or ''}）は部材です。"
+            if not y.get("buzai"):
+                return {"code": "BUZAI_HITSUYOU_NASHI", "level": "WARN",
+                        "message": "この工程では部材を使いません。" + what}
+            return {"code": "BUZAI_KAISHI_MAE", "level": "WARN",
+                    "message": f"部材は開始の後に読みます。{what}「{self.bn('kaishi')}」を押してから読み直してください。"}
+        if no not in d["message"]:
+            d["message"] = f"読んだ現品票 {no}：{d['message']}"
+        return d
+
     async def reload(self):
         y = await self.guarded(lambda: kj.lot_yomikomi(self.db, self.no, self.u["kyoten_cd"],
                                                          sagyousha_cd=self.u.get("sagyousha_cd")))
         if y:
             self.y = y
+
+    def ukeru(self, text: str, kind: str = "ok", sub: str | None = None):
+        """操作を受け付けた一言（案内が切でも出す）。前の読取の面（別のロット・誤り）は消す（古い面が残って一言が
+        隠れないように。DESIGN_NOTES 265）。"""
+        self.last = {"kind": kind, "text": text}
+        if sub:
+            self.last["sub"] = sub
+        self.betsu = self.scan_err = None
+        self.ng_hinmoku = None
 
     def jid(self) -> int | None:
         j = (self.y or {}).get("jisseki")
@@ -572,11 +659,11 @@ class Jisseki:
             return "着手できません", "error"
         if st == "KAISHI_MACHI":
             return "開始待ち", "neutral"
+        if y["errors"]:   # 作業中に保留などになった（DESIGN_NOTES 160）。加わっていない人が見ても止まっている方を出す
+            return ("作業中（止まっています）" if st == "SAGYOU_CHUU" else "中断中（止まっています）"), "error"
         if self.mi_sanka():
             name = (y["jisseki"]["sagyousha"] or [{}])[0].get("sagyousha_mei") or ""
             return (f"{name}さんが作業中" if st == "SAGYOU_CHUU" else f"{name}さんが中断中"), "warn"
-        if y["errors"]:   # 作業中に保留などになった（DESIGN_NOTES 160）
-            return ("作業中（止まっています）" if st == "SAGYOU_CHUU" else "中断中（止まっています）"), "error"
         return ("作業中", "ok") if st == "SAGYOU_CHUU" else ("中断中", "warn")
 
     def kaishi_riyuu(self) -> str | None:
@@ -689,7 +776,7 @@ class Jisseki:
                          content=ft.Column(qty, spacing=6)),
         ], spacing=12, scroll=ft.ScrollMode.AUTO), width=LEFT_W, padding=ft.Padding.all(16), border=T.border_right(), bgcolor=T.PANEL_BG)
 
-    def keika_ctrl(self, j: dict, size: float, plain: bool = False) -> ft.Text:
+    def keika_ctrl(self, j: dict, size: float, plain: bool = True) -> ft.Text:
         """作業時間の文字。作業中（区間が開いている）なら ticker が1分ごとに進める（読込時の値＋読込からの経過）。"""
         self.keika_base = (j["keika_fun"], time.monotonic(), j["joutai_kbn"] == "STARTED"
                            and any(k.get("shuuryou_nichiji") is None for k in j.get("kukan") or []))
@@ -730,6 +817,8 @@ class Jisseki:
         """次にすること（今の状態から1つだけ）。着手できないときは赤の面が出るので None。ボタンの名前は bn()。"""
         y = self.y
         st = y["joutai"]
+        if st in ACTIVE and y["errors"] and self.mi_sanka():
+            return "解除を待つか、作業に加わってから「その他」で着手を取り消します"
         if self.mi_sanka():
             return "一緒に作業するなら「作業に加わる」を押します"
         if st == "KAISHI_MACHI":
@@ -811,8 +900,7 @@ class Jisseki:
         st = y["joutai"]
         center: list[ft.Control] = []
         if st == "CHAKUSHU_FUKA":
-            center.append(C.ScanField(self.ctx, "現品票をスキャン", self.on_scan_work, candidates=self.kouho_work,
-                                      key="scan_work").control)
+            center.append(self.scan_field("scan_work", "現品票をスキャン", self.on_scan_work, self.kouho_work).control)
             errs = y["errors"][:1]   # 重要度の順（services.errors.JUUYOUDO）に並んでいる。見せるのは最も重要な1つ
             hk = y.get("hikitsugi")
             if hk and errs and errs[0]["code"] == "KOUTEI_SUBETE_KANRYOU":
@@ -831,7 +919,7 @@ class Jisseki:
             if self.scan_err:
                 center.append(C.error_to_panel(self.scan_err))
         else:
-            scan = C.ScanField(self.ctx, self.scan_hint(), self.on_scan_work, candidates=self.kouho_work, key="scan_work")
+            scan = self.scan_field("scan_work", self.scan_hint(), self.on_scan_work, self.kouho_work)
             center.append(scan.control)
             tsugi = self.tsugi()
             if tsugi:
@@ -845,14 +933,14 @@ class Jisseki:
             if self.betsu:
                 center.append(self.betsu_panel())
             elif self.scan_err:
-                center.append(C.error_to_panel(self.scan_err, actions=self.scan_err_actions()))
+                # SmartCraft風は左のカードが狭いので、詰めた面にして部材の行を押し出さない（DESIGN_NOTES 268）
+                center.append(C.error_to_panel(self.scan_err, actions=self.scan_err_actions(),
+                                               compact=C.is_smartcraft()))
             elif self.last:
                 center.append(C.status_line(self.last["text"], self.last.get("kind", "ok"), sub=self.last.get("sub")))
             if st == "KAISHI_MACHI" and y["souchi_hitsuyou"] and not self.souchi:
                 kt = "、".join(f"{t['souchi_katashiki_cd']} {t['souchi_katashiki_mei']}" for t in y["souchi_katashiki"])
                 center.append(C.txt(f"装置の型式：{kt}", T.FS_SUB, color=T.SUB))
-            if st == "CHUUDAN" and not self.last:
-                center.append(C.status_line("中断中（作業時間に数えません）", "warn"))
             if y.get("kansan_error"):
                 center.append(C.error_to_panel(y["kansan_error"]))
             center.append(ft.Column(self.buzai_rows(y), spacing=0, scroll=ft.ScrollMode.AUTO, expand=True))
@@ -863,10 +951,12 @@ class Jisseki:
         b = self.betsu
         lot = b["lot"]
         where = f"　{lot['step_no']} {lot['koutei_mei']}" if lot.get("step_no") else ""
+        sc = C.is_smartcraft()   # SmartCraft風は詰めた面（ボタンを文の右に縦に並べる。DESIGN_NOTES 268）
+        w = 170 if sc else 190
         return C.message_panel(f"{b['no']}　{lot['hinmoku_mei']}（{_hin(lot)}）{where}", "WARN",
-                               title="今の作業のロットではありません", actions=[
-                                   C.outline_button("今の作業を続ける", self.betsu_cancel, width=190, key="btn_betsu_keep"),
-                                   C.outline_button("このロットを開く", lambda no=b["no"]: self.open_lot(no), width=190,
+                               title="今の作業のロットではありません", compact=sc, actions=[
+                                   C.outline_button("今の作業を続ける", self.betsu_cancel, width=w, key="btn_betsu_keep"),
+                                   C.outline_button("このロットを開く", lambda no=b["no"]: self.open_lot(no), width=w,
                                                     key="btn_betsu_open")])
 
     def scan_err_actions(self) -> list[ft.Control]:
@@ -874,7 +964,8 @@ class Jisseki:
         no = (self.scan_err or {}).get("open_no")
         if not no:
             return []
-        return [C.outline_button("このロットを開く", lambda: self.open_lot(no), width=190, key="btn_betsu_open")]
+        return [C.outline_button("このロットを開く", lambda: self.open_lot(no), width=170 if C.is_smartcraft() else 190,
+                                 key="btn_betsu_open")]
 
     def betsu_cancel(self):
         self.betsu = None
@@ -895,10 +986,10 @@ class Jisseki:
             return ("保留中" if code == "HORYUU_CHUU" else "着手できません"), "stop"
         if st == "KAISHI_MACHI":
             return "未開始", "info"
+        if y["errors"]:   # 作業中に保留・不合格になった（DESIGN_NOTES 160）。加わっていない人にも止まっている方を出す
+            return ("保留中" if code == "HORYUU_CHUU" else self.joutai_fuda()[0]), "stop"
         if self.mi_sanka():
             return self.joutai_fuda()[0], ("run" if st == "SAGYOU_CHUU" else "pause")
-        if y["errors"]:   # 作業中に保留・不合格になった（DESIGN_NOTES 160）
-            return ("保留中" if code == "HORYUU_CHUU" else self.joutai_fuda()[0]), "stop"
         if st == "CHUUDAN":
             r = self.chuudan_riyuu()
             return (f"中断中（{r}）" if r else "中断中"), "pause"
@@ -927,11 +1018,13 @@ class Jisseki:
             return 0
         return max(0, int((utcnow() - t).total_seconds() // 60))
 
-    def sc_main(self) -> ft.Control:
+    def sc_main(self) -> ft.Control | None:
         """斜めの大ボタン（作業カードのすぐ下）：未開始「開始する」→ 作業中「終了する」（完了入力へ）→ 中断中「再開する」。
         上部バーの右上の記号（使い方など）と取り違えないよう、要点の帯の右端には置かない。"""
         y = self.y
         st = y["joutai"]
+        if st == "CHAKUSHU_FUKA":   # 灰色の「開始する／着手できません」を残さない（DESIGN_NOTES 266）
+            return None
         if self.mi_sanka():   # 他の人が作業中：加わるまでは「作業に加わる」（標準と同じ判定・key。DESIGN_NOTES 231）
             return C.slant_button("作業に加わる", self.join, kind="start", key="btn_join", **SC_MAIN_SIZE)
         if st == "SAGYOU_CHUU":
@@ -1021,7 +1114,8 @@ class Jisseki:
         if len(taishou) > 1:
             body.append(C.txt("一緒に加工", T.FS_SMALL, color=T.SUB))
             body += [C.txt(f"{t['genpinhyo_no']}　{C.fmt_qty(t['suuryou'])}", T.FS_SUB) for t in taishou]
-        return C.state_card("作業", body, tone=tone, state=name, key="sc_work_card")
+        # 状態はカードの大きな文字で出す（帯の右に同じ言葉を重ねない。DESIGN_NOTES 260）
+        return C.state_card("作業", body, tone=tone, key="sc_work_card")
 
     def sc_shiji_rows(self) -> list[ft.Control]:
         """作業カードの製造指示の1行（作業時間の下）：番号と「急ぎ」・「在庫切れ」の小札、右に納期（過ぎていれば橙）。
@@ -1113,7 +1207,11 @@ class Jisseki:
         下に離して保留（作業者が戻せない操作。壊す操作の見た目）。押せないボタンはボタンの下に理由を出す。"""
         y = self.y
         st = y["joutai"]
-        if self.mi_sanka():   # 他の人が作業中：加わるまでは「作業に加わる」だけを主ボタンにする（DESIGN_NOTES 231）
+        if st == "CHAKUSHU_FUKA":
+            # 着手できない・工程完了のロットでは灰色の「開始」を残さない（次に押すものと取り違える）。中断・不良も出さない。
+            # すること（作業リストに戻る・次の製品を選ぶ）は中央に出す（DESIGN_NOTES 266）
+            main = None
+        elif self.mi_sanka():   # 他の人が作業中：加わるまでは「作業に加わる」だけを主ボタンにする（DESIGN_NOTES 231）
             main = C.primary_button("作業に加わる", self.join, key="btn_join")
         elif st == "SAGYOU_CHUU":
             why = self.kanryou_riyuu()
@@ -1125,11 +1223,12 @@ class Jisseki:
             main = C.primary_button("開始", self.kaishi, disabled=bool(why), sub=why, key="btn_main")
         w_ch, w_fr = self.sousa_riyuu("chuudan"), self.sousa_riyuu("furyou")
         horyuu = bool(y["lot"]["horyuu_flg"])
-        btns = [
+        btns = [] if main is None else [
             main,
             C.outline_button("中断", self.chuudan, disabled=st != "SAGYOU_CHUU" or bool(w_ch), sub=w_ch,
                              key="btn_chuudan"),
-            C.outline_button("不良", self.furyou, disabled=st not in ACTIVE or bool(w_fr), sub=w_fr, key="btn_furyou"),
+            C.outline_button("不良", self.furyou, disabled=st not in ACTIVE or bool(w_fr), sub=w_fr, key="btn_furyou")]
+        btns += [
             C.outline_button("作業標準", self.sagyou_hyoujun, key="btn_hyoujun"),
             C.outline_button("その他", self.sonota, key="btn_sonota"),
             ft.Container(expand=True),
@@ -1160,14 +1259,23 @@ class Jisseki:
 
                 h = await self.guarded(lambda: kj.scan_hantei(self.db, self.jid(), vu), on_error=on_err)
                 kind = h["kind"] if h else None
-                if kind in ("BUZAI", "TAISHOU") and self.mi_sanka() and (y["buzai"] or y.get("taishou_tsuika_dekiru")):
+                # 種類ごとに、この作業で受け付けるかを分ける（部材の無い工程で読んだ材料を、一緒に加工できる工程だからと
+                # 「作業に加わっていません」にしない）
+                taishou_ok = kind == "TAISHOU" and bool(y.get("taishou_tsuika_dekiru"))
+                buzai_ok = kind == "BUZAI" and bool(y["buzai"])
+                if (taishou_ok or buzai_ok) and self.mi_sanka():
                     self.scan_err = dict(self.MI_SANKA_ERR)
-                elif kind == "TAISHOU" and y.get("taishou_tsuika_dekiru"):
+                elif taishou_ok:
                     await self.try_taishou(vu)
                     return
-                elif kind == "BUZAI" and y["buzai"]:
+                elif buzai_ok:
                     await self.scan_buzai(vu)
                     return
+                elif kind == "BUZAI":   # 部材の無い工程で材料（部材）を読んだ：開けないロットなので開くボタンは出さない
+                    self.scan_err = {"code": "BUZAI_HITSUYOU_NASHI", "level": "WARN",
+                                     "message": f"この工程では部材を使いません。読んだ現品票 {vu}"
+                                                f"（{h['lot'].get('hinmoku_mei') or ''}）は部材です。"}
+                    self.ctx.log("buzai-fuyou", vu)
                 elif h and self.mi_sanka():   # 加わっていない人の作業を見ているだけなら、そのロットをすぐ開く
                     await self.open_lot(vu)
                     return
@@ -1223,10 +1331,11 @@ class Jisseki:
             async def on_err(ge):
                 self.scan_err = ge.to_dict()
 
-            t = await self.guarded(lambda: kj.taishou_tsuika(self.db, self.u["user_cd"], self.jid(), no), on_error=on_err)
+            t = await self.guarded(lambda: kj.taishou_tsuika(self.db, self.u["user_cd"], self.jid(), no,
+                                                             sagyousha_cd=self.u.get("sagyousha_cd")), on_error=on_err)
             if t:
-                self.last = {"kind": "ok", "text": f"{no} を一緒に加工します",
-                             "sub": f"対象 {len(t['taishou'])} ロット　投入 {C.fmt_qty(t['tounyuu'])} {lot['tani']}"}
+                self.ukeru(f"{no} を一緒に加工します",
+                           sub=f"対象 {len(t['taishou'])} ロット　投入 {C.fmt_qty(t['tounyuu'])} {lot['tani']}")
                 await self.reload()
                 self.ctx.log("taishou", {"no": no, "taishou": [x["genpinhyo_no"] for x in t["taishou"]]})
             self.draw()
@@ -1251,7 +1360,7 @@ class Jisseki:
                                                         y["koutei"]["koutei_group_step_id"]), on_error=on_err)
         if r:
             self.souchi = r
-            self.last = {"kind": "ok", "text": f"装置 {r['souchi_cd']}", "sub": r["souchi_mei"]}
+            self.ukeru(f"装置 {r['souchi_cd']}", sub=r["souchi_mei"])
         self.draw()
         if r:
             self.ctx.log("souchi", r["souchi_cd"])
@@ -1267,7 +1376,7 @@ class Jisseki:
                                                      sagyousha_cd=self.u.get("sagyousha_cd")), on_error=on_err)
         if r:
             b = r["buzai"]
-            self.last = {"kind": "ok", "text": f"{b['hinmoku_mei']} {_hin(b)}", "sub": no}
+            self.ukeru(f"{b['hinmoku_mei']} {_hin(b)}", sub=no)
             await self.reload()
         self.draw()
         if r:
@@ -1293,7 +1402,7 @@ class Jisseki:
             on_error=on_err)
         if r:
             self.souchi = None
-            self.last = {"kind": "ok", "text": f"開始しました（{r.get('chakushu_jikoku') or ''}）".replace("（）", "")}
+            self.ukeru(f"開始しました（{r.get('chakushu_jikoku') or ''}）".replace("（）", ""))
             added = []
             for cd, name in list(self.mae_sagyousha.items()):   # 開始の前に読んだ作業者を加える
                 if await self.guarded(lambda cd=cd: kj.sagyousha_tsuika(self.db, self.u["user_cd"],
@@ -1317,8 +1426,7 @@ class Jisseki:
         r = await self.guarded(lambda: kj.sagyousha_tsuika(self.db, self.u["user_cd"], jid, cd), on_error=on_err)
         if r:
             name = next((w["sagyousha_mei"] for w in r["sagyousha"] if w["sagyousha_cd"] == cd), cd)
-            self.last = {"kind": "ok", "text": "作業に加わりました" if join else f"作業者 {name} を追加しました"}
-            self.scan_err = None
+            self.ukeru("作業に加わりました" if join else f"作業者 {name} を追加しました")
             await self.reload()
         self.draw()
         if r:
@@ -1332,8 +1440,8 @@ class Jisseki:
                                                       sagyousha_cd=self.u.get("sagyousha_cd")))
             if r:
                 teishi = r.get("souchi_teishi")   # 装置異常なら装置も停止にした（DESIGN_NOTES 179）
-                self.last = {"kind": "warn", "text": f"中断しました（{label('CHUUDAN_RIYUU_CD', code)}）"
-                             + (f"　装置 {'、'.join(teishi)} を停止にしました" if teishi else "")}
+                self.ukeru(f"中断しました（{label('CHUUDAN_RIYUU_CD', code)}）"
+                           + (f"　装置 {'、'.join(teishi)} を停止にしました" if teishi else ""), "warn")
                 await self.reload()
                 self.draw()
                 self.ctx.log("chuudan", code)
@@ -1345,7 +1453,7 @@ class Jisseki:
                                                  sagyousha_cd=self.u.get("sagyousha_cd")))
         if r:
             fukki = r.get("souchi_fukki")
-            self.last = {"kind": "ok", "text": "再開しました" + (f"　装置 {'、'.join(fukki)} を稼働に戻しました" if fukki else "")}
+            self.ukeru("再開しました" + (f"　装置 {'、'.join(fukki)} を稼働に戻しました" if fukki else ""))
             await self.reload()
             self.draw()
             self.ctx.log("saikai")
@@ -1362,7 +1470,7 @@ class Jisseki:
                     self.ctx.notify(f"現品票 {self.no} を保留にしました" + kaijo, "warn")
                     self.ctx.log("jidou-kaijo", {"no": self.no, "kaijo": len(r["jidou_kaijo"])})
                 await self.reload()
-                self.last = {"kind": "warn", "text": f"保留にしました（{label('HORYUU_RIYUU_KBN', code)}）"}
+                self.ukeru(f"保留にしました（{label('HORYUU_RIYUU_KBN', code)}）", "warn")
                 self.draw()
                 self.ctx.log("horyuu", code)
 
@@ -1430,7 +1538,7 @@ class Jisseki:
             r = await self.guarded(lambda: kj.furyou_touroku(self.db, self.u["user_cd"], self.jid(), counts,
                                                              sagyousha_cd=self.u.get("sagyousha_cd")))
             if r:
-                self.last = {"kind": "ok", "text": f"不良を登録しました（合計 {C.fmt_qty(r['goukei'])}）"}
+                self.ukeru(f"不良を登録しました（合計 {C.fmt_qty(r['goukei'])}）")
                 await self.reload()
                 self.draw()
                 self.ctx.log("furyou", {k: str(v) for k, v in r["furyou"].items()})
@@ -1497,7 +1605,9 @@ class Jisseki:
                  "次の製品を選んで、まだ着手していないときだけ"),
             item("idou", "移動を登録", None if not idou_ng else
                  ("作業中は移動できません" if active else f"{label('BUTSURI_JOUTAI_KBN', butsuri)}のロットです")),
-            item("cancel", "着手を取り消す", None if active else "作業中・中断中のときだけ", danger=True),
+            # 加わっていない人は取り消せない（他の人の作業と部材の照合が消える。加われば取り消せる。DESIGN_NOTES 257）
+            item("cancel", "着手を取り消す", ("作業に加わると押せます" if self.mi_sanka() else None) if active
+                 else "作業中・中断中のときだけ", danger=True),
         ]
         C.choice_dialog(self.ctx, "その他", items, self.on_sonota)
 
@@ -1528,8 +1638,13 @@ class Jisseki:
             else:
                 self.to_idou(self.no, saki if saki != self.y["lot"].get("shozai_kyoten_cd") else None)
         elif v == "cancel":
-            C.confirm_dialog(self.ctx, "着手を取り消す", f"現品票 {self.no} の着手を取り消します。照合済みの部材と不良の数も無効になります。",
-                             self.torikeshi, ok_text="取り消す", danger=True)
+            me = self.u.get("sagyousha_cd")
+            hoka = [w["sagyousha_mei"] for w in (self.y.get("jisseki") or {}).get("sagyousha", [])
+                    if w["sagyousha_cd"] != me]
+            msg = f"現品票 {self.no} の着手を取り消します。照合済みの部材と不良の数も無効になります。"
+            if hoka:   # 一緒に作業している人の作業も消える（DESIGN_NOTES 257）
+                msg += f"{'さん、'.join(hoka)}さんの作業も取り消されます。"
+            C.confirm_dialog(self.ctx, "着手を取り消す", msg, self.torikeshi, ok_text="取り消す", danger=True)
 
     def to_idou(self, no: str, saki: str | None, kubun: str | None = None):
         """移動・出荷・受入の新規（出発を登録）を、このロットを積み、行き先を選んだ状態で開く。"""
@@ -1701,9 +1816,14 @@ class Jisseki:
         self.draw()
 
     async def torikeshi(self):
-        r = await self.guarded(lambda: kj.chakushu_torikeshi(self.db, self.u["user_cd"], self.jid()))
+        async def on_err(ge):
+            self.scan_err, self.betsu = ge.to_dict(), None
+            self.draw()
+
+        r = await self.guarded(lambda: kj.chakushu_torikeshi(self.db, self.u["user_cd"], self.jid(),
+                                                             sagyousha_cd=self.u.get("sagyousha_cd")), on_error=on_err)
         if r:
-            self.last = {"kind": "ok", "text": "着手を取り消しました"}
+            self.ukeru("着手を取り消しました")
             await self.reload()
             self.draw()
             self.ctx.log("torikeshi", self.no)
@@ -1998,8 +2118,7 @@ class Jisseki:
         r, y = self.res, self.res_y
         n = r.get("label_maisuu") or 0
         center: list[ft.Control] = [
-            C.ScanField(self.ctx, "次の現品票をスキャン", self.on_scan_list, candidates=self.kouho_lots,
-                        key="scan_result").control,
+            self.scan_field("scan_result", "次の現品票をスキャン", self.on_scan_list, self.kouho_lots).control,
         ]
         if self.list_err:
             center.append(C.error_to_panel(self.list_err))
@@ -2044,7 +2163,7 @@ class Jisseki:
                     line = [ft.Container(saki("次の工程", f"{cur['step_no']} {cur['koutei_mei']}"), expand=True)]
                     if not cur.get("idou_hitsuyou"):
                         line.append(C.button("続けて着手", lambda no=x["genpinhyo_no"]: self.open_lot(no), width=150,
-                                             height=44, icon=ft.Icons.PLAY_ARROW_ROUNDED,
+                                             height=T.BTN_H, icon=ft.Icons.PLAY_ARROW_ROUNDED,
                                              key=f"tsuzuki_{x['genpinhyo_no'][-4:]}"))
                     body.append(ft.Row(line, vertical_alignment=ft.CrossAxisAlignment.CENTER))
             elif kouho and len(kouho) > 1:
@@ -2058,7 +2177,7 @@ class Jisseki:
                 line: list[ft.Control] = [ft.Container(saki("次の工程", f"{cur['step_no']} {cur['koutei_mei']}"), expand=True)]
                 if not cur.get("idou_hitsuyou") and cur.get("step_shubetsu_kbn") != "INTERCO":
                     # 同じ拠点で続けて着手できる（スキャンし直さなくてよい）
-                    line.append(C.button("続けて着手", lambda no=x["genpinhyo_no"]: self.open_lot(no), width=150, height=44,
+                    line.append(C.button("続けて着手", lambda no=x["genpinhyo_no"]: self.open_lot(no), width=150, height=T.BTN_H,
                                          icon=ft.Icons.PLAY_ARROW_ROUNDED, key=f"tsuzuki_{x['genpinhyo_no'][-4:]}"))
                 body.append(ft.Row(line, vertical_alignment=ft.CrossAxisAlignment.CENTER))
             elif ik.get("tomeoki"):
@@ -2069,7 +2188,7 @@ class Jisseki:
                 body.append(ft.Row([
                     ft.Container(C.status_line(f"{cur['jisshi_kyoten_mei']}へ移動", "warn", size=T.FS_SUB + 1), expand=True),
                     C.button("移動を登録", lambda no=x["genpinhyo_no"], k=cur["jisshi_kyoten_cd"]: self.to_idou(no, k),
-                             width=150, height=44, key=f"idou_{x['genpinhyo_no'][-4:]}"),
+                             width=150, height=T.BTN_H, key=f"idou_{x['genpinhyo_no'][-4:]}"),
                 ], vertical_alignment=ft.CrossAxisAlignment.CENTER))
             rows.append(ft.Container(ft.Column(body, spacing=6), border=T.border_bottom(),
                                      padding=ft.Padding.symmetric(vertical=10), key=f"res_{x['genpinhyo_no'][-4:]}"))
@@ -2160,12 +2279,28 @@ class Jisseki:
             self.draw()
 
     async def reprint(self):
+        """新しいラベルを印刷し直す。印刷できた枚数だけを数え、できなかったものは欄の下の赤い面に出す（DESIGN_NOTES 267）。"""
         nos = [x["genpinhyo_no"] for x in self.res["lots"] if x.get("shinki")]
+        ok, ng = [], []
         for no in nos:
-            await self.guarded(lambda no=no: genpinhyo.saihakkou(self.db, self.u["user_cd"], no, self.u["kyoten_cd"]))
-        self.ctx.notify(f"ラベルを{len(nos)}枚印刷しました")
-        self.ctx.log("reprint", nos)
-        C.refocus_scan()   # 押したボタンにフォーカスを残さない（次の読取の Enter で再印刷がもう一度走らないように）
+            try:
+                await genpinhyo.saihakkou(self.db, self.u["user_cd"], no, self.u["kyoten_cd"])
+                ok.append(no)
+            except GyoumuError as ge:
+                ng.append((no, ge.message))
+            except Exception as ex:  # noqa: BLE001
+                self.ctx.log("error", f"saihakkou {no}: {type(ex).__name__}: {ex}")
+                ng.append((no, f"{type(ex).__name__}: {ex}"))
+        if ng:
+            self.list_err = {"code": "SAIHAKKOU_NG", "level": "ERROR",
+                             "message": f"ラベルを印刷できませんでした（{len(ng)}枚）。"
+                                        + "　".join(f"{no}：{m}" for no, m in ng)}
+        else:
+            self.list_err = None
+        if ok:
+            self.ctx.notify(f"ラベルを{len(ok)}枚印刷しました")
+        self.draw()
+        self.ctx.log("reprint", {"ok": ok, "ng": [no for no, _m in ng]})
 
 
 async def build(ctx, params: dict) -> ft.Control:

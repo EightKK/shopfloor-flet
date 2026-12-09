@@ -87,7 +87,7 @@ def _flow(ctx, counts: dict) -> ft.Control:
 
 
 def _link(text: str, on_click) -> ft.Control:
-    return C.button(text, on_click, kind="text", height=36, size=T.FS_SUB)
+    return C.button(text, on_click, kind="text", height=44, size=T.FS_SUB)   # 指で押せる高さ（44 以上）
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +179,7 @@ def _launchpad(ctx, dekiru: list, chuu: list, chouka: list, yusou, alert_n, coun
         _panel("滞留のロット（標準LT超過）", len(chouka), chouka_rows or [C.empty_state("ありません")],
                action=_link("すべて表示", go("/zaiko", view=4)) if chouka else None, key="home_chouka"),
         _panel("作業中", len(chuu), chuu_rows or [C.empty_state("ありません")],
-               action=_link("すべて表示", go("/koutei-jisseki")), key="home_chuu"),
+               action=_link("すべて表示", go("/koutei-jisseki", tab=1)), key="home_chuu"),
     ], spacing=16, vertical_alignment=ft.CrossAxisAlignment.START)
 
     mods = [m for m in ctx.screens if getattr(m, "GROUP", None) and ctx.can_open(m)]
@@ -316,7 +316,7 @@ def _sc_home(ctx, dekiru: list, chuu: list, chouka: list, yusou, alert_n, counts
     cards = [_sc_lot_card(ctx, r) for r in lots[:SC_LOT_MAX]]
     more = len(lots) - len(cards)
     lot_head = C.section_title("作業中・滞留のロット", trailing=C.button(
-        "作業リスト" + (f"（ほか {more} 件）" if more > 0 else ""), go("/koutei-jisseki"), kind="text", height=36,
+        "作業リスト" + (f"（ほか {more} 件）" if more > 0 else ""), go("/koutei-jisseki"), kind="text", height=44,
         size=T.FS_SUB))
 
     return ft.Column([
@@ -417,7 +417,7 @@ async def build(ctx, params: dict) -> ft.Control:
                action=_link("在庫照会", lambda: ctx.navigate("/zaiko", view=4)) if chouka else None,
                key="home_chouka"),
         _panel("作業中", len(chuu), chuu_rows or [C.empty_state("ありません")],
-               action=_link("作業リスト", lambda: ctx.navigate("/koutei-jisseki")), key="home_chuu"),
+               action=_link("作業リスト", lambda: ctx.navigate("/koutei-jisseki", tab=1)), key="home_chuu"),
     ], spacing=14, vertical_alignment=ft.CrossAxisAlignment.START)
 
     mods = [m for m in ctx.screens if getattr(m, "GROUP", None) and ctx.can_open(m)]

@@ -257,7 +257,7 @@ async def test_smartcraft_sagyou_gamen(db):
         await s.open_lot(no)
         texts = _texts(s.root)
         assert "現品票" in texts and no in texts and "作業" in texts
-        band, _, main = s.root.content.controls
+        band, _, main = s.root.content.content.controls   # 場面ごとのキーを付けた入れ物の中（DESIGN_NOTES 259）
         right = main.content.controls[1].content.controls      # 右の列：作業カード → 斜めの大ボタン → 操作
         assert right[1].key == "btn_main" and "btn_main" not in str([c.key for c in band.content.controls])
         y = s.y

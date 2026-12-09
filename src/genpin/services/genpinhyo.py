@@ -134,10 +134,12 @@ async def hakkou_rireki(db: Database, genpinhyo_no: str) -> list[dict]:
 
 
 async def lot_shousai(db: Database, genpinhyo_no: str) -> dict:
-    """ロット（現品票）の要約を返す（画面の「ロット詳細」の見出し用）。戻り値: lot_summary＋BOP・現在ステップ"""
+    """ロット（現品票）の要約を返す（画面の「ロット詳細」の見出し用）。戻り値: lot_summary＋品目区分（hinmoku_kbn）・BOP・
+    現在ステップ"""
     lot = await get_lot(db, genpinhyo_no)
     res = lot_summary(lot)
     res.update({"seihin_bop_id": lot["seihin_bop_id"], "gaibu_shiji_no": lot["gaibu_shiji_no"],
+                "hinmoku_kbn": lot.get("hinmoku_kbn"),
                 "seizou_shiji_no": lot["seizou_shiji_no"],
                 "genzai_bop_shiyou_kasho_id": lot["genzai_bop_shiyou_kasho_id"],
                 "genzai_koutei_group_step_id": lot["genzai_koutei_group_step_id"],
