@@ -562,6 +562,9 @@ class Jisseki:
         return ft.Container(body, expand=True, padding=ft.Padding.only(left=24, right=24, top=16))
 
     async def on_scan_list(self, v: str):
+        if self.scene not in ("list", "result"):   # 読んだ後に場面が変わった（列に積まれていた読取。DESIGN_NOTES 269）
+            self.ctx.log("scan-skip", self.scene, v)
+            return
         self.list_err = None
         await self.open_lot(v.strip().upper())
 
@@ -613,6 +616,9 @@ class Jisseki:
             if not y.get("buzai"):
                 return {"code": "BUZAI_HITSUYOU_NASHI", "level": "WARN",
                         "message": "この工程では部材を使いません。" + what}
+            if y.get("joutai") != "KAISHI_MACHI":   # 着手できないロット：「開始を押してから」とは言わない（DESIGN_NOTES 274）
+                return {"code": "BUZAI_KAISHI_FUKA", "level": "WARN",
+                        "message": f"{what}このロットは開始できないので、部材を読めません。"}
             return {"code": "BUZAI_KAISHI_MAE", "level": "WARN",
                     "message": f"部材は開始の後に読みます。{what}「{self.bn('kaishi')}」を押してから読み直してください。"}
         if no not in d["message"]:
@@ -1243,6 +1249,9 @@ class Jisseki:
                     "message": "この作業に加わっていません。「作業に加わる」を押してから読んでください。"}
 
     async def on_scan_work(self, v: str):
+        if self.scene != "work":   # 読んだ後に場面が変わった（完了入力など。見えない場面で記録しない。DESIGN_NOTES 269）
+            self.ctx.log("scan-skip", self.scene, v)
+            return
         v = v.strip()
         vu = v.upper()
         y = self.y

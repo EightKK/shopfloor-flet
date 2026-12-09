@@ -201,12 +201,14 @@ def _guarded(handler: Handler) -> Callable[[Any], Awaitable[None]]:
         if state["busy"]:
             return
         state["busy"] = True
-        # 押したボタンにフォーカスを残さない：処理（DB）の前にスキャン欄へ戻す。押した直後の読取を落とさず、ボタンが
-        # 開いたダイアログを閉じたときは Flutter が前のフォーカス（スキャン欄）に戻す（Esc で閉じた直後の読取も入る）。
-        # ダイアログが開いているとき・画面にスキャン欄が無いときは何もしない（DESIGN_NOTES 259）
-        await focus_scan_now()
-        _scan_state["hold"] += 1   # この処理中に読んだ値は、処理が終わってから処理する（列に積む）
+        # この処理中に読んだ値は、処理が終わってから処理する（列に積む）。フォーカスを戻す往復（下の focus_scan_now）の
+        # 間に届いた読取もボタンの処理の後にする（押した順と処理の順を逆にしない。DESIGN_NOTES 269）
+        _scan_state["hold"] += 1
         try:
+            # 押したボタンにフォーカスを残さない：処理（DB）の前にスキャン欄へ戻す。押した直後の読取を落とさず、ボタンが
+            # 開いたダイアログを閉じたときは Flutter が前のフォーカス（スキャン欄）に戻す（Esc で閉じた直後の読取も入る）。
+            # ダイアログが開いているとき・画面にスキャン欄が無いときは何もしない（DESIGN_NOTES 259）
+            await focus_scan_now()
             await call(handler)
         except Exception as ex:  # noqa: BLE001
             report_exception(ex, getattr(handler, "__qualname__", "handler"))
@@ -419,7 +421,8 @@ class ScanField:
       フォーカスを戻す（リーダーの読取が押したボタンに入り、末尾の Enter でそのボタンがもう一度押されるのを防ぐ）。
     - 描き直しても同じ欄を使い続けられる（reuse で文言とハンドラだけ替える。読取の途中で欄を作り直すと、それまでに
       入った文字が消える。DESIGN_NOTES 259）。
-    - 処理中に届いた読取は捨てずに順に処理する（列に積む。同じ画面の今のスキャン欄のハンドラで処理する）。
+    - 処理中に届いた読取は捨てずに順に処理する（列に積む。同じ画面の今のスキャン欄のハンドラで処理する）。読んだ欄が
+      画面から外れていて同じ画面の今の欄も無いとき・ダイアログが開いているときは捨てる（DESIGN_NOTES 269）。
     - 半角英数の入力にする（keyboard_type=URL：日本語入力に切り替わらない。読取の値を化けさせない）。
     """
 
@@ -432,6 +435,7 @@ class ScanField:
         self.hint = hint
         self.born = _monotonic()
         self._consumed = ""   # 欄に残っている読取済みの値（_submit・_clear_later）
+        self._consumed_at = 0.0   # その Enter の時刻（monotonic）
         self.field = ft.TextField(
             hint_text=_tr(hint), text_size=T.FS_BODY + 2, expand=True, autofocus=autofocus, key=key,
             prefix_icon=ft.Icons.QR_CODE_SCANNER, border_color=T.PRIMARY, focused_border_color=T.PRIMARY,
@@ -495,9 +499,14 @@ class ScanField:
         data = getattr(e, "data", None)
         raw = data if isinstance(data, str) else (self.field.value or "")
         # 前の読取の後に欄を空にする前に次の読取が入ったとき（Python から欄を空にする指示は Flutter に遅れて届く）は、
-        # 欄に前の値が残ったまま続けて入る。消していない前の値（_consumed）を頭から外して、今の読取だけを取り出す
-        part = raw[len(self._consumed):] if self._consumed and raw.startswith(self._consumed) else raw
-        self._consumed = raw
+        # 欄に前の値が残ったまま続けて入る。消していない前の値（_consumed）を頭から外して、今の読取だけを取り出す。
+        # 外すのは、欄の値が前の値で始まり、前の Enter から SCAN_JOIN_SEC 以内のときだけ（欄を消して手で打ち直した値・
+        # 時間がたってから足した値の頭を削らない。DESIGN_NOTES 269）
+        now = _monotonic()
+        join = (self._consumed and raw.startswith(self._consumed) and len(raw) > len(self._consumed)
+                and now - self._consumed_at <= self.SCAN_JOIN_SEC)
+        part = raw[len(self._consumed):] if join else raw
+        self._consumed, self._consumed_at = raw, now
         # 全角で入った英数字・記号（日本語入力のまま読んだとき）は半角にそろえる
         # 画面の文から写した値の改行しないハイフン（nobr_hyphen）も「-」に戻す
         v = unicodedata.normalize("NFKC", part.replace("\u2011", "-")).strip()
@@ -507,12 +516,19 @@ class ScanField:
         await _scan_drain()
 
     SCAN_CLEAR_SEC = 0.5   # 読取の後、欄が静かになってから空にするまでの秒数
+    SCAN_JOIN_SEC = 3.0    # 前の Enter からこの秒数以内の読取だけ、欄に残った前の値を頭から外す
 
     async def _clear_later(self):
         """読み終えた値を欄から消す。次の打鍵が届いていない（欄の値が読んだときのまま）ときだけ消す（打っている途中の
-        次の読取を消さない）。"""
+        次の読取を消さない）。欄の値が前の値で始まらなくなっていたら（利用者が消した・打ち直した）、前の値の覚えを捨てる。
+        Python が見る欄の値は Flutter からの通知の分だけ遅れるので、空にする指示とすれ違った次の読取の頭の数文字は
+        消えることがある（残る制約。DESIGN_NOTES 269）。"""
         await asyncio.sleep(self.SCAN_CLEAR_SEC)
-        if not self._consumed or (self.field.value or "") != self._consumed:
+        cur = self.field.value or ""
+        if self._consumed and not cur.startswith(self._consumed):
+            self._consumed = ""
+            return
+        if not self._consumed or cur != self._consumed:
             return
         self._consumed = ""
         self.field.value = ""
@@ -569,14 +585,14 @@ async def _scan_drain() -> None:
     try:
         while _scan_q and not _scan_state["hold"]:
             sf, val = _scan_q.pop(0)
-            # 前の読取で描き直した後は、同じ画面の今のスキャン欄のハンドラで処理する（作業リストで開いたロットの
-            # 作業画面で、続けて読んだ部材を処理するなど）。読んだ欄が画面から外れていれば、今の画面の欄で処理する
-            cur = _scan_ref() if _scan_ref else None
-            tgt = sf
-            if cur is not None and cur is not sf:
-                same = sf._owner() is not None and cur._owner() is sf._owner()
-                if same or (_APP_CTX is not None and not _scan_usable(_APP_CTX, sf) and _scan_usable(_APP_CTX, cur)):
-                    tgt = cur
+            tgt = _scan_target(sf)
+            if tgt is None:
+                # 読んだ欄がもう画面に無い・ダイアログが開いている（ボタンの処理で場面が変わった・別の画面へ移った）：
+                # 見えない場面のハンドラに渡さず捨てる（DESIGN_NOTES 269）
+                from .context import log
+
+                log("scan-drop", val, getattr(sf.field, "key", ""))
+                continue
             try:
                 await call(tgt.on_scan, val)
             except Exception as ex:  # noqa: BLE001
@@ -584,6 +600,18 @@ async def _scan_drain() -> None:
     finally:
         _scan_state["busy"] = False
     refocus_scan(delay=0, now=True)
+
+
+def _scan_target(sf) -> "ScanField | None":
+    """列から取り出した読取を渡す欄。前の読取で描き直した後は、同じ画面（ハンドラの持ち主が同じ）の今のスキャン欄で
+    処理する（作業リストで開いたロットの作業画面で、続けて読んだ部材を処理するなど）。それ以外は読んだ欄がいま画面に
+    載っていて使える（ダイアログが開いていない）ときだけその欄。どちらでもなければ None（捨てる。DESIGN_NOTES 269）。"""
+    cur = _scan_ref() if _scan_ref else None
+    if cur is not None and cur is not sf:
+        owner = sf._owner()
+        if owner is not None and cur._owner() is owner and _scan_usable(cur.ctx, cur):
+            return cur
+    return sf if _scan_usable(sf.ctx, sf) else None
 
 
 def _bump_focus(e=None) -> None:

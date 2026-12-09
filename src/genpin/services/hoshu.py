@@ -375,6 +375,9 @@ async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int 
         if c["required"] and merged.get(c["col"]) is None:
             raise GyoumuError("HOSHU_HISSU", koumoku=c["jp"])
     await _han_kenshou(db, table, vals, row)
+    if table in HAN_TABLES and (row is None or _han_taishou(table, merged)[1] != _han_taishou(table, row)[1]):
+        # 新規（取込を含む）と対象を変える変更でも、作成中の版は対象ごとに1つ（DESIGN_NOTES 272）
+        await _sakusei_chuu_nashi(db, table, merged, row[meta["pk"]] if row else None)
     await _genka_kenshou(db, table, meta, merged)
     await _step_kenshou(db, table, meta, merged)
     await _wariate_juufuku(db, table, merged, row)
@@ -597,7 +600,8 @@ async def hoshu_hozon(db: Database, user: str, table: str, values: dict, row_id:
     戻り値: hoshu_ichigyou と同じ形（保存後の行）。使用箇所の変更では 'tsukekae': {'utsushita': 移した行の数,
             'nokori': [{'step_no','koutei_mei','riyuu','kensuu'}]（移せずに残った行。DESIGN_NOTES 248・249）} も付く
     例外: HOSHU_HISSU、HOSHU_ATAI_FUSEI、HOSHU_JUUFUKU（一意キーの重複）、HOSHU_SANSHOU_NASHI、HOSHU_KASANARI（採番範囲の重なり）、
-          HOSHU_CHECK、HOSHU_HAN_KOTEI（承認済・廃止の版とその子）、BOP_TSUKEKAE_FUKA
+          HOSHU_CHECK、HOSHU_HAN_KOTEI（承認済・廃止の版とその子）、BOP_TSUKEKAE_FUKA、
+          HOSHU_HAN_SAKUSEI_CHUU_ARI（版を持つ表の新規で、同じ対象に作成中の版がある。DESIGN_NOTES 272）
     """
     out: dict = {}
     async with db.transaction():
@@ -652,6 +656,27 @@ async def hoshu_fukusei(db: Database, table: str, row_id: int) -> dict:
 # ---------------------------------------------------------------------------
 # 版
 # ---------------------------------------------------------------------------
+def _han_taishou(table: str, v: dict) -> tuple[str, list]:
+    """版の対象（製品BOP は品目、工程グループは法人＋コード、検査規格・作業標準は品目×工程）の条件と値。"""
+    if table == "M_SEIHIN_BOP":
+        return "hinmoku_id = $1", [v.get("hinmoku_id")]
+    if table == "M_KOUTEI_GROUP":
+        return "houjin_id = $1 AND koutei_group_cd = $2", [v.get("houjin_id"), v.get("koutei_group_cd")]
+    return "hinmoku_id = $1 AND koutei_id = $2", [v.get("hinmoku_id"), v.get("koutei_id")]
+
+
+async def _sakusei_chuu_nashi(db: Database, table: str, v: dict, jibun: int | None = None) -> None:
+    """同じ対象に作成中の版（jibun の行を除く）があれば HOSHU_HAN_SAKUSEI_CHUU_ARI（作成中の版は対象ごとに1つ。
+    han_shinki と、マスタ保守の新規・取込・対象を変える変更。DESIGN_NOTES 251・272）。"""
+    key_sql, key = _han_taishou(table, v)
+    if any(x is None for x in key):
+        return
+    d = await one(db, f"SELECT {pk_column(table)} AS id, han FROM {table} WHERE {key_sql} AND joutai_kbn = 'DRAFT' "
+                      f"AND sakujo_flg = 0 AND {pk_column(table)} <> {int(jibun or 0)} ORDER BY han DESC LIMIT 1", key)
+    if d:
+        raise GyoumuError("HOSHU_HAN_SAKUSEI_CHUU_ARI", taishou=_T[table]["jp"], han=d["han"], draft_id=d["id"])
+
+
 async def han_shinki(db: Database, user: str, table: str, row_id: int, *, tekiyou_kaishi_bi: str | None = None) -> dict:
     """新しい版を作る（今の版を子ごとコピーし、版＝同じ対象の最大＋1、状態＝作成中）。
 
@@ -671,16 +696,8 @@ async def han_shinki(db: Database, user: str, table: str, row_id: int, *, tekiyo
         src = await hoshu_ichigyou(db, table, row_id)
         cols = [c["col"] for c in hoshu_meta(table)["columns"]]
         base = {c: src[c] for c in cols}
-        if table == "M_SEIHIN_BOP":
-            key_sql, key = "hinmoku_id = $1", [src["hinmoku_id"]]
-        elif table == "M_KOUTEI_GROUP":
-            key_sql, key = "houjin_id = $1 AND koutei_group_cd = $2", [src["houjin_id"], src["koutei_group_cd"]]
-        else:
-            key_sql, key = "hinmoku_id = $1 AND koutei_id = $2", [src["hinmoku_id"], src["koutei_id"]]
-        d = await one(db, f"SELECT {pk_column(table)} AS id, han FROM {table} WHERE {key_sql} AND joutai_kbn = 'DRAFT' "
-                          f"AND sakujo_flg = 0 ORDER BY han DESC LIMIT 1", key)
-        if d:
-            raise GyoumuError("HOSHU_HAN_SAKUSEI_CHUU_ARI", taishou=_T[table]["jp"], han=d["han"], draft_id=d["id"])
+        key_sql, key = _han_taishou(table, src)
+        await _sakusei_chuu_nashi(db, table, src)
         m = await one(db, f"SELECT max(han) AS m FROM {table} WHERE {key_sql}", key)
         han = int(m["m"] or 0) + 1
         base["han"] = han

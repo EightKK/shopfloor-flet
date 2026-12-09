@@ -1,0 +1,352 @@
+"""スキャン欄（components.ScanField）の読取の扱い（DESIGN_NOTES 259・269・274）：偽のページ・ctx で直接呼ぶ。
+
+読み終えた前の値を次の値から外すこと、遅れて欄を空にすること、手で打ち直した値の頭を削らないこと、読取の列と hold
+（ボタンの処理が例外で終わっても列が流れる・押した順に処理する）、同じ画面の今の欄への振り替え、隠れた場面・画面から
+外れた欄の読取を捨てること、focus_scan_now のフォーカスの世代の判定、reuse を確かめる。工程実績入力では、ボタンの処理中に
+読んだ値が完了入力の場面へ届かないことを確かめる。実際のリーダー・フォーカスはブラウザ（tools/check_web.py）で確かめる。
+"""
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("flet")
+
+import flet as ft  # noqa: E402
+
+from test_ui_koutei_jisseki import _screen  # noqa: E402
+
+
+class E:
+    def __init__(self, d):
+        self.data = d
+
+
+@pytest.fixture(autouse=True)
+def _scan_state(monkeypatch):
+    """読取の列・今のスキャン欄・フォーカスの世代はモジュールの共有の状態なので、テストごとに空にする。"""
+    from genpin.ui import components as C
+    from genpin.ui import theme as T
+
+    C._scan_q.clear()
+    C._scan_state.update(busy=False, hold=0)
+    monkeypatch.setattr(C, "_scan_ref", None)
+    monkeypatch.setattr(C, "_APP_CTX", None)
+    yield
+    C._scan_q.clear()
+    C._scan_state.update(busy=False, hold=0)
+    T.apply("standard")
+
+
+def _ctx(**kw):
+    return SimpleNamespace(**({"demo_mode": False, "page": None, "shell": None} | kw))
+
+
+class Owner:
+    """画面の代わり：スキャン欄のハンドラの持ち主（同じ画面の欄の振り替えは持ち主で判定する）。"""
+
+    def __init__(self):
+        self.got = []
+
+    def a(self, v):
+        self.got.append(("a", v))
+
+    def b(self, v):
+        self.got.append(("b", v))
+
+
+async def test_mae_no_atai_wo_hazusu():
+    """前の読取が欄に残ったまま次の読取が続けて入っても、前の値を頭から外す（前 S9999・次 S99990）。"""
+    from genpin.ui import components as C
+
+    got = []
+    sf = C.ScanField(_ctx(), "x", got.append, key="t1")
+    await sf._submit(E("S9999"))
+    sf.field.value = "S9999S99"           # 空にする前に次の読取が届き始めた
+    await sf._submit(E("S9999S99990"))
+    assert got == ["S9999", "S99990"]
+    await sf._submit(E("ＪＰ１－０００１"))   # 全角は半角にそろえる（前の値で始まらないのでそのまま）
+    assert got[-1] == "JP1-0001"
+
+
+async def test_okurete_kesu(monkeypatch):
+    """読んだ値は SCAN_CLEAR_SEC の後、欄が読んだときのままなら消す。次の打鍵が届いていれば消さない。"""
+    from genpin.ui import components as C
+
+    monkeypatch.setattr(C.ScanField, "SCAN_CLEAR_SEC", 0.01)
+    got = []
+    sf = C.ScanField(_ctx(), "x", got.append, key="t2")
+    sf.field.value = "A1"
+    await sf._submit(E("A1"))
+    await asyncio.sleep(0.05)
+    assert sf.field.value == "" and sf._consumed == ""
+    sf.field.value = "B2"
+    await sf._submit(E("B2"))
+    sf.field.value = "B2C"                # 次の読取の途中
+    await asyncio.sleep(0.05)
+    assert sf.field.value == "B2C" and sf._consumed == "B2"   # 打っている途中は消さない・覚えは残す
+    assert got == ["A1", "B2"]
+
+
+async def test_te_nyuuryoku_no_atama_wo_kezuranai(monkeypatch):
+    """前の値の覚えは、欄の値が前の値で始まり、前の Enter から SCAN_JOIN_SEC 以内のときだけ使う（269）。"""
+    from genpin.ui import components as C
+
+    monkeypatch.setattr(C.ScanField, "SCAN_CLEAR_SEC", 0.01)
+    got = []
+    sf = C.ScanField(_ctx(), "x", got.append, key="t3")
+    await sf._submit(E("S9999"))
+    await sf._submit(E("S99990"))         # すぐに続いた（読取とみなす）：前の値を外す
+    assert got == ["S9999", "0"]
+    sf._consumed_at -= C.ScanField.SCAN_JOIN_SEC + 1   # 時間がたってから足して Enter：全部を読む
+    await sf._submit(E("S999901"))
+    assert got[-1] == "S999901"
+    await sf._submit(E("S1002"))          # 消して打ち直した（前の値で始まらない）
+    assert got[-1] == "S1002"
+    await sf._submit(E("S100"))           # 前の値より短い（頭を削らない）
+    assert got[-1] == "S100"
+    # 遅れて空にする処理：欄が前の値で始まらなくなっていたら、覚えを捨てる
+    sf.field.value = "X"
+    await asyncio.sleep(0.05)
+    assert sf._consumed == "" and sf.field.value == "X"
+
+
+async def test_hold_reigai_demo_nagareru():
+    """ボタンの処理中に読んだ値は列に積み、処理が例外で終わっても後で処理する。hold は 0 に戻る。"""
+    from genpin.ui import components as C
+
+    got = []
+    sf = C.ScanField(_ctx(), "x", got.append, key="t4")
+
+    async def bad():
+        await sf._submit(E("A1"))
+        assert got == [] and C._scan_q        # 処理中は積むだけ
+        raise RuntimeError("boom")
+
+    await C._guarded(bad)(None)
+    await asyncio.sleep(0.05)
+    assert got == ["A1"] and C._scan_state["hold"] == 0 and not C._scan_q
+
+
+async def test_osu_jun_to_shori_jun(monkeypatch):
+    """フォーカスを戻す往復の間に届いた読取も、押したボタンの処理の後に処理する（押した順。269）。"""
+    from genpin.ui import components as C
+
+    order = []
+    sf = C.ScanField(_ctx(), "x", lambda v: order.append(("scan", v)), key="t5")
+
+    async def focus_now():
+        await sf._submit(E("A1"))             # 往復を待つ間に読取が届いた
+
+    monkeypatch.setattr(C, "focus_scan_now", focus_now)
+
+    async def btn():
+        order.append(("btn", None))
+
+    await C._guarded(btn)(None)
+    await asyncio.sleep(0.05)
+    assert order == [("btn", None), ("scan", "A1")]
+
+
+async def test_onaji_gamen_no_ima_no_ran_e():
+    """処理中に読んだ値は、その間に同じ画面の別の欄が今の欄になれば、その欄のハンドラで処理する。"""
+    from genpin.ui import components as C
+
+    o = Owner()
+    s1 = C.ScanField(_ctx(), "x", o.a, key="t6a")
+    C._scan_state["hold"] += 1
+    await s1._submit(E("A1"))
+    C.ScanField(_ctx(), "y", o.b, key="t6b")   # 描き直しで別の欄（同じ画面）
+    C._scan_state["hold"] -= 1
+    await C._scan_drain()
+    assert o.got == [("b", "A1")]
+
+
+async def test_hazureta_ran_no_yomitori_wa_suteru(monkeypatch):
+    """読んだ欄がもう画面に無く、今の欄も同じ画面のものでない（別の画面・場面）なら、どのハンドラにも渡さない。
+    ダイアログが開いているときも渡さない（269）。"""
+    from genpin.ui import components as C
+    from genpin.ui import context as X
+
+    logs = []
+    monkeypatch.setattr(X, "log", lambda *a: logs.append(a))
+    body = ft.Container()
+    ctx = _ctx(shell=SimpleNamespace(body=ft.Container(content=body)))
+    o1, o2 = Owner(), Owner()
+    s1 = C.ScanField(ctx, "x", o1.a, key="t7a")
+    body.content = s1.control
+    C._scan_state["hold"] += 1
+    await s1._submit(E("A1"))
+    body.content = ft.Column([])                  # 場面が変わってスキャン欄が無くなった
+    C._scan_state["hold"] -= 1
+    await C._scan_drain()
+    assert o1.got == [] and any(a[0] == "scan-drop" and a[1] == "A1" for a in logs)
+
+    s2 = C.ScanField(ctx, "y", o2.b, key="t7b")    # 別の画面の欄（持ち主が違う）
+    body.content = s2.control
+    C._scan_state["hold"] += 1
+    await s1._submit(E("B1"))
+    C._scan_state["hold"] -= 1
+    await C._scan_drain()
+    assert o1.got == [] and o2.got == []          # 別の画面のハンドラにも渡さない
+
+    body.content = s1.control                     # 読んだ欄が載っていても、ダイアログが開いていれば渡さない
+    s1.activate()
+    ctx.page = SimpleNamespace(_dialogs=SimpleNamespace(controls=[SimpleNamespace(open=True)]))
+    C._scan_state["hold"] += 1
+    await s1._submit(E("C1"))
+    C._scan_state["hold"] -= 1
+    await C._scan_drain()
+    assert o1.got == []
+    ctx.page = SimpleNamespace(_dialogs=SimpleNamespace(controls=[]))
+    C._scan_state["hold"] += 1
+    await s1._submit(E("D1"))
+    C._scan_state["hold"] -= 1
+    await C._scan_drain()
+    assert o1.got == [("a", "D1")]
+
+
+async def test_focus_scan_now_no_sedai(monkeypatch):
+    """focus_scan_now：欄の後に利用者が別の入力欄へ移っていたら奪わない。ダイアログが開いていたら何もしない。
+    フォーカスを持っているとき・作ったばかりの欄にも何もしない。"""
+    from genpin.ui import components as C
+
+    ctx = _ctx(page=SimpleNamespace(_dialogs=SimpleNamespace(controls=[])))
+    monkeypatch.setattr(C, "_APP_CTX", ctx)
+    sf = C.ScanField(ctx, "x", lambda v: None, key="t8")
+    calls = []
+
+    async def focus():
+        calls.append(1)
+
+    sf.focus = focus
+    await C.focus_scan_now()
+    assert calls == []                            # 作ったばかり
+    sf.born -= C.SCAN_NEW_SEC + 1
+    sf._on_focus()
+    await C.focus_scan_now()
+    assert calls == []                            # フォーカスを持っている
+    sf._on_blur()
+    await C.focus_scan_now()
+    assert calls == [1]                           # ボタンを押してフォーカスが外れた：戻す
+    C._bump_focus()                               # 利用者が数量の欄などを押した（世代が進んだ）
+    await C.focus_scan_now()
+    assert calls == [1]
+    sf._on_focus()
+    sf._on_blur()
+    ctx.page._dialogs.controls.append(SimpleNamespace(open=True))   # ダイアログが開いている
+    await C.focus_scan_now()
+    assert calls == [1]
+    ctx.page._dialogs.controls.clear()
+    await C.focus_scan_now()
+    assert calls == [1, 1]
+
+
+async def test_reuse():
+    """reuse：文言とハンドラだけを替えて今の欄にする。文言が変わったときだけ hint_changed を立てる。"""
+    from genpin.ui import components as C
+
+    o = Owner()
+    sf = C.ScanField(_ctx(), "はじめ", o.a, key="t9")
+    other = C.ScanField(_ctx(), "ほか", o.b, key="t9b")
+    assert C._scan_ref() is other
+    assert sf.reuse("はじめ", o.b) is sf and C._scan_ref() is sf
+    assert not getattr(sf, "hint_changed", False) and sf.on_scan == o.b
+    sf.reuse("つぎ")
+    assert sf.hint_changed and sf.field.hint_text == "つぎ" and sf.on_scan == o.b
+    sf.update_hint()
+    assert not sf.hint_changed
+
+
+async def test_kanryou_nyuuryoku_ni_todokanai(db):
+    """工程実績入力：作業の場面でボタンの処理中に読んだ作業者カードは、その処理で完了入力に移ったら処理しない
+    （見えないまま作業者を加えない。シェルが無くても場面の判定で止める）。作業の場面に戻ってからの読取は処理する。"""
+    from genpin.ui import components as C
+
+    s = await _screen(db)
+    await s.open_lot("JP1-0004821785")
+    await s.on_scan_work("PL-300-07")
+    await s.kaishi()
+    assert s.y["joutai"] == "SAGYOU_CHUU" and s.scene == "work"
+
+    async def ninzuu():
+        r = await s.db.query("SELECT count(*)::int AS n FROM T_KOUTEI_JISSEKI_SAGYOUSHA WHERE koutei_jisseki_id = $1 "
+                             "AND sakujo_flg = 0", [s.jid()])
+        return r[0]["n"]
+
+    kazu = await ninzuu()
+    sf = s._scans["scan_work"]
+    assert C._in_tree(s.root, sf.field)
+
+    async def btn():                       # 「完了入力」の処理中に読んだ
+        await sf._submit(E("S1002"))
+        s.to_kanryou()
+
+    await C._guarded(btn)(None)
+    await asyncio.sleep(0.05)
+    assert s.scene == "kanryou" and await ninzuu() == kazu
+    # シェルがあるとき（ブラウザ）は列の段階で捨てる
+    s.ctx.shell = SimpleNamespace(body=ft.Container(content=s.root))
+
+    async def btn2():
+        await sf._submit(E("S1002"))
+
+    await C._guarded(btn2)(None)
+    await asyncio.sleep(0.05)
+    assert await ninzuu() == kazu
+    s.scene = "work"
+    s.draw()
+    await s.on_scan_work("S1002")
+    assert await ninzuu() == kazu + 1
+
+
+async def test_fuka_no_lot_de_buzai_wo_yomu(db):
+    """着手できないロットの画面で材料（RAW）のロットを読んだ：「開始を押してから」とは言わない（274）。開始待ちなら言う。"""
+    s = await _screen(db)
+    raw = await s.db.query("SELECT l.genpinhyo_no FROM T_LOT l JOIN M_HINMOKU i ON i.hinmoku_id = l.hinmoku_id "
+                           "WHERE i.hinmoku_kbn = 'RAW' AND l.sakujo_flg = 0 ORDER BY l.genpinhyo_no LIMIT 1")
+    no = raw[0]["genpinhyo_no"]
+    ge = SimpleNamespace(code="X", to_dict=lambda: {"code": "X", "message": "m"})   # 開けなかった理由（何でもよい）
+    s.y = {"joutai": "CHAKUSHU_FUKA", "buzai": [{"x": 1}]}
+    d = await s.yonda_err(no, ge)
+    assert d["code"] == "BUZAI_KAISHI_FUKA" and "開始の後" not in d["message"] and "開始できない" in d["message"], d
+    s.y = {"joutai": "KAISHI_MACHI", "buzai": [{"x": 1}]}
+    d = await s.yonda_err(no, ge)
+    assert d["code"] == "BUZAI_KAISHI_MAE" and "開始の後に読みます" in d["message"]
+
+
+@pytest.mark.parametrize("theme", ["standard", "smarthr", "fiori", "smartcraft"])
+async def test_scan_ran_wa_gamen_no_ki_kara_tadoreru(db, theme, monkeypatch):
+    """列の読取は「読んだ欄が画面に載っているか」を部品の木（content・controls）をたどって判定する（269）。どの画面・
+    テーマでも、作ったスキャン欄が組み立てた画面からたどれること（たどれないと、処理中に読んだ値を捨ててしまう）。"""
+    from test_ui_screens import CASES, FakePage
+
+    from genpin.ui import components as C
+    from genpin.ui import theme as T
+    from genpin.ui.app import load_screens
+    from genpin.ui.context import AppContext
+
+    made = []
+    orig = C.ScanField.activate
+
+    def activate(self):
+        made.append(self)
+        return orig(self)
+
+    monkeypatch.setattr(C.ScanField, "activate", activate)
+    ctx = AppContext(FakePage())
+    ctx.db = db
+    ctx.screens = load_screens()
+    await ctx.set_user("takahashi", "PL1")
+    by_route = {m.ROUTE: m for m in ctx.screens}
+    T.apply(theme)
+    ng, n = [], 0
+    for route, params in CASES:
+        made.clear()
+        c = await by_route[route].build(ctx, dict(params))
+        cur = C._scan_ref() if C._scan_ref else None
+        if made and cur in made:
+            n += 1
+            if not C._in_tree(c, cur.field):
+                ng.append(f"{route} {params} {cur.field.key}")
+    assert n >= 5 and not ng, ng

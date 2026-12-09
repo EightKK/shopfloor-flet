@@ -478,7 +478,8 @@ def buzai_hyou(bop: dict) -> list[dict]:
 
     製品1あたり（DESIGN_NOTES 240・250）：流れる順（工程グループ・工程の nagare_jun）の最後の工程から遡り、工程ごとに
     「後へ流れる産出1あたりに要る流す品目の量」＝1 ÷ Σ（単位の換算 × 産出比率 × 標準歩留）を掛けていく（産出の登録が無い
-    工程は 1）。Σ は、その工程の産出のうち後へ流れるもの（後の工程の主材になる品目と、製品BOP の品目）の合計。
+    工程は 1）。Σ は、その工程の産出のうち後へ流れるもの（後の工程の主材になる品目と、製品BOP の品目。主材の登録が無い
+    後の工程は、そこへ前の工程から来る品目。DESIGN_NOTES 270）の合計。
     部材の量＝構成数量 × その工程に入る流す品目の量。分岐は1本の並びとして数えるので目安。後へ流れる産出が無い・単位が
     揃わない・換算が無い・入る品目の単位が決まらない工程と、それより前は None（推測しない）。
     """
@@ -490,11 +491,20 @@ def buzai_hyou(bop: dict) -> list[dict]:
     hairu: dict = {}            # 工程に入る流す品目の量（製品1あたり）
     f: Decimal | None = Decimal(1)
     ato_shu = {bop["hinmoku_id"]}     # 後の工程の主材と、製品BOP の品目（後へ流れる品目）
-    for u, s in reversed(order):
+    mae_out: list[set] = []           # i 番目の工程より前の工程の産出の品目
+    acc: set = set()
+    for _u, s in order:
+        mae_out.append(set(acc))
+        acc |= {o["hinmoku_id"] for o in s["sanshutsu"]}
+    for i in reversed(range(len(order))):
+        u, s = order[i]
         if f is not None and s["sanshutsu"]:
             f = _ato_e(s, ato_shu, tani_of, f)
         hairu[(u["bop_shiyou_kasho_id"], s["koutei_group_step_id"])] = f
-        ato_shu |= {w["hinmoku_id"] for w in s["tounyuu"] if w["shuzai"]}
+        shu = {w["hinmoku_id"] for w in s["tounyuu"] if w["shuzai"]}
+        # 主材の登録が無い工程は、前の工程から来る品目（nagare_hinmoku_ids のうち、前の工程の産出）が後へ流れる
+        # （_ato_e が入る品目の単位をそこから求めるのと合わせる。DESIGN_NOTES 270）
+        ato_shu |= shu or (set(s.get("nagare_hinmoku_ids") or []) & mae_out[i])
     for u in bop["shiyou_kasho"]:
         for s in u["steps"]:
             basho = f"{u['shiyou_jun']}-{s['step_no']} {s['koutei_mei']}"
@@ -1048,7 +1058,21 @@ async def _futai_sa(db: Database, table: str, mae_id: int, cur_id: int) -> list[
     rows = {r[pk]: r for r in await db.query(f"SELECT * FROM {table} WHERE {pk} = ANY($1::bigint[])", [int_array({mae_id, cur_id})])}
 
     def tx(v):
-        return _q(v) if isinstance(v, (Decimal, int, float)) else ("—" if v in (None, "") else str(v)[:20])
+        if isinstance(v, (Decimal, int, float)):
+            return _q(v)
+        return "—" if v in (None, "") else (str(v)[:20] + ("…" if len(str(v)) > 20 else ""))
+
+    def ab(a, b) -> str:
+        """「前→今」。長い文字の列で先頭 20 文字が同じとき（後ろだけ変えた）は、違い始める少し前から出す（A→A に見せない。
+        DESIGN_NOTES 273）。"""
+        if isinstance(a, str) and isinstance(b, str) and tx(a) == tx(b):
+            p = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            st = max(0, p - 8)
+
+            def cut(v):
+                return "…" + v[st:st + 20] + ("…" if len(v) > st + 20 else "")
+            return f"{cut(a)}→{cut(b)}"
+        return f"{tx(a)}→{tx(b)}"
 
     def nz(v):
         return None if v in (None, "") else (D(v) if isinstance(v, (Decimal, int, float)) else v)
@@ -1057,7 +1081,7 @@ async def _futai_sa(db: Database, table: str, mae_id: int, cur_id: int) -> list[
     for c, m in head:
         a, b = rows[mae_id].get(c), rows[cur_id].get(c)
         if nz(a) != nz(b):
-            sa.append(f"{m}を変更：{tx(a)}→{tx(b)}")
+            sa.append(f"{m}を変更：{ab(a, b)}")
     kids = await db.query(f"SELECT * FROM {ko} WHERE {fk} = ANY($1::bigint[]) AND sakujo_flg = 0 ORDER BY {no}",
                           [int_array({mae_id, cur_id})])
     K0 = {r[no]: r for r in kids if r[fk] == mae_id}
@@ -1068,7 +1092,7 @@ async def _futai_sa(db: Database, table: str, mae_id: int, cur_id: int) -> list[
         for c, m in cols:
             a, b = K0[n].get(c), K1[n].get(c)
             if nz(a) != nz(b):
-                sa.append(f"{m}を変更：{ko_mei} {n} {tx(a)}→{tx(b)}")
+                sa.append(f"{m}を変更：{ko_mei} {n} {ab(a, b)}")
     return sa
 
 

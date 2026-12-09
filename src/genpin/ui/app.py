@@ -99,6 +99,9 @@ class Shell:
         self.current = None
         self.render_seq = 0
         self.kiroku_routes: list[str] = []   # URL に残しただけで作り直さないルート（通知が来るまで。続けて記録しても取りこぼさない）
+        self.leave_ok_route: str | None = None   # 離れる前の確認を済ませて移るルート（その通知では問い合わせ直さない）
+        self.leave_q: dict | None = None   # ブラウザの戻るなどで破棄の確認を出している間 {'r': 最後に来たルート}
+        self.url_now = ""                  # 最後に通知が来たルート（URL）
         self.shown_route: str = page.route or ""   # 今の画面が出している URL（ブラウザの戻るを取り消すときに戻す先）
         # 画面の組み方（theme.LAYOUT）。テーマを切り替えるとシェルごと作り直すので、ここで決めてよい
         self.fiori = T.LAYOUT == "fiori"
@@ -510,6 +513,8 @@ class Shell:
         if r == (self.page.route or ""):
             C.spawn(self.render, r)
         else:
+            # 確かめ済みの移動：push_route の通知（on_route_change）でもう一度問い合わせない（DESIGN_NOTES 271）
+            self.leave_ok_route = r
             C.spawn(self.page.push_route, r)
 
     def leave_check(self, proceed, on_cancel=None):
@@ -536,16 +541,40 @@ class Shell:
             del self.kiroku_routes[:self.kiroku_routes.index(r) + 1]
             return
         self.kiroku_routes.clear()
+        self.url_now = r
+        if self.leave_ok_route is not None:
+            ok, self.leave_ok_route = self.leave_ok_route == r, None
+            if ok:
+                await self.render(r)
+                return
+        q = self.leave_q
+        if q is not None:
+            dl = C._open_dialogs(self.page)
+            if dl is not None and not dl:   # 確認がどちらも押されずに閉じた：もう待たない
+                self.leave_q = None
+            else:
+                # 破棄の確認を出している間にもう一度戻る・進む：確認を重ねず、行き先だけを最後のルートにする
+                # （「破棄する」は今の URL の画面を開き、「入力に戻る」は元の URL を積み直す。DESIGN_NOTES 271）
+                q["r"] = r
+                log("leave-wait", r)
+                return
         prev = self.shown_route
         if self.ctx.leave_guard is not None and r != prev:
             # ブラウザの戻る・進む・URL の直書き：入力中なら破棄を確かめる。「入力に戻る」なら元の URL を積み直す（作り直さない）
+            q = self.leave_q = {"r": r}
+
             def back():
-                if prev:
+                self.leave_q = None
+                if prev and self.url_now != prev:
                     self.kiroku_routes.append(prev)
                     C.spawn(self.page.push_route, prev)
-                log("leave-cancel", {"route": r, "back": prev})
+                log("leave-cancel", {"route": q["r"], "back": prev})
 
-            self.leave_check(lambda: C.spawn(self.render, r), on_cancel=back)
+            def go():
+                self.leave_q = None
+                C.spawn(self.render, q["r"])
+
+            self.leave_check(go, on_cancel=back)
             return
         await self.render(r)
 
@@ -554,6 +583,7 @@ class Shell:
         seq = self.render_seq
         t_in = time.perf_counter()
         self.shown_route = (route if route is not None else self.page.route) or ""
+        self.leave_q = None
         self.ctx.leave_guard = None   # 前の画面の「離れる前に確かめること」を外す（作る画面が build で登録し直す）
         path, params = split_route(route if route is not None else self.page.route)
         # 前の画面で開いていたダイアログを閉じる（戻る・ハッシュの変更で移ったときに画面に残らないように）
