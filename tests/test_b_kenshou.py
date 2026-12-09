@@ -75,7 +75,8 @@ async def test_jisshi_kyoten_fugoukaku_yusou(db):
 async def test_ta_sagyousha(db):
     y = await kj.lot_yomikomi(db, "JP1-0004821797", "JP1", sagyousha_cd="S1001")
     assert y["joutai"] == "SAGYOU_CHUU" and y["errors"] == []
-    assert y["chuui"][0]["message"] == ("このロットは中村さんが 07:00 から作業中です。"
+    # 着手が今日でないので日付を付ける（DESIGN_NOTES 232）
+    assert y["chuui"][0]["message"] == ("このロットは中村さんが 11/27 07:00 から作業中です。"
                                         "一緒に作業するなら「作業に加わる」を押してください。")
     e = await _kaishi_err(db, genpinhyo_no="JP1-0004821797", kyoten_cd="JP1", sagyousha_cd="S1001", souchi_cd="CL-120-02")
     assert e.code == "TACHAKUSHU" and e.msg_no == 10

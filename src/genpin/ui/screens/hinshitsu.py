@@ -767,5 +767,7 @@ async def build(ctx, params: dict) -> ft.Control:
     await h.load_list()
     if params.get("no") and h.tab == 1:
         await h.k_scan(params["no"])
+    elif params.get("no") and h.tab == 2:   # 工程実績入力の登録結果の「完了を取り消す」から（そのロットの完了を出す）
+        await h.t_scan(params["no"])
     h.draw()
     return h.root
