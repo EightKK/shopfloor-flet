@@ -103,7 +103,9 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | HOSHU_HAN_TEKIYOU_MIRAI |  | ERROR | {taishou}の版{han}は適用開始日 {tekiyou_kaishi_bi} が今日（{kyou}）より先のため、まだ承認できません。適用開始日が来てから承認するか、適用開始日を今日以前に直してください。 |
 | HOSHU_HAN_GROUP_SAKUSEI_CHUU |  | ERROR | 製品BOP {itm_cd} 版{han} は作成中の工程グループ（{groups}）を使っているため承認できません。先に工程グループを承認してください。 |
 | HOSHU_HAN_KORITSU |  | ERROR | 承認できません。{basho} に、今の工程グループの版に無い工程を指す品目の割当などが {kensuu} 件あります（{uchiwake}）。 |
-| BOP_TSUKEKAE_FUKA |  | ERROR | 工程グループを {group} に変えられません。{koutei} の品目の割当など {kensuu} 件の移す先の工程が決まりません。先にその品目を外すか、同じ工程のある版を選んでください。 |
+| BOP_TSUKEKAE_FUKA |  | ERROR | 工程グループを {group} に変えられません。{koutei} の{shurui} {kensuu} 件の移す先の工程が決まりません。先に{hazusu}を外すか、同じ工程のある版を選んでください。 |
+| HOSHU_HAN_SAKUSEI_CHUU_ARI |  | ERROR | {taishou}には作成中の版{han}があります。新しい版は作らずに、その版を直すか、削除してから作ってください。 |
+| BOP_WARIATE_JUUFUKU |  | ERROR | この工程にはもう {hinmoku}（{kbn}）があります。数量などを変えるときは、その行を選んで「直す」を押してください。 |
 | HOSHU_TORIKOMI_ERR |  | ERROR | 取込めませんでした（{kensuu}件のエラー。何も登録していません）：{ichiran} |
 | TORIKOMI_FILE_FUSEI |  | ERROR | ファイルを読めません：{riyuu} |
 | HAIBUN_ZUMI |  | ERROR | {genpinhyo_no} は出荷準備 {shukka_no} に配分済みです。その出荷を確定するか、配分を取り消してください。 |
@@ -2284,14 +2286,19 @@ schema.sql と設計の全テーブル定義から生成。列の日本語名・
 - 一括取込（torikomi）は見出し＝列の日本語名か物理名。一意キーが一致する行は変更、無ければ登録。1行でも失敗したら全部戻す。
 判断は docs/DESIGN_NOTES.md の「マスタの保守」。
 
-### `hoshu.han_shinki(db: Database, user: str, table: str, row_id: int) -> dict`
+### `hoshu.han_shinki(db: Database, user: str, table: str, row_id: int, *, tekiyou_kaishi_bi: str | None = None) -> dict`
 
 ```text
 新しい版を作る（今の版を子ごとコピーし、版＝同じ対象の最大＋1、状態＝作成中）。
 
 製品BOP：使用箇所・実施拠点の上書き・品目割当・遷移ルール。工程グループ：ステップ・グループ内遷移。検査規格：検査項目。
 作業標準：手順。作った版は承認するまで使われない（検査規格・作業標準も同じ。DESIGN_NOTES 220）。
+同じ対象（製品BOP は品目、工程グループは法人＋コード、検査規格・作業標準は品目×工程）に作成中の版があれば作らない
+（作成中の版は対象ごとに1つ。古い作成中の版を後で承認すると新しい作成中の版が黙って廃止になるため。DESIGN_NOTES 251）。
+tekiyou_kaishi_bi を渡すと、新しい版の適用開始日をその日にする（製品BOP・工程グループ。新規の入力から「写して作る」とき。
+DESIGN_NOTES 254）。
 戻り値: {'id': 新しい版の ID, 'han'}
+例外: HOSHU_HAN_SAKUSEI_CHUU_ARI（作成中の版がある。detail に {'draft_id','han'}）
 ```
 
 ### `hoshu.han_shounin(db: Database, user: str, table: str, row_id: int) -> dict`
@@ -2463,7 +2470,9 @@ schema.sql と設計の全テーブル定義から生成。列の日本語名・
 
 引数: table＝マスタ保守の表（M_SEIHIN_BOP・M_BOP_SHIYOU_KASHO・M_BOP_SENI・M_BOP_HINMOKU_WARIATE・M_BOP_STEP_KYOTEN・
       M_KOUTEI_GROUP・M_KOUTEI_GROUP_STEP・M_KOUTEI_GROUP_SENI）、row_id＝その行の ID
-戻り値: {'bop': 製品BOP の ID か None, 'group': 工程グループの ID か None}（対象外の表・見つからない行はどちらも None）
+戻り値: {'bop': 製品BOP の ID か None, 'group': 工程グループの ID か None}（対象外の表・見つからない行はどちらも None）。
+        見つかった行が製品BOP・工程グループの中の行なら 'sel': 製品構成の木で選ぶ行（'w.<品目割当>'・'s.<使用箇所>.<ステップ>'・
+        'u.<使用箇所>'・'seni.<進み方>'・'gs.<ステップ>'・'ge.<遷移>'。画面の URL の sel）も付く
 ```
 
 ### `kousei.koritsu_hazusu(db: Database, user: str, bop_shiyou_kasho_id: int) -> dict`
@@ -2544,14 +2553,22 @@ houjin_id を渡すとその法人のものだけ（拠点・法人は絞らな�
 
 ```text
 版を承認する前の確認（製品BOP・工程グループ・作業標準・検査規格）。承認（hoshu.han_shounin）の前に、何が承認され、
-どの版が廃止になり、前の承認済の版と何が違い、何に効くかを見せる（DESIGN_NOTES 242）。
+どの版が廃止になり、前の承認済の版と何が違い、何に効くかを見せる（DESIGN_NOTES 242・252）。
 
 戻り値: {'taishou': '製品BOP FG-111X 製品111X 版2' など（対象と版）, 'han',
          'mae': {'id','han'}（廃止になる承認済の版。無ければ None）,
-         'sa': [前の承認済の版との差の要約の文]（前の版が無ければ []）,
+         'sa': [前の承認済の版との差の1件ずつの文（「外す：工程 20 バリ取り（G-111A）」「順番を変更：G-SM 30→45」
+                「数量を変更：PL-MAT-14（30 メッキ）0.005→0.006」など。比べる項目は DESIGN_NOTES 252）]
+               （前の版が無ければ []。どれも一致すれば ['前の版と同じ内容です']）,
+         'onaji': 前の版とすべて一致するか（前の版が無ければ False）,
+         'hoka_sakusei': [同じ対象のほかの作成中の版の版番号]（作成中の版は1つの決まりの前に作られたもの。DESIGN_NOTES 251）,
          'kyuuhan_shiji': [前の版で登録した未完了の製造指示の番号]（製品BOP。旧版のまま作り切る。DESIGN_NOTES 219）,
          'eikyou_bop': [{'seihin_bop_id','itm_cd','sub1','hinmoku_mei','han','joutai_kbn'}]（工程グループ：前の承認済の版を
              使う、廃止でない製品BOP。承認後は廃止の版を使うことになり、新しい版で付け替えが要る）,
+         'tsukekae': [{'seihin_bop_id','itm_cd','sub1','hinmoku_mei','han','joutai_kbn','bop_shiyou_kasho_id','shiyou_jun',
+                       'utsuseru': そのまま移せる行の数, 'utsusenai': [{'step_no','koutei_mei','riyuu','kensuu'}],
+                       'utsusenai_kensuu', 'shurui': 移せない行の種類の文}]（工程グループ：eikyou_bop の使用箇所ごとに、
+             この版へ付け替えたときの見通し。DESIGN_NOTES 253）,
          'kakunin': [見直す点の文]（製品BOP）}
 例外: HOSHU_TAISHOU_GAI、MASTER_NASHI
 ```

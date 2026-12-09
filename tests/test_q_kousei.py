@@ -311,13 +311,13 @@ async def test_shounin_mitooshi_to_kyoutsuu(db):
     v3 = _bop(rows, "SEMI-2040", 3)
     m = await kousei.shounin_mitooshi(db, "M_SEIHIN_BOP", v3["seihin_bop_id"])
     assert m["taishou"].startswith("製品BOP SEMI-2040 A") and m["han"] == 3 and m["mae"]["han"] == 2
-    assert any(x.startswith("工程グループ：外す 2") for x in m["sa"])
+    assert sum(1 for x in m["sa"] if x.startswith("外す：工程グループ ")) == 2 and not m["onaji"], m["sa"]
     assert isinstance(m["kyuuhan_shiji"], list) and m["eikyou_bop"] == []
     fg = _bop(rows, "FG-7310-A", 3)
     hy = fg["shiyou_kasho"][0]["steps"][1]["sagyou_hyoujun"][0]
     n = await hoshu.han_shinki(db, "admin", "M_SAGYOU_HYOUJUN", hy["sagyou_hyoujun_id"])
     m = await kousei.shounin_mitooshi(db, "M_SAGYOU_HYOUJUN", n["id"])
-    assert m["mae"]["id"] == hy["sagyou_hyoujun_id"] and m["sa"] == [f"手順：{len(hy['tejun'])} → {len(hy['tejun'])}"]
+    assert m["mae"]["id"] == hy["sagyou_hyoujun_id"] and m["sa"] == ["前の版と同じ内容です"] and m["onaji"]
     with pytest.raises(GyoumuError):
         await kousei.shounin_mitooshi(db, "M_HINMOKU", 1)
     mekki = fg["shiyou_kasho"][0]["steps"][2]
@@ -548,9 +548,10 @@ async def test_hiraku_saki_to_tani(db):
     w = (s["tounyuu"] + s["sanshutsu"])[0]
     assert await kousei.hiraku_saki(db, "M_SEIHIN_BOP", b["seihin_bop_id"]) == {"bop": b["seihin_bop_id"], "group": None}
     assert (await kousei.hiraku_saki(db, "M_BOP_SHIYOU_KASHO", u["bop_shiyou_kasho_id"]))["bop"] == b["seihin_bop_id"]
-    assert (await kousei.hiraku_saki(db, "M_BOP_HINMOKU_WARIATE", w["bop_hinmoku_wariate_id"]))["bop"] == b["seihin_bop_id"]
-    assert await kousei.hiraku_saki(db, "M_KOUTEI_GROUP_STEP", s["koutei_group_step_id"]) == {"bop": None,
-                                                                                            "group": u["koutei_group_id"]}
+    assert await kousei.hiraku_saki(db, "M_BOP_HINMOKU_WARIATE", w["bop_hinmoku_wariate_id"]) == {
+        "bop": b["seihin_bop_id"], "group": None, "sel": f"w.{w['bop_hinmoku_wariate_id']}"}       # その割当の行を選んで開く
+    assert await kousei.hiraku_saki(db, "M_KOUTEI_GROUP_STEP", s["koutei_group_step_id"]) == {
+        "bop": None, "group": u["koutei_group_id"], "sel": f"gs.{s['koutei_group_step_id']}"}
     assert await kousei.hiraku_saki(db, "M_HINMOKU", 1) == {"bop": None, "group": None}
     assert kousei.hiraku_taishou("M_BOP_SENI") and not kousei.hiraku_taishou("M_HINMOKU")
     items = await kousei.sentakushi(db, "hinmoku")

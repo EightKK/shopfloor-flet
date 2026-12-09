@@ -377,6 +377,7 @@ async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int 
     await _han_kenshou(db, table, vals, row)
     await _genka_kenshou(db, table, meta, merged)
     await _step_kenshou(db, table, meta, merged)
+    await _wariate_juufuku(db, table, merged, row)
     await genka.tanka_master_kakunin(db, table, row, merged)
     if row is not None:
         old = await _han_oya(db, table, {}, row)
@@ -390,9 +391,11 @@ async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int 
         if keikaku["utsusenai"] and merged["koutei_group_id"] != row["koutei_group_id"]:
             g = await one(db, "SELECT koutei_group_cd, han FROM M_KOUTEI_GROUP WHERE koutei_group_id = $1",
                           [merged["koutei_group_id"]])
+            shurui = utsusenai_shurui(keikaku["utsusenai_gyou"])
             raise GyoumuError("BOP_TSUKEKAE_FUKA", group=f"{g['koutei_group_cd']} 版{g['han']}" if g else "",
                               kensuu=sum(x["kensuu"] for x in keikaku["utsusenai"]),
-                              koutei=utsusenai_bun(keikaku["utsusenai"]))
+                              koutei=utsusenai_bun(keikaku["utsusenai"]), shurui=shurui,
+                              hazusu="その行" if "・" in shurui else shurui.replace("進み方の入る工程", "進み方の入る工程の指定"))
         if out is not None:
             out["tsukekae"] = {"utsushita": len(keikaku["utsusu"]), "nokori": keikaku["utsusenai"]}
     try:
@@ -408,6 +411,23 @@ async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int 
             return row[meta["pk"]]
     except DatabaseError as ex:
         raise _db_error(ex, meta["jp"]) from ex
+
+
+async def _wariate_juufuku(db: Database, table: str, v: dict, row: dict | None) -> None:
+    """品目割当：同じ工程に同じ品目（同じ投入・産出）がもうあれば、一意キーの重複の汎用の文ではなく、どの品目かと
+    直し方を言う（BOP_WARIATE_JUUFUKU。DESIGN_NOTES 255）。"""
+    if table != "M_BOP_HINMOKU_WARIATE" or not all(v.get(k) for k in ("bop_shiyou_kasho_id", "koutei_group_step_id",
+                                                                        "tounyuu_sanshutsu_kbn", "hinmoku_id")):
+        return
+    x = await one(db, """SELECT w.bop_hinmoku_wariate_id, i.itm_cd, i.sub1 FROM M_BOP_HINMOKU_WARIATE w
+                           JOIN M_HINMOKU i ON i.hinmoku_id = w.hinmoku_id
+                          WHERE w.bop_shiyou_kasho_id = $1 AND w.koutei_group_step_id = $2 AND w.tounyuu_sanshutsu_kbn = $3
+                            AND w.hinmoku_id = $4 AND w.sakujo_flg = 0 AND w.bop_hinmoku_wariate_id <> $5""",
+                  [int(v["bop_shiyou_kasho_id"]), int(v["koutei_group_step_id"]), v["tounyuu_sanshutsu_kbn"],
+                   int(v["hinmoku_id"]), int(row["bop_hinmoku_wariate_id"]) if row else 0])
+    if x:
+        raise GyoumuError("BOP_WARIATE_JUUFUKU", hinmoku=f"{x['itm_cd']}{(' ' + x['sub1']) if x['sub1'] else ''}",
+                          kbn="投入・部材" if v["tounyuu_sanshutsu_kbn"] == "IN" else "産出")
 
 
 async def _step_kenshou(db: Database, table: str, meta: dict, v: dict) -> None:
@@ -528,6 +548,17 @@ RIYUU_AIMAI = "同じ工程が複数あり、対応が決まらない"
 RIYUU_KASANARI = "移す先がほかの工程と重なる"
 
 
+_UTSUSENAI_SHURUI = {"M_BOP_HINMOKU_WARIATE": "品目の割当", "M_BOP_STEP_KYOTEN": "実施拠点の上書き",
+                     "M_BOP_SENI": "進み方の入る工程"}
+
+
+def utsusenai_shurui(gyou: list) -> str:
+    """移せない行の種類の文（「品目の割当」「実施拠点の上書き・進み方の入る工程」など。tsukekae_keikaku の utsusenai_gyou。
+    DESIGN_NOTES 255）。"""
+    ts = {g[0] for g in gyou}
+    return "・".join(v for k, v in _UTSUSENAI_SHURUI.items() if k in ts) or "品目の割当"
+
+
 def utsusenai_bun(utsusenai: list[dict]) -> str:
     """移せない工程の文（「40 メッキ・膜厚選別（同じ工程が無い）、…」）。"""
     return "、".join(f"{x['step_no']} {x['koutei_mei']}（{x['riyuu']}）" for x in utsusenai)
@@ -621,12 +652,18 @@ async def hoshu_fukusei(db: Database, table: str, row_id: int) -> dict:
 # ---------------------------------------------------------------------------
 # 版
 # ---------------------------------------------------------------------------
-async def han_shinki(db: Database, user: str, table: str, row_id: int) -> dict:
+async def han_shinki(db: Database, user: str, table: str, row_id: int, *, tekiyou_kaishi_bi: str | None = None) -> dict:
     """新しい版を作る（今の版を子ごとコピーし、版＝同じ対象の最大＋1、状態＝作成中）。
 
     製品BOP：使用箇所・実施拠点の上書き・品目割当・遷移ルール。工程グループ：ステップ・グループ内遷移。検査規格：検査項目。
     作業標準：手順。作った版は承認するまで使われない（検査規格・作業標準も同じ。DESIGN_NOTES 220）。
+    同じ対象（製品BOP は品目、工程グループは法人＋コード、検査規格・作業標準は品目×工程）に作成中の版があれば作らない
+    （作成中の版は対象ごとに1つ。2つあると、片方を承認した後にもう片方を承認したとき、先に承認した変更が黙って消えるため。
+    DESIGN_NOTES 251）。
+    tekiyou_kaishi_bi を渡すと、新しい版の適用開始日をその日にする（製品BOP・工程グループ。新規の入力から「写して作る」とき。
+    DESIGN_NOTES 254）。
     戻り値: {'id': 新しい版の ID, 'han'}
+    例外: HOSHU_HAN_SAKUSEI_CHUU_ARI（作成中の版がある。detail に {'draft_id','han'}）
     """
     if table not in HAN_TABLES:
         raise GyoumuError("HOSHU_TAISHOU_GAI", table=table)
@@ -640,10 +677,17 @@ async def han_shinki(db: Database, user: str, table: str, row_id: int) -> dict:
             key_sql, key = "houjin_id = $1 AND koutei_group_cd = $2", [src["houjin_id"], src["koutei_group_cd"]]
         else:
             key_sql, key = "hinmoku_id = $1 AND koutei_id = $2", [src["hinmoku_id"], src["koutei_id"]]
+        d = await one(db, f"SELECT {pk_column(table)} AS id, han FROM {table} WHERE {key_sql} AND joutai_kbn = 'DRAFT' "
+                          f"AND sakujo_flg = 0 ORDER BY han DESC LIMIT 1", key)
+        if d:
+            raise GyoumuError("HOSHU_HAN_SAKUSEI_CHUU_ARI", taishou=_T[table]["jp"], han=d["han"], draft_id=d["id"])
         m = await one(db, f"SELECT max(han) AS m FROM {table} WHERE {key_sql}", key)
         han = int(m["m"] or 0) + 1
         base["han"] = han
         base["joutai_kbn"] = "DRAFT"
+        if tekiyou_kaishi_bi not in (None, "") and "tekiyou_kaishi_bi" in base:
+            base["tekiyou_kaishi_bi"] = _conv(next(c for c in hoshu_meta(table)["columns"] if c["col"] == "tekiyou_kaishi_bi"),
+                                              tekiyou_kaishi_bi)
         new_id = await insert(db, table, {k: v for k, v in base.items() if v is not None}, user, S_HAN)
 
         async def copy(child: str, fk: str, old: int, new: int, remap: dict | None = None) -> dict:

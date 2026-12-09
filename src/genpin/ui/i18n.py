@@ -412,6 +412,10 @@ EN: dict[str, str] = {
     "工程グループの順（作る順。上が最初）": "Groups (build order, top = first)", "工程（作る順。上が最初）": "Processes (build order, top = first)",
     "工程数": "Processes", "投入・産出": "Input / output", "先の工程": "Next process",
     "投入・産出の品目はありません": "No input / output items",
+    # 製品構成：再レビューで足した文言（DESIGN_NOTES 251〜254）
+    "承認済の版は直せません": "Approved versions cannot be edited", "廃止の版は直せません": "Retired versions cannot be edited",
+    "上が最後の工程": "Top = last process", "この製品の工程": "This product's processes", "変える": "Change",
+    "前の版との違い：前の版と同じ内容です": "Changes from previous version: none (same content)",
 }
 
 

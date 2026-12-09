@@ -1573,17 +1573,22 @@ def close_notices(page) -> int:
 
 
 def confirm_dialog(ctx, title: str, message: str | ft.Control, on_ok: Handler, *, ok_text: str = "実行する",
-                   cancel_text: str = "やめる", danger: bool = False) -> ft.AlertDialog:
+                   cancel_text: str = "やめる", danger: bool = False, on_cancel: Handler = None) -> ft.AlertDialog:
     """確認ダイアログ。「やめる」と「実行する」（danger=True なら赤の枠）。on_ok は閉じた後に呼ぶ。
     message は文か部品（承認の確認のように、対象・影響を何行かに分けて見せるとき。ダイアログは中身の高さに合わせ、
-    画面より長ければ送れる）。"""
+    画面より長ければ送れる）。on_cancel は「やめる」で閉じた後に呼ぶ（ブラウザの戻るを取り消して URL を戻すときなど）。"""
     async def ok():
         close_dialog(ctx)
         await call(on_ok)
 
+    async def cancel():
+        close_dialog(ctx)
+        if on_cancel is not None:
+            await call(on_cancel)
+
     body = message if isinstance(message, ft.Control) else txt(message, T.FS_BODY)
     return _dialog(ctx, title, body, [
-        outline_button(cancel_text, lambda: close_dialog(ctx), width=140, key="dlg_cancel"),
+        outline_button(cancel_text, cancel, width=140, key="dlg_cancel"),
         button(ok_text, ok, kind="danger" if danger else "primary", width=180, height=T.BTN_H, key="dlg_ok"),
     ], scrollable=isinstance(message, ft.Control))
 
@@ -1623,7 +1628,7 @@ def choice_dialog(ctx, title: str, items: Sequence[dict], on_select: Callable[[A
     st = {"q": "", "kbn": None, "show": False}
     lst = ft.Column(spacing=0, scroll=ft.ScrollMode.AUTO)
     count = txt("", T.FS_SMALL, color=T.SUB)
-    chips = ft.Row(spacing=6, wrap=True)
+    chips = ft.Row(spacing=6, run_spacing=6, wrap=True)
 
     def shown() -> list[tuple[int, dict]]:
         q = st["q"].strip().lower()
@@ -1653,10 +1658,15 @@ def choice_dialog(ctx, title: str, items: Sequence[dict], on_select: Callable[[A
         if not rows:
             rows.append(empty_state("当てはまるものがありません" if items else empty_text))
         lst.controls = rows
-        chips.controls = ([button(n, (lambda v=v: set_kbn(v)), selected=st["kbn"] == v, height=40, size=T.FS_SUB,
-                                  key=f"choice_kbn_{j}") for j, (n, v) in enumerate(kubun or [])]
-                          + ([button(kakusu[0], toggle, selected=st["show"], height=40, size=T.FS_SUB, key="choice_kakusu")]
-                             if kakusu else []))
+        # 区分は文字の幅の小さいボタンを横に並べ（折り返す）、隠す切替も同じ行に置く（縦に積むと一覧の場所を取る）
+        bs = ([button(n, (lambda v=v: set_kbn(v)), selected=st["kbn"] == v, height=40, size=T.FS_SUB,
+                      key=f"choice_kbn_{j}") for j, (n, v) in enumerate(kubun or [])]
+              + ([button(kakusu[0], toggle, selected=st["show"], height=40, size=T.FS_SUB, key="choice_kakusu",
+                         icon=ft.Icons.CHECK_BOX if st["show"] else ft.Icons.CHECK_BOX_OUTLINE_BLANK)] if kakusu else []))
+        for b in bs:      # 折り返す行の中では alignment のあるボタンが横いっぱいに広がるので外す
+            b.alignment = None
+            b.padding = ft.Padding.symmetric(horizontal=12, vertical=8)
+        chips.controls = bs
 
     def refresh():
         fill()
@@ -1681,6 +1691,11 @@ def choice_dialog(ctx, title: str, items: Sequence[dict], on_select: Callable[[A
     fill()
     n0 = len(lst.controls)
     h = height or min(480, max(T.ROW_H + 8, n0 * 62))
+    # 一覧の高さは画面の高さに収める（見出し・検索欄・区分・下の「やめる」の分を引く。一覧が「やめる」の陰に入らないように）
+    ph = getattr(ctx.page, "height", None)
+    if isinstance(ph, (int, float)) and ph > 0:
+        reserved = 250 + (64 if use_search else 0) + (56 if (kubun or kakusu) else 0)
+        h = max(T.ROW_H + 8, min(h, ph - reserved))
     head: list[ft.Control] = []
     if use_search:
         head.append(ft.Row([text_input("", hint="検索（コード・名称など）", on_change=on_q, expand=True, autofocus=True,

@@ -22,6 +22,10 @@ async def _sm(db):
 
 
 async def _han(db, gid) -> int:
+    """gid から工程グループの新しい版（作成中）を作る。作成中の版は対象ごとに1つ（DESIGN_NOTES 251）なので、同じコードの
+    作成中の版は先に廃止にしておく（ここで確かめたいのは版どうしの工程の対応づけで、版の状態ではない）。"""
+    await db.execute("""UPDATE M_KOUTEI_GROUP SET joutai_kbn = 'OBSOLETE' WHERE joutai_kbn = 'DRAFT' AND (houjin_id, koutei_group_cd) =
+                          (SELECT houjin_id, koutei_group_cd FROM M_KOUTEI_GROUP WHERE koutei_group_id = $1)""", [gid])
     return (await hoshu.han_shinki(db, "admin", "M_KOUTEI_GROUP", gid))["id"]
 
 
@@ -310,5 +314,5 @@ async def test_shounin_mitooshi_onaji_group_2kai(db):
     await kousei.shiyou_kasho_tsuika(db, "admin", {"seihin_bop_id": b["seihin_bop_id"], "shiyou_jun": 20, "koutei_group_id": g1,
                                                   "kitei_jisshi_kyoten_id": kyoten})
     m = await kousei.shounin_mitooshi(db, "M_SEIHIN_BOP", b["seihin_bop_id"])
-    assert any("足す 1（G-SM（2回目））" in x for x in m["sa"]), m["sa"]
-    assert any(x.startswith("工程：足す 3") for x in m["sa"]), m["sa"]
+    assert any(x.startswith("足す：工程グループ G-SM（2回目）") for x in m["sa"]), m["sa"]
+    assert any(x.startswith("足す：進み方 G-SM → G-SM（2回目）") for x in m["sa"]), m["sa"]
