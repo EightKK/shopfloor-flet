@@ -564,15 +564,58 @@ _SENTAKU = {
 async def sentakushi(db: Database, shurui: str, houjin_id: int | None = None) -> list[dict]:
     """入力欄の選択肢。shurui＝'hinmoku'／'koutei'／'koutei_group'（廃止の版は除く）／'souchi_katashiki'／'kyoten'／'houjin'。
     houjin_id を渡すとその法人のものだけ（拠点・法人は絞らない。実施拠点は外注先・グループ工場も選べるため）。
-    戻り値: [{'value': id, 'label', 'sub': 補足（区分の表示名・単位・版など）, 'kbn': 区分のコード（品目区分・版の状態など。無ければ None）}]
+    戻り値: [{'value': id, 'label', 'sub': 補足（区分の表示名・単位・版など）, 'kbn': 区分のコード（品目区分・版の状態など。無ければ None）,
+             'tani': 品目の基準単位（'hinmoku' のとき。ほかは None。入力欄の数量の単位に出す）}]
     （表示名順）"""
     if shurui not in _SENTAKU:
         raise GyoumuError("HOSHU_TAISHOU_GAI", table=shurui)
     sql, kbn = _SENTAKU[shurui]
     rows = await db.query(f"SELECT * FROM ({sql}) q ORDER BY label")
     return [{"value": r["value"], "label": r["label"], "kbn": r["kbn"],
-             "sub": "　".join(x for x in (r["hosoku"], code_label(kbn, r["kbn"]) if kbn and r["kbn"] else None) if x) or None}
+             "sub": "　".join(x for x in (r["hosoku"], code_label(kbn, r["kbn"]) if kbn and r["kbn"] else None) if x) or None,
+             "tani": r["hosoku"] if shurui == "hinmoku" else None}
             for r in rows if houjin_id is None or r["houjin_id"] is None or r["houjin_id"] == houjin_id]
+
+
+# 製品構成の画面で開く先：表 → (製品BOP の ID を引く SQL, 工程グループの ID を引く SQL)（$1 は行の ID）
+_HIRAKU = {
+    "M_SEIHIN_BOP": ("SELECT seihin_bop_id AS id FROM M_SEIHIN_BOP WHERE seihin_bop_id = $1", None),
+    "M_BOP_SHIYOU_KASHO": ("SELECT seihin_bop_id AS id FROM M_BOP_SHIYOU_KASHO WHERE bop_shiyou_kasho_id = $1", None),
+    "M_BOP_SENI": ("SELECT seihin_bop_id AS id FROM M_BOP_SENI WHERE bop_seni_id = $1", None),
+    "M_BOP_HINMOKU_WARIATE": ("""SELECT u.seihin_bop_id AS id FROM M_BOP_HINMOKU_WARIATE w
+                                  JOIN M_BOP_SHIYOU_KASHO u ON u.bop_shiyou_kasho_id = w.bop_shiyou_kasho_id
+                                 WHERE w.bop_hinmoku_wariate_id = $1""", None),
+    "M_BOP_STEP_KYOTEN": ("""SELECT u.seihin_bop_id AS id FROM M_BOP_STEP_KYOTEN k
+                              JOIN M_BOP_SHIYOU_KASHO u ON u.bop_shiyou_kasho_id = k.bop_shiyou_kasho_id
+                             WHERE k.bop_step_kyoten_id = $1""", None),
+    "M_KOUTEI_GROUP": (None, "SELECT koutei_group_id AS id FROM M_KOUTEI_GROUP WHERE koutei_group_id = $1"),
+    "M_KOUTEI_GROUP_STEP": (None, "SELECT koutei_group_id AS id FROM M_KOUTEI_GROUP_STEP WHERE koutei_group_step_id = $1"),
+    "M_KOUTEI_GROUP_SENI": (None, "SELECT koutei_group_id AS id FROM M_KOUTEI_GROUP_SENI WHERE koutei_group_seni_id = $1"),
+}
+
+
+async def hiraku_saki(db: Database, table: str, row_id: int) -> dict:
+    """マスタ保守の行から製品構成の画面（/kousei）を開くときの開く先。製品BOP 関連の表なら製品BOP、工程グループ関連の表
+    なら工程グループ。
+
+    引数: table＝マスタ保守の表（M_SEIHIN_BOP・M_BOP_SHIYOU_KASHO・M_BOP_SENI・M_BOP_HINMOKU_WARIATE・M_BOP_STEP_KYOTEN・
+          M_KOUTEI_GROUP・M_KOUTEI_GROUP_STEP・M_KOUTEI_GROUP_SENI）、row_id＝その行の ID
+    戻り値: {'bop': 製品BOP の ID か None, 'group': 工程グループの ID か None}（対象外の表・見つからない行はどちらも None）
+    """
+    sql = _HIRAKU.get(table)
+    out = {"bop": None, "group": None}
+    if not sql:
+        return out
+    for k, q in zip(("bop", "group"), sql):
+        if q:
+            r = await one(db, q, [row_id])
+            out[k] = r["id"] if r else None
+    return out
+
+
+def hiraku_taishou(table: str) -> bool:
+    """マスタ保守のその表の行から、製品構成の画面を開けるか（hiraku_saki の対象の表か）。"""
+    return table in _HIRAKU
 
 
 # ---------------------------------------------------------------------------

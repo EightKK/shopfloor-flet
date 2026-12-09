@@ -821,15 +821,17 @@ def view_switch(items: Sequence[str], selected: int, on_select: Callable[[int], 
                         border_radius=T.BTN_RADIUS or T.RADIUS, clip_behavior=ft.ClipBehavior.HARD_EDGE)
 
 
-def filter_bar(fields: Sequence[dict], *, on_clear: Handler = None, clear_disabled: bool = False) -> ft.Control:
+def filter_bar(fields: Sequence[dict], *, on_clear: Handler = None, clear_disabled: bool = False,
+               lead: Sequence[ft.Control] | None = None) -> ft.Control:
     """絞り込みの帯。fields=[{"key", "label", "value"（今の値の表示。未指定は「すべて」）, "active", "on_click"}]。
+    lead は項目の前に置くもの（検索欄など。SAP Fiori風では filter_field で包んだ欄を渡すとラベルの高さがそろう）。
 
     標準・SmartHR風：「所有法人：すべて」の形のボタンを横に並べる（選んでいる条件は選択中の枠）。
     LAYOUT="fiori"：SAP Fiori のフィルターバー（ラベルを上に置いた値の欄＋値の候補の記号。条件は選ぶとすぐ効く）。
     LAYOUT="smartcraft"：枠線の上にラベルが浮く欄を横に並べる（選ぶとすぐ効く。検索ボタンなし）。
     どれも押せる部品の key は f_<key>、クリアは f_clear。"""
     if is_smartcraft():
-        cells: list[ft.Control] = []
+        cells: list[ft.Control] = list(lead or [])
         for f in fields:
             cells.append(float_field(f["label"], f.get("value") or "すべて", f["on_click"], active=bool(f.get("active")),
                                      key=f"f_{f['key']}", expand=1))
@@ -837,7 +839,7 @@ def filter_bar(fields: Sequence[dict], *, on_clear: Handler = None, clear_disabl
                             height=T.BTN_H - 6, key="f_clear"))
         return ft.Row(cells, spacing=14, vertical_alignment=ft.CrossAxisAlignment.END)
     fiori = T.LAYOUT == "fiori"
-    ctrls: list[ft.Control] = []
+    ctrls: list[ft.Control] = list(lead or [])
     for f in fields:
         shown = f.get("value") or "すべて"
         if not fiori:
@@ -926,9 +928,11 @@ def list_column(title: str, count: Any, body: ft.Control, *, filt: ft.Control | 
 
 def select_list(items: Sequence[dict], selected: Any, on_select: Callable[[Any], Any], *, key: str) -> ft.Control:
     """列いっぱいの選択リスト（一覧の列で、選ぶと右の列に詳細を出すもの）。
-    items=[{"value", "label", "sub"?, "color"?}]。行の key は f"{key}_{i}"。"""
+    items=[{"value", "label", "sub"?, "color"?, "tags"?}]。tags（状態の小札などの部品）は表示名の下に横に並べる。
+    行の key は f"{key}_{i}"。"""
     rows = [list_row(txt(it["label"], T.FS_BODY, bold=it["value"] == selected, color=it.get("color")),
                      subtitle=it.get("sub"), selected=it["value"] == selected,
+                     below=ft.Row(list(it["tags"]), spacing=6, run_spacing=4, wrap=True) if it.get("tags") else None,
                      on_click=lambda v=it["value"]: on_select(v), key=f"{key}_{i}")
             for i, it in enumerate(items)]
     return ft.Column(rows or [empty_state("ありません")], spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)
@@ -985,7 +989,12 @@ def object_header(title: Any, *, sub: str | None = None, tags: Sequence[ft.Contr
     t = title if isinstance(title, ft.Control) else txt(title, T.FS_H1, bold=True, key=key)
     top: list[ft.Control] = [ft.Column([t] + ([txt(sub, T.FS_SUB, color=T.SUB)] if sub else []), spacing=0, tight=True)]
     if actions:
-        top.append(ft.Row(list(actions), spacing=8, tight=True))
+        # 操作が多くて列に入らなければ、操作どうしも折り返す（はみ出さない）。
+        # 折り返す行の中では alignment のある Container が横いっぱいに広がるので、ボタンは文字の幅にする
+        for a in actions:
+            if isinstance(a, ft.Container) and _btn_kind(a) and not a.width and not a.expand:
+                a.alignment = None
+        top.append(ft.Row(list(actions), spacing=8, run_spacing=6, tight=True, wrap=True))
     # 狭い列では操作を表題の下へ折り返す（表題を切らない）
     title_row = ft.Row(top, spacing=12, run_spacing=6, wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                        vertical_alignment=ft.CrossAxisAlignment.START)
@@ -1382,12 +1391,14 @@ def empty_state(text: str) -> ft.Control:
 # ダイアログ
 # ---------------------------------------------------------------------------
 def _dialog(ctx, title: str, content: ft.Control, actions: list[ft.Control], width: float = 520,
-            modal: bool = True) -> ft.AlertDialog:
+            modal: bool = True, scrollable: bool = False) -> ft.AlertDialog:
+    """scrollable=True はダイアログ自身が中身を送る（中身の高さに合わせ、画面より高いときだけ送る。中身を送れる Column で
+    包むと、ダイアログが画面の高さいっぱいに伸びて下に空きができるため）。"""
     dlg = ft.AlertDialog(
         modal=modal, title=txt(title, T.FS_H2, bold=True),
         content=ft.Container(content, width=width), actions=actions,
         actions_alignment=ft.MainAxisAlignment.END, shape=ft.RoundedRectangleBorder(radius=T.RADIUS_CARD),
-        bgcolor=T.SURFACE,
+        bgcolor=T.SURFACE, scrollable=scrollable,
     )
     ctx.page.show_dialog(dlg)
     return dlg
@@ -1438,18 +1449,17 @@ def close_all_dialogs(page) -> int:
 def confirm_dialog(ctx, title: str, message: str | ft.Control, on_ok: Handler, *, ok_text: str = "実行する",
                    cancel_text: str = "やめる", danger: bool = False) -> ft.AlertDialog:
     """確認ダイアログ。「やめる」と「実行する」（danger=True なら赤の枠）。on_ok は閉じた後に呼ぶ。
-    message は文か部品（承認の確認のように、対象・影響を何行かに分けて見せるとき。長ければ送れる）。"""
+    message は文か部品（承認の確認のように、対象・影響を何行かに分けて見せるとき。ダイアログは中身の高さに合わせ、
+    画面より長ければ送れる）。"""
     async def ok():
         close_dialog(ctx)
         await call(on_ok)
 
     body = message if isinstance(message, ft.Control) else txt(message, T.FS_BODY)
-    if isinstance(message, ft.Control):
-        body = ft.Column([body], scroll=ft.ScrollMode.AUTO, tight=True)
     return _dialog(ctx, title, body, [
         outline_button(cancel_text, lambda: close_dialog(ctx), width=140, key="dlg_cancel"),
         button(ok_text, ok, kind="danger" if danger else "primary", width=180, height=T.BTN_H, key="dlg_ok"),
-    ])
+    ], scrollable=isinstance(message, ft.Control))
 
 
 def info_dialog(ctx, title: str, content: ft.Control | str, *, width: float = 560,

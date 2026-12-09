@@ -258,6 +258,11 @@ class Hakkou:
         self.gaibu.value = ""
         self.draw()
 
+    def kousei_ok(self) -> bool:
+        """製品構成（/kousei）を開ける利用者か。"""
+        m = next((x for x in getattr(self.ctx, "screens", None) or [] if getattr(x, "ROUTE", None) == "/kousei"), None)
+        return m is not None and self.ctx.can_open(m)
+
     # ---- 描画 ----
     def draw(self):
         self.root.content = self.draw_result() if self.result else self.draw_form()
@@ -346,6 +351,9 @@ class Hakkou:
                 info.append(C.status_line(f"この端末は {u.get('kyoten_cd')}", "warn", size=T.FS_SUB))
         if self.bop:
             info.append(C.label_value("製品BOP", f"{self.bop['itm_cd']} {self.bop['sub1'] or ''}　版{self.bop['han']}"))
+            if self.kousei_ok():    # この版で何を投入するかを確かめる（製品構成で開く）
+                info.append(C.button("構成を見る", lambda: self.ctx.navigate("/kousei", bop=self.bop_id), kind="text",
+                                     icon=ft.Icons.ACCOUNT_TREE_OUTLINED, height=44, size=T.FS_SUB, key="btn_kousei"))
         if it:
             info.append(C.label_value("品目", it["hinmoku_mei"], sub=f"{it['itm_cd']} {it['sub1'] or ''}".strip()))
         if self.shiji:

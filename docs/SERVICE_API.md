@@ -2417,6 +2417,17 @@ schema.sql と設計の全テーブル定義から生成。列の日本語名・
 例外: MASTER_NASHI
 ```
 
+### `kousei.hiraku_saki(db: Database, table: str, row_id: int) -> dict`
+
+```text
+マスタ保守の行から製品構成の画面（/kousei）を開くときの開く先。製品BOP 関連の表なら製品BOP、工程グループ関連の表
+なら工程グループ。
+
+引数: table＝マスタ保守の表（M_SEIHIN_BOP・M_BOP_SHIYOU_KASHO・M_BOP_SENI・M_BOP_HINMOKU_WARIATE・M_BOP_STEP_KYOTEN・
+      M_KOUTEI_GROUP・M_KOUTEI_GROUP_STEP・M_KOUTEI_GROUP_SENI）、row_id＝その行の ID
+戻り値: {'bop': 製品BOP の ID か None, 'group': 工程グループの ID か None}（対象外の表・見つからない行はどちらも None）
+```
+
 ### `kousei.kousei_ichiran(db: Database, houjin_cd: str | None = None) -> list[dict]`
 
 ```text
@@ -2454,7 +2465,8 @@ schema.sql と設計の全テーブル定義から生成。列の日本語名・
 ```text
 入力欄の選択肢。shurui＝'hinmoku'／'koutei'／'koutei_group'（廃止の版は除く）／'souchi_katashiki'／'kyoten'／'houjin'。
 houjin_id を渡すとその法人のものだけ（拠点・法人は絞らない。実施拠点は外注先・グループ工場も選べるため）。
-戻り値: [{'value': id, 'label', 'sub': 補足（区分の表示名・単位・版など）, 'kbn': 区分のコード（品目区分・版の状態など。無ければ None）}]
+戻り値: [{'value': id, 'label', 'sub': 補足（区分の表示名・単位・版など）, 'kbn': 区分のコード（品目区分・版の状態など。無ければ None）,
+         'tani': 品目の基準単位（'hinmoku' のとき。ほかは None。入力欄の数量の単位に出す）}]
 （表示名順）
 ```
 
@@ -2754,7 +2766,8 @@ JUCHU_SANSHOU・JUCHU_TOUROKU を画面の KENGEN に使う。DESIGN_NOTES 129�
 ```text
 品目の使用箇所（どの製品BOPのどのステップで投入・産出されるか）と、その品目を使う仕掛・在庫のロット（変更の影響確認用）。
 
-戻り値: {'wariate': [{'itm_cd'(製品),'han','shiyou_jun','koutei_group_mei','step_no','koutei_mei','tounyuu_sanshutsu_kbn'}],
+戻り値: {'wariate': [{'seihin_bop_id','itm_cd'(製品),'han','joutai_kbn'(製品BOP の版の状態),'shiyou_jun','koutei_group_mei',
+                      'step_no','koutei_mei','tounyuu_sanshutsu_kbn'}],
          'lots': [{'genpinhyo_no','butsuri_joutai_kbn','genzai_suuryou','kyoten_cd'}]}
 ```
 

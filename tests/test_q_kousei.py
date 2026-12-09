@@ -411,3 +411,149 @@ async def test_gamen_narabi_hakai_shounin(db, monkeypatch):
     # 工程グループの画面：ほかの版を使う製品
     k.open_group(g2["id"])
     assert any(n.get("gban") for n in k.nodes.values())
+
+
+def _walk_ctrls(c):
+    """部品の木を前から順にたどる（content・controls・actions）。"""
+    import flet as ft
+
+    yield c
+    for attr in ("content", "controls", "actions"):
+        v = getattr(c, attr, None)
+        if isinstance(v, ft.Control):
+            yield from _walk_ctrls(v)
+        elif isinstance(v, list):
+            for x in v:
+                if isinstance(x, ft.Control):
+                    yield from _walk_ctrls(x)
+
+
+def _texts_in(c) -> list[str]:
+    import flet as ft
+
+    return [x.value for x in _walk_ctrls(c) if isinstance(x, ft.Text) and isinstance(x.value, str)]
+
+
+def _keys_in(c) -> list[str]:
+    return [str(getattr(x, "key", None)) for x in _walk_ctrls(c) if getattr(x, "key", None) is not None]
+
+
+def _btn_kinds(c) -> list[str]:
+    return [x.data["btn_kind"] for x in _walk_ctrls(c) if isinstance(getattr(x, "data", None), dict) and "btn_kind" in x.data]
+
+
+async def test_gamen_fiori(db, monkeypatch):
+    """SAP Fiori風の製品構成（UI/UX レビュー A-1・A-2・A-5〜A-7・A-9・A-12）：全行の Object page が組み立てられ、
+    強調ボタンは1つまで、フッターは入力中（やめる／保存）だけ、業務エラーと承認の結果は見出しの直下、子を足す操作は
+    セクションの右上、新規の入力中は左の列を空のページにする、工程グループは左に一覧の列。"""
+    import types
+
+    ft = pytest.importorskip("flet")
+    import inspect
+
+    if "min_height" not in inspect.signature(ft.Container).parameters:
+        pytest.skip("共通部品が使う Container.min_height が無い版の flet（アプリは flet 1.1.4）")
+    from genpin.services import master
+    from genpin.ui import components as C
+    from genpin.ui import theme as T
+    from genpin.ui.screens import kousei as K
+
+    asked = []
+    monkeypatch.setattr(C, "confirm_dialog", lambda ctx, title, message, on_ok, **kw: asked.append((title, on_ok)))
+    ctx = types.SimpleNamespace(db=db, page=None, kengen_mode=False, demo_mode=True, log=lambda *a: None, prefs=None,
+                                notify=lambda *a, **k: None, navigate=lambda *a, **k: None)
+    ctx.user = await master.riyousha_settei(db, "admin")
+    assert K.FIORI_SURFACE is True
+    T.apply("fiori")
+    try:
+        k = K.Kousei(ctx, {})
+        await k.load()
+        k.draw()
+        right = k.parts["seihin"]["right"]
+        k.view = "seihin"
+        for b in k.bops:
+            k.bop_id, k.sel = b["seihin_bop_id"], ("bop",)
+            k.draw()
+            for key in list(k.nodes):
+                k.sel = key
+                k.draw()
+                page = right.content
+                assert page is not None and _btn_kinds(page).count("primary") <= 1, (b["itm_cd"], key)
+                assert len(page.controls) == 2, (b["itm_cd"], key)       # 見出しと本文だけ（フッターなし）
+        # 作成中の版：見出しの右に承認（強調）・削除、子を足す操作はセクション、版の札と要点
+        d = next(b for b in k.bops if b["joutai_kbn"] == "DRAFT")
+        k.open_bop(d["seihin_bop_id"])
+        page = right.content
+        keys, texts = _keys_in(page), _texts_in(page)
+        assert {"kb_shounin", "kb_sakujo", "kb_bi", "kb_usage", "kb_seni"} <= set(keys)
+        assert f"版{d['han']}" in texts and "適用開始日" in texts and texts.index("工程グループを足す") > texts.index("詳細")
+        # 子の行（工程）を選んでも親の製品の版・状態が見出しに出る。投入・産出を足すのはセクション
+        u = d["shiyou_kasho"][0]
+        k.pick(("s", u["bop_shiyou_kasho_id"], u["steps"][0]["koutei_group_step_id"]))
+        texts = _texts_in(right.content)
+        assert f"製品BOP 版{d['han']}" in texts and {"kb_in", "kb_out", "kb_kt", "kb_hy"} <= set(_keys_in(right.content))
+        # 業務エラー（空の版の承認など）は見出しの直下（「詳細」より前）
+        k.pick(("bop",))
+        k.err = GyoumuError("HOSHU_HISSU", koumoku="適用開始日")
+        k.draw()
+        texts = _texts_in(right.content)
+        head = C.split_message(k.err.message)[0]
+        assert head in texts and texts.index(head) < texts.index("詳細")
+        k.err = None
+        # 入力中：フッターは「やめる／保存」だけ、見出しに対象の場所
+        k.f_seni(k.bop)
+        page = right.content
+        assert len(page.controls) == 3 and set(_keys_in(page.controls[-1])) >= {"f_yameru", "f_hozon"}
+        assert "f_sakujo" not in _keys_in(page.controls[-1]) and f"{K._hin(d)} 版{d['han']}" in _texts_in(page)
+        k.form_yameru()
+        # 投入・部材の数量の欄の右に単位
+        w = next(x for s in u["steps"] for x in s["tounyuu"])
+        s = next(s for s in u["steps"] if w in s["tounyuu"])
+        k.f_wariate(k.bop, u, s, "IN", w)
+        assert w["kijun_tani"] in _texts_in(right.content)
+        k.form_yameru()
+        # 新規の入力中は左の列を空のページ（別の製品の木を残さない）
+        k.f_bop_shinki()
+        assert "新しい製品BOP を作成中" in _texts_in(k.parts["seihin"]["empty"]) and not k.parts["seihin"]["tree"].visible
+        k.form_yameru()
+        assert k.parts["seihin"]["tree"].visible and not k.parts["seihin"]["empty"].visible
+        # 工程グループ：左に一覧の列（版・状態の札つき）、中に木、右に中身
+        k.view = "group"
+        for g in k.groups:
+            k.group_id, k.gsel = g["koutei_group_id"], ("g",)
+            k.draw()
+            for key in list(k.nodes):
+                k.gsel = key
+                k.draw()
+                assert _btn_kinds(k.parts["group"]["right"].content).count("primary") <= 1, (g["koutei_group_cd"], key)
+        lst = _texts_in(k.parts["group"]["glist"])
+        assert all(f"{g['koutei_group_cd']}　{g['koutei_group_mei']}" in lst for g in k.groups) and "承認済" in lst
+        # 一覧：フィルターバー（検索・法人・版の状態を1行）
+        k.view = "ichiran"
+        k.draw()
+        assert {"f_houjin", "f_haishi", "f_clear", "ks_kensaku"} <= set(_keys_in(k.parts["ichiran"]["top"]))
+    finally:
+        T.apply("standard")
+
+
+async def test_hiraku_saki_to_tani(db):
+    """マスタ保守の行から製品構成で開く先（hiraku_saki）／品目の選択肢の基準単位（sentakushi の tani）／
+    品目の使用箇所に製品BOP の ID（マスタ参照の「製品構成で開く」）。"""
+    from genpin.services import master
+
+    rows = await kousei.kousei_ichiran(db)
+    b = next(x for x in rows if x["itm_cd"] == "FG-111X")
+    u = b["shiyou_kasho"][0]
+    s = u["steps"][0]
+    w = (s["tounyuu"] + s["sanshutsu"])[0]
+    assert await kousei.hiraku_saki(db, "M_SEIHIN_BOP", b["seihin_bop_id"]) == {"bop": b["seihin_bop_id"], "group": None}
+    assert (await kousei.hiraku_saki(db, "M_BOP_SHIYOU_KASHO", u["bop_shiyou_kasho_id"]))["bop"] == b["seihin_bop_id"]
+    assert (await kousei.hiraku_saki(db, "M_BOP_HINMOKU_WARIATE", w["bop_hinmoku_wariate_id"]))["bop"] == b["seihin_bop_id"]
+    assert await kousei.hiraku_saki(db, "M_KOUTEI_GROUP_STEP", s["koutei_group_step_id"]) == {"bop": None,
+                                                                                            "group": u["koutei_group_id"]}
+    assert await kousei.hiraku_saki(db, "M_HINMOKU", 1) == {"bop": None, "group": None}
+    assert kousei.hiraku_taishou("M_BOP_SENI") and not kousei.hiraku_taishou("M_HINMOKU")
+    items = await kousei.sentakushi(db, "hinmoku")
+    assert all(i["tani"] for i in items) and all(i["tani"] is None for i in await kousei.sentakushi(db, "kyoten"))
+    us = await master.hinmoku_shiyou_kasho(db, w["hinmoku_id"])
+    assert any(x["seihin_bop_id"] == b["seihin_bop_id"] and x["joutai_kbn"] == "APPROVED" for x in us["wariate"])
