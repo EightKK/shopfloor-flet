@@ -171,7 +171,11 @@ class Hoshu:
                                 on_error=on_err)
         if r:
             self.err = None
-            self.ctx.notify(f"{self.meta['jp']}を{'登録' if f['id'] is None else '変更'}しました")
+            # 使用箇所の保存で、今の版に無い工程を指したまま移せずに残った行（DESIGN_NOTES 249）
+            nokori = sum(x["kensuu"] for x in (r.get("tsukekae") or {}).get("nokori") or [])
+            self.ctx.notify(f"{self.meta['jp']}を{'登録' if f['id'] is None else '変更'}しました" + (
+                f"。今の版に無い工程を指す品目の割当など {nokori} 件は移せずに残っています（製品構成の見直す点から外せます）"
+                if nokori else ""), "warn" if nokori else "info")
             self.ctx.log("hoshu-hozon", {"table": self.table, "id": r["id"], "new": f["id"] is None})
             self.sel = r["id"]
             self.form = self.form_from(r, r["id"])
@@ -556,10 +560,10 @@ class Hoshu:
         if not r:
             return
         self.ctx.log("hoshu-kousei", {"table": self.table, "id": rid, **r})
-        if r["bop"]:
-            self.ctx.navigate("/kousei", bop=r["bop"])
+        if r["bop"]:      # sel：その行（品目の割当・工程など）を木で選んで開く
+            self.ctx.navigate("/kousei", bop=r["bop"], sel=r.get("sel"))
         elif r["group"]:
-            self.ctx.navigate("/kousei", group=r["group"])
+            self.ctx.navigate("/kousei", group=r["group"], sel=r.get("sel"))
 
     def close_form(self):
         self.form, self.sel, self.err = None, None, None
@@ -572,6 +576,17 @@ async def _read(name: str, data: bytes):
 
 async def build(ctx, params: dict) -> ft.Control:
     h = Hoshu(ctx, params)
+    # ほかの画面（製品構成など）から開いたとき：参照の列での絞り込み（?<列>=ID）と、選んでおく行（?row=ID）
+    for c in h.meta["columns"]:
+        if c["kind"] == "ref" and c["col"] in params and str(params[c["col"]]).isdigit():
+            v = int(params[c["col"]])
+            vals = await C.run_guarded(ctx, lambda t=c["ref_table"]: hoshu.hoshu_sentakushi(ctx.db, t)) or []
+            h.shibori = {c["col"]: v}
+            h.shibori_label = {c["col"]: next((i["label"] for i in vals if i["value"] == v), str(v))}
+            break
     await C.run_guarded(ctx, h.load)
-    h.draw()
+    if str(params.get("row", "")).isdigit() and any(r["id"] == int(params["row"]) for r in h.res["rows"]):
+        await h.pick_row(int(params["row"]))
+    else:
+        h.draw()
     return h.root

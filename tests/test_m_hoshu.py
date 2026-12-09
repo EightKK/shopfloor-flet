@@ -55,8 +55,13 @@ async def test_bop_han(db):
     with pytest.raises(GyoumuError) as e:                         # 承認済の版の子は変更できない
         await hoshu.hoshu_hozon(db, "admin", "M_BOP_HINMOKU_WARIATE", {"kousei_suuryou": "2"}, w)
     assert e.value.code == "HOSHU_HAN_KOTEI"
+    with pytest.raises(GyoumuError) as e:                         # 作成中の版（v3）があれば作らない（DESIGN_NOTES 251）
+        await hoshu.han_shinki(db, "admin", "M_SEIHIN_BOP", v2)
+    assert e.value.code == "HOSHU_HAN_SAKUSEI_CHUU_ARI" and e.value.detail["han"] == 3 and "版3" in e.value.message
+    from genpin.services import kousei
+    await kousei.sakujo(db, "admin", "M_SEIHIN_BOP", e.value.detail["draft_id"])
     n = await hoshu.han_shinki(db, "admin", "M_SEIHIN_BOP", v2)
-    assert n["han"] == 4                                          # v3（作成中）があるので 4
+    assert n["han"] == 4                                          # 削除した v3 の番号は使わないので 4
     cnt = lambda t, fk, i: db.query(f"SELECT count(*)::int AS n FROM {t} WHERE {fk} = $1 AND sakujo_flg = 0", [i])  # noqa: E731
     assert (await cnt("M_BOP_SHIYOU_KASHO", "seihin_bop_id", n["id"]))[0]["n"] == 3
     assert (await cnt("M_BOP_SENI", "seihin_bop_id", n["id"]))[0]["n"] == 4

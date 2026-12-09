@@ -11,6 +11,7 @@
     ctx.notify("登録しました")                              … 画面下のスナックバー（level: info / warn / error）
     await ctx.set_user("sato", "PL1")                      … 利用者・作業区を切り替えて上部バーを更新
     ctx.log("...")                                          … ブラウザの開発者コンソールへ（[GENPIN] 付き）
+    ctx.leave_guard = self.guard                            … 画面を離れる前に確かめること（入力の破棄の確認。下の説明）
 """
 from __future__ import annotations
 
@@ -47,6 +48,11 @@ class AppContext:
         self.screens: list = []            # 読み込めた画面モジュール（ホーム画面が入口を並べるのに使う）
         self.shell = None
         self.prefs = None                  # ft.SharedPreferences（見た目のテーマの保存。app.load_theme が用意する）
+        # 画面を離れる前に確かめること：leave_guard(proceed, on_cancel=None)。入力が変わっていなければすぐ proceed() を呼び、
+        # 変わっていれば破棄の確認を出して「破棄する」で proceed()、「入力に戻る」で on_cancel() を呼ぶ。シェルが左ナビ・上部バー・
+        # 画面内のリンク（ctx.navigate）・利用者の切替・ブラウザの戻るの前に問い合わせる。画面の build で登録し、シェルが画面を
+        # 作り直すたびに外す（ほかの画面に残らない）
+        self.leave_guard: Callable[..., Any] | None = None
         self._navigate: Callable[[str, dict], None] | None = None
         self._on_user_changed: Callable[[], Awaitable[None]] | None = None
         self.log = log
