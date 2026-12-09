@@ -494,8 +494,14 @@ class Shell:
 
     # ---- ルーティング ----
     def _navigate(self, route: str, params: dict):
+        kiroku = bool(params.pop("_kiroku", False))   # 画面を作り直さず、URL（ブラウザの履歴）だけを今の状態にする
         r = route + ("?" + urlencode(params) if params else "")
         log("navigate", r)
+        if kiroku:
+            if r != (self.page.route or ""):
+                self.kiroku_route = r
+                C.spawn(self.page.push_route, r)
+            return
         if r == (self.page.route or ""):
             C.spawn(self.render, r)
         else:
@@ -511,6 +517,10 @@ class Shell:
         return next((m for m in self.screens if m.ROUTE == "/"), None), ""
 
     async def on_route_change(self, e):
+        if e.route and e.route == getattr(self, "kiroku_route", None):
+            self.kiroku_route = None      # 画面の中の切替を URL に残しただけ（作り直さない。戻る・再読込ではこの URL から開く）
+            return
+        self.kiroku_route = None
         await self.render(e.route)
 
     async def render(self, route: str | None = None):

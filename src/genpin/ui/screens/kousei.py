@@ -4,18 +4,24 @@
 タブ
 - 一覧：すべての製品を「製品 ▸ 工程グループ ▸ 工程」の階層の表で見る（投入・部材、産出・変化、装置、作業標準）。
   検索は製品のほか、中で使う品目・工程・装置型式にも当たる（どの製品で使っているかを探せる）。
-- 並びは実際に流れる順の逆（進み方をたどった順。最後の工程が上で、下から上へ進むほど出来上がりに近づく）。工程の中も
-  産出が上、投入・部材が下。
+- 並びは「製品から（逆順）」（既定。最後の工程が上で、下から上へ進むほど出来上がりに近づく。工程の中も産出が上、
+  投入・部材が下）と「作る順」（最初の工程が上。工程の中は投入・部材が上）の切替。選んだ並びはブラウザに覚える
+  （SharedPreferences。DESIGN_NOTES 91・905）。木・一覧・部材表・右の欄の工程の並びをそろえる。
 - 製品の構成：1つの製品BOP（版）の木。行を選ぶと右に中身と操作（足す・直す・削除）。「部材表」で品目ごとの集計。
   入口の品目（最初の工程に投入する中間品）を作る製品BOP があれば、木・部材表・一覧の下に「元になる中間品」として
   遡って続けて出す（services/kousei.moto_bop。DESIGN_NOTES 94）。
 - 工程グループ：複数の製品で共有する工程グループの木（工程の並び・装置型式・進み方・使っている製品）。
 
 直せるのは作成中の版だけ（承認済は「新しい版」を作る）。作業標準・検査規格も同じで、承認した版が使われる（全製品に共通。
-DESIGN_NOTES 220）。装置型式・単位換算は版を持たないので、いつでも直せる（全製品に共通）。画面の右の入力欄は、選んだ行に合わせて必要な項目だけを出す。
+DESIGN_NOTES 220）。装置型式・単位換算は版を持たないので、いつでも直せる（全製品に共通。右の欄で「全製品に共通」の区画に
+分け、足す・外すの確認に効く製品BOP の数を出す。DESIGN_NOTES 903）。画面の右の入力欄は、選んだ行に合わせて必要な項目だけを出す。
+入力の途中で木の別の行・タブ・製品・版・並びを替えるときは、入力が変わっていれば破棄の確認を出す（DESIGN_NOTES 906）。
+承認の前に、対象・廃止になる版・前の版との差・影響（未完了の製造指示、前の版を使う製品BOP）を見せる（DESIGN_NOTES 904）。
+タブ・製品・工程グループの切替は URL（view・bop・group）に残す（戻る・再読込・URL の受け渡しで同じ所を開く）。
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 
 import flet as ft
@@ -38,13 +44,23 @@ CARD = False
 VIEWS = [("ichiran", "一覧"), ("seihin", "製品の構成"), ("group", "工程グループ")]
 FORM_W = 340
 INDENT = 22
-JOUTAI_BADGE = {"APPROVED": "ok", "DRAFT": "primary", "OBSOLETE": "neutral"}
-ICHIRAN_COLS = [("工程グループ・工程（上が最後）", 5), ("産出・変化", 5), ("投入・部材", 5), ("装置", 3), ("作業標準", 3)]
+JOUTAI_BADGE = {"APPROVED": "ok", "DRAFT": "warn", "OBSOLETE": "neutral"}   # 作成中は品目の種類の札（投入）と色を分ける
+NARABI = [("gyaku", "製品から（逆順）"), ("jun", "作る順")]
+NARABI_UE = {"gyaku": "上が製品・最後の工程", "jun": "上が最初の工程"}
+NARABI_PREF_KEY = "genpin_kousei_narabi"     # 並びの選択（SharedPreferences＝ブラウザの localStorage）
+HIN_KUBUN = [("すべて", None), ("原材料", "RAW"), ("中間品", "MID"), ("製品", "FG")]
 
 
-def _gyaku(rows: list[dict]) -> list[dict]:
-    """実際に流れる順の逆（最後の工程が上。下から上へ進むほど出来上がりに近づく）。"""
-    return sorted(rows, key=lambda r: -r["nagare_jun"])
+def ichiran_cols(narabi: str) -> list[tuple[str, int]]:
+    """一覧の列（並びに合わせて、作る順なら投入・部材を産出より前に置く）。"""
+    jun = narabi == "jun"
+    io = [("投入・部材", 5), ("産出・変化", 5)] if jun else [("産出・変化", 5), ("投入・部材", 5)]
+    return [(f"工程グループ・工程（{'上が最初' if jun else '上が最後'}）", 5)] + io + [("装置", 3), ("作業標準", 3)]
+
+
+def _narabi(rows: list[dict], narabi: str) -> list[dict]:
+    """実際に流れる順（nagare_jun。進み方をたどった順）に並べる。gyaku＝逆（最後の工程が上）、jun＝作る順（最初が上）。"""
+    return sorted(rows, key=lambda r: r["nagare_jun"] if narabi == "jun" else -r["nagare_jun"])
 
 
 def _tsugi(u: dict) -> str:
@@ -138,6 +154,9 @@ class Kousei:
         self.nodes: dict = {}
         self.form: dict | None = None
         self.err = None
+        self.narabi = "gyaku"               # gyaku（製品から。既定）／jun（作る順）。load_narabi で覚えた値を読む
+        self.kekka: tuple | None = None     # 承認の結果（右の欄の上に残す1行：(文, 種類)）
+        self.url: str | None = None         # URL に残した今の状態（view・bop・group）
         self.skeleton()
 
     def skeleton(self):
@@ -162,11 +181,9 @@ class Kousei:
             self.parts[v] = {"box": box, "top": top, "list": lst, "right": right}
         bar = ft.Container()
         lst = ft.Column(spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)
-        cell = lambda c, w: ft.Container(c, expand=w)  # noqa: E731
-        head = ft.Container(ft.Row([cell(C.txt(n, T.FS_SMALL, color=T.SUB, bold=True), w) for n, w in ICHIRAN_COLS], spacing=12),
-                            padding=ft.Padding.symmetric(horizontal=10, vertical=10), bgcolor=T.HEAD_BG, border_radius=T.RADIUS)
+        head = ft.Container(padding=ft.Padding.symmetric(horizontal=10, vertical=10), bgcolor=T.HEAD_BG, border_radius=T.RADIUS)
         self.parts["ichiran"] = {"box": ft.Container(ft.Column([bar, head, lst], spacing=10, expand=True), padding=16,
-                                                     expand=True), "top": bar, "list": lst}
+                                                     expand=True), "top": bar, "list": lst, "head": head}
 
     def skeleton_fiori(self):
         """SAP Fiori風（T.LAYOUT == "fiori"）の骨組み。タブは白い帯（C.fiori_page）。
@@ -182,13 +199,11 @@ class Kousei:
             self.parts[v] = {"box": box, "top": top, "list": lst, "right": right}
         bar = ft.Container()
         lst = ft.Column(spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)
-        cell = lambda c, w: ft.Container(c, expand=w)  # noqa: E731
-        head = ft.Container(ft.Row([cell(C.txt(n, T.FS_SMALL, color=T.SUB, bold=True), w) for n, w in ICHIRAN_COLS], spacing=12),
-                            padding=ft.Padding.symmetric(horizontal=10, vertical=10), bgcolor=T.HEAD_BG,
+        head = ft.Container(padding=ft.Padding.symmetric(horizontal=10, vertical=10), bgcolor=T.HEAD_BG,
                             border=T.border_bottom(T.HEAD_LINE) if T.HEAD_LINE else None,
                             border_radius=None if T.HEAD_LINE else T.RADIUS)
         self.parts["ichiran"] = {"box": C.fcl(ft.Container(ft.Column([bar, head, lst], spacing=10, expand=True), padding=16)),
-                                 "top": bar, "list": lst}
+                                 "top": bar, "list": lst, "head": head}
 
     # ------------------------------------------------------------------ 状態
     @property
@@ -223,30 +238,107 @@ class Kousei:
         await C.run_guarded(self.ctx, self.load)
         self.draw()
 
-    async def set_view(self, i: int):
-        self.view, self.form, self.err = VIEWS[i][0], None, None
-        self.draw()
-        self.ctx.log("kousei-view", self.view)
+    async def load_narabi(self):
+        """覚えた並びを読む（読めなければ既定の「製品から」）。"""
+        prefs = getattr(self.ctx, "prefs", None)
+        if prefs is None:
+            return
+        try:
+            v = await asyncio.wait_for(prefs.get(NARABI_PREF_KEY), 3)
+        except Exception:  # noqa: BLE001  (保存先が使えないときは既定のまま)
+            return
+        if v in dict(NARABI):
+            self.narabi = v
+
+    def set_narabi(self, i: int):
+        def go():
+            self.narabi = NARABI[i][0]
+            self.draw()
+            self.ctx.log("kousei-narabi", self.narabi)
+            prefs = getattr(self.ctx, "prefs", None)
+            if prefs is not None:
+                C.spawn(prefs.set, NARABI_PREF_KEY, self.narabi)
+        self.guard(go)
+
+    def narabi_bar(self) -> ft.Control:
+        """木の上の並びの行：今の向き（上が何か）と切替。"""
+        i = [k for k, _ in NARABI].index(self.narabi)
+        return ft.Row([ft.Icon(ft.Icons.SWAP_VERT, size=20, color=T.SUB),
+                       C.txt(NARABI_UE[self.narabi], T.FS_SUB, color=T.SUB, bold=True, expand=True),
+                       C.view_switch([n for _, n in NARABI], i, self.set_narabi, keys=["k_narabi_gyaku", "k_narabi_jun"])],
+                      spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    def jun(self, rows: list[dict]) -> list[dict]:
+        return _narabi(rows, self.narabi)
+
+    # ---------------- 入力中のフォームを守る
+    def dirty(self) -> bool:
+        """フォームの値が開いた時から変わっているか。"""
+        f = self.form
+        return bool(f) and any((f["vals"].get(k) or "") != (v or "") for k, v in f["orig"].items())
+
+    def guard(self, fn):
+        """フォームの入力が変わっていれば破棄の確認を出し、「破棄する」で fn を呼ぶ。変わっていなければすぐ呼ぶ
+        （木の別の行・タブ・製品・版・並びの切替の前。DESIGN_NOTES 906）。"""
+        if not self.dirty():
+            return fn()
+
+        def ok():
+            self.form, self.err = None, None
+            self.ctx.log("kousei-hakai", True)
+            return fn()
+
+        C.confirm_dialog(self.ctx, "入力の破棄", f"「{self.form['title']}」の保存していない入力を破棄します。", ok,
+                         ok_text="破棄する", cancel_text="入力に戻る", danger=True)
+        return None
+
+    def kiroku(self):
+        """今のタブ・製品・工程グループを URL に残す（画面は作り直さない）。"""
+        p = {"view": self.view}
+        if self.view == "seihin" and self.bop_id:
+            p["bop"] = self.bop_id
+        if self.view == "group" and self.group_id:
+            p["group"] = self.group_id
+        key = repr(sorted(p.items()))
+        if self.url is None:
+            self.url = key        # 開いた直後（URL は開いたときのまま）
+            return
+        if key != self.url:
+            self.url = key
+            self.ctx.navigate(ROUTE, _kiroku=True, **p)
+
+    def set_view(self, i: int):
+        def go():
+            self.view, self.form, self.err, self.kekka = VIEWS[i][0], None, None, None
+            self.draw()
+            self.ctx.log("kousei-view", self.view)
+        self.guard(go)
 
     def open_bop(self, bid: int):
-        self.view, self.bop_id, self.sel, self.form, self.err, self.sub = "seihin", bid, ("bop",), None, None, "nagare"
-        self.tojita = set()
-        self.draw()
-        self.ctx.log("kousei-view", {"view": "seihin", "bop": bid})
+        def go():
+            self.view, self.bop_id, self.sel, self.form, self.err, self.sub = "seihin", bid, ("bop",), None, None, "nagare"
+            self.tojita, self.kekka = set(), None
+            self.draw()
+            self.ctx.log("kousei-view", {"view": "seihin", "bop": bid})
+        self.guard(go)
 
     def open_group(self, gid: int):
-        self.view, self.group_id, self.gsel, self.form, self.err = "group", gid, ("g",), None, None
-        self.draw()
-        self.ctx.log("kousei-view", {"view": "group", "group": gid})
+        def go():
+            self.view, self.group_id, self.gsel, self.form, self.err, self.kekka = "group", gid, ("g",), None, None, None
+            self.draw()
+            self.ctx.log("kousei-view", {"view": "group", "group": gid})
+        self.guard(go)
 
     def pick(self, key: tuple):
-        if self.view == "group":
-            self.gsel = key
-        else:
-            self.sel = key
-        self.form, self.err = None, None
-        self.draw()
-        self.ctx.log("kousei-pick", list(key))
+        def go():
+            if self.view == "group":
+                self.gsel = key
+            else:
+                self.sel = key
+            self.form, self.err, self.kekka = None, None, None
+            self.draw()
+            self.ctx.log("kousei-pick", list(key))
+        self.guard(go)
 
     # ------------------------------------------------------------------ 保存・削除
     async def run(self, fn, done, *, select: tuple | None = None, after=None):
@@ -258,7 +350,7 @@ class Kousei:
         r = await C.run_guarded(self.ctx, fn, on_error=on_err)
         if r is None:
             return None
-        self.err, self.form = None, None
+        self.err, self.form, self.kekka = None, None, None
         if select:
             if self.view == "group":
                 self.gsel = select
@@ -275,13 +367,15 @@ class Kousei:
     def start_form(self, title: str, table: str, fields: list[dict], *, row_id=None, vals: dict | None = None,
                    labels: dict | None = None, fixed: dict | None = None, save=None, done: str | None = None,
                    sakujo: tuple | None = None, select=None):
-        """右の欄を入力欄にする。fields=[{'col','jp','kind'（text/int/num/date/multi/choice）,'required','items','hint'}]。
+        """右の欄を入力欄にする。fields=[{'col','jp','kind'（text/int/num/date/multi/choice）,'required','items','hint',
+        'kubun'（選ぶ欄の区分の絞り込み）,'note'（値から欄の下の札を作る関数）}]。
         save(values) を渡さなければ hoshu.hoshu_hozon(table, …)。sakujo=(表, ID, 名前) で「削除」を出す。
         select(結果) は保存後に選ぶ行のキーを返す。"""
         self.form = {"title": title, "table": table, "id": row_id, "fields": fields,
                      "vals": {f["col"]: "" for f in fields} | {k: ("" if v is None else str(v)) for k, v in (vals or {}).items()},
                      "labels": dict(labels or {}), "fixed": dict(fixed or {}), "save": save,
-                     "done": done or f"{title}を保存しました", "sakujo": sakujo, "select": select}
+                     "done": done or f"{title}を保存しました", "sakujo": sakujo, "select": select, "kbn": {}}
+        self.form["orig"] = dict(self.form["vals"])     # 破棄の確認に使う（開いた時の値）
         self.err = None
         self.draw()
         self.ctx.log("kousei-form", title)
@@ -322,30 +416,65 @@ class Kousei:
             if not fm:
                 return
             fm["vals"][f["col"]] = "" if v in (None, "") else str(v)
-            fm["labels"][f["col"]] = next((i["label"] for i in items if i["value"] == v), "") if v not in (None, "") else ""
+            it = next((i for i in items if i["value"] == v), None) if v not in (None, "") else None
+            fm["labels"][f["col"]] = it["label"] if it else ""
+            fm["kbn"][f["col"]] = it.get("kbn") if it else None
             for dep in f.get("clears", []):
                 fm["vals"][dep], fm["labels"][dep] = "", ""
             self.draw()
 
-        C.choice_dialog(self.ctx, f["jp"], items, chosen, height=420)
+        C.choice_dialog(self.ctx, f["jp"], items, chosen, height=420, kubun=f.get("kubun"), kakusu=f.get("kakusu"))
 
-    def ask_sakujo(self, table: str, row_id: int, mei: str, *, ko: str = "", select: tuple | None = None):
-        """削除の確認。ko＝一緒に消える中身の説明。"""
+    def ask_sakujo(self, table: str, row_id: int, mei: str, *, ko: str = "", select: tuple | None = None,
+                   eikyou: str = ""):
+        """削除の確認。ko＝一緒に消える中身の説明。eikyou＝版の無いもの（全製品に共通）の、効く製品BOP の数の文。"""
         async def go():
             await self.run(lambda: kousei.sakujo(self.db, self.u["user_cd"], table, row_id), f"{mei}を削除しました",
                            select=select or (("g",) if self.view == "group" else ("bop",)))
 
-        C.confirm_dialog(self.ctx, "削除", f"{mei}を削除します。" + (f"{ko}も一緒に消えます。" if ko else ""), go,
+        C.confirm_dialog(self.ctx, "削除", f"{mei}を削除します。" + (f"{ko}も一緒に消えます。" if ko else "") + eikyou, go,
                          ok_text="削除する", danger=True)
 
     async def sentaku(self, shurui: str, houjin_id=None) -> list[dict]:
         return await kousei.sentakushi(self.db, shurui, houjin_id)
+
+    async def hin_items(self, houjin_id, yoto: str) -> list[dict]:
+        """品目の選択肢。yoto＝IN（原材料・中間品を先に）／OUT（中間品・製品を先に）／BOP（製品・中間品を先に。製品BOP の
+        ある品目は補足に版と状態）。"""
+        items = await self.sentaku("hinmoku", houjin_id)
+        jun = {"IN": ["RAW", "MID", "FG"], "OUT": ["MID", "FG", "RAW"], "BOP": ["FG", "MID", "RAW"]}[yoto]
+        if yoto == "BOP":
+            for it in items:
+                hs = [b for b in self.bops if b["hinmoku_id"] == it["value"] and b["joutai_kbn"] != "OBSOLETE"]
+                if hs:
+                    it["sub"] = (it.get("sub") or "") + "　BOP あり " + "・".join(
+                        f"版{b['han']} {label('HAN_JOUTAI_KBN', b['joutai_kbn'])}" for b in hs)
+        return sorted(items, key=lambda i: jun.index(i.get("kbn")) if i.get("kbn") in jun else len(jun))
+
+    def kyoutsuu(self, *, koutei_id=None, hinmoku_id=None) -> int:
+        """版の無い付帯情報が効く製品BOP の数（廃止の版を除く。DESIGN_NOTES 903）。"""
+        return len(kousei.kyoutsuu_seihin(self.bops, koutei_id=koutei_id, hinmoku_id=hinmoku_id))
 
     # ------------------------------------------------------------------ 入力欄の定義（製品BOP）
     def f_bop_shinki(self):
         hid = self.u.get("houjin_id")
 
         async def save(v):
+            hs = [b for b in self.bops if str(b["hinmoku_id"]) == str(v.get("hinmoku_id")) and b["joutai_kbn"] != "OBSOLETE"]
+            draft = next((b for b in hs if b["joutai_kbn"] == "DRAFT"), None)
+            ok = next((b for b in hs if b["joutai_kbn"] == "APPROVED"), None)
+            if draft:      # 同じ品目に作成中の版があれば、それを開く（空の版を増やさない。DESIGN_NOTES 907）
+                C.confirm_dialog(self.ctx, "作成中の版があります",
+                                 f"{_hin(draft)} には版{draft['han']}（作成中）があります。この版を開いて直します。",
+                                 lambda: self.form_drop_and(lambda: self.open_bop(draft["seihin_bop_id"])),
+                                 ok_text="この版を開く", cancel_text="戻る")
+                return None
+            if ok:         # 承認済の版があれば、中身を写した新しい版を作る
+                C.confirm_dialog(self.ctx, "承認済の版があります",
+                                 f"{_hin(ok)} には版{ok['han']}（承認済）があります。中身を写した新しい版を作って直します。",
+                                 lambda: self.form_drop_and(lambda: self.han_shinki("M_SEIHIN_BOP", ok["seihin_bop_id"])),
+                                 ok_text="写して作る", cancel_text="戻る")
+                return None
             han = max([b["han"] for b in self.bops if str(b["hinmoku_id"]) == str(v.get("hinmoku_id"))] or [0]) + 1
             return await hoshu.hoshu_hozon(self.db, self.u["user_cd"], "M_SEIHIN_BOP", {**v, "han": han})
 
@@ -354,10 +483,15 @@ class Kousei:
 
         self.start_form("新しい製品BOP", "M_SEIHIN_BOP", [
             {"col": "hinmoku_id", "jp": "作る品目（最終の品目）", "kind": "choice", "required": True,
-             "items": lambda: self.sentaku("hinmoku", hid)},
+             "items": lambda: self.hin_items(hid, "BOP"), "kubun": HIN_KUBUN},
             {"col": "tekiyou_kaishi_bi", "jp": "適用開始日", "kind": "date"}],
             vals={"tekiyou_kaishi_bi": date.today().isoformat()}, fixed={"houjin_id": hid}, save=save,
             done="製品BOP（作成中の版）を作りました", select=lambda r: after(r) or ("bop",))
+
+    async def form_drop_and(self, fn):
+        """フォームを閉じてから fn（確認ダイアログで別の操作へ回すとき）。"""
+        self.form, self.err = None, None
+        await C.call(fn)
 
     def f_bop_henshuu(self, b: dict):
         self.start_form("適用開始日", "M_SEIHIN_BOP", [{"col": "tekiyou_kaishi_bi", "jp": "適用開始日", "kind": "date"}],
@@ -372,11 +506,40 @@ class Kousei:
              "items": lambda: self.sentaku("kyoten")},
             {"col": "hyoujun_lt", "jp": "標準LT（日）", "kind": "num"}]
         if u:
-            self.start_form("工程グループ（使用箇所）", "M_BOP_SHIYOU_KASHO", fields, row_id=u["bop_shiyou_kasho_id"],
+            uid = u["bop_shiyou_kasho_id"]
+
+            async def hozon(v):
+                return await hoshu.hoshu_hozon(self.db, self.u["user_cd"], "M_BOP_SHIYOU_KASHO", v, uid)
+
+            async def save(v):
+                gid = v.get("koutei_group_id")
+                if str(gid) == str(u["koutei_group_id"]) or not str(gid or "").isdigit():
+                    return await hozon(v)
+                # 別の工程グループ（別の版など）に付け替える：割当などを同じ工程へ移す（DESIGN_NOTES 901）
+                mi = await kousei.tsukekae_mitooshi(self.db, uid, int(gid))
+                n = mi["wariate"] + mi["kyoten"] + mi["seni"]
+                if mi["utsusenai"] or not n:
+                    return await hozon(v)       # 移せないときはサービスが件数と工程名で止める
+                parts = [f"品目の割当 {mi['wariate']} 件" if mi["wariate"] else "",
+                         f"実施拠点の上書き {mi['kyoten']} 件" if mi["kyoten"] else "",
+                         f"進み方の入る工程 {mi['seni']} 件" if mi["seni"] else ""]
+                g = self.form["labels"].get("koutei_group_id") or ""
+
+                async def go():
+                    await self.run(lambda: hozon(v), "工程グループを付け替えました（割当も移しました）",
+                                   after=lambda r: self._select(("u", uid)))
+
+                C.confirm_dialog(self.ctx, "工程グループの付け替え",
+                                 f"{g} に付け替えます。{'・'.join(p for p in parts if p)}を新しい版の同じ工程へ移します。",
+                                 go, ok_text="付け替える", cancel_text="戻る")
+                return None
+
+            self.start_form("工程グループ（この製品での使い方）", "M_BOP_SHIYOU_KASHO", fields, row_id=uid,
                             vals={"shiyou_jun": u["shiyou_jun"], "koutei_group_id": u["koutei_group_id"],
                                   "kitei_jisshi_kyoten_id": u["kitei_jisshi_kyoten_id"], "hyoujun_lt": _q(u["hyoujun_lt"])},
                             labels={"koutei_group_id": f"{u['koutei_group_cd']}　{u['koutei_group_mei']}",
-                                    "kitei_jisshi_kyoten_id": f"{u['kitei_jisshi_kyoten_cd']}　{u['kitei_jisshi_kyoten_mei']}"})
+                                    "kitei_jisshi_kyoten_id": f"{u['kitei_jisshi_kyoten_cd']}　{u['kitei_jisshi_kyoten_mei']}"},
+                            save=save, done="工程グループを保存しました")
             return
         us = b["shiyou_kasho"]
         last = us[-1] if us else None
@@ -394,19 +557,32 @@ class Kousei:
 
     def f_wariate(self, b: dict, u: dict, s: dict, io: str, w: dict | None = None):
         hin = {"col": "hinmoku_id", "jp": "品目", "kind": "choice", "required": True,
-               "items": lambda: self.sentaku("hinmoku", b["houjin_id"])}
+               "items": lambda: self.hin_items(b["houjin_id"], io), "kubun": HIN_KUBUN}
         if io == "IN":
+            # 投入か部材かは品目で決まる（kousei の主材の決め方）。選んだ品目の扱いを欄の下の札で見せる
+            outs = {x["hinmoku_id"] for uu in b["shiyou_kasho"] for st in uu["steps"] for x in st["sanshutsu"]}
+
+            def note(vals, kbn):
+                v = vals.get("hinmoku_id")
+                if not str(v or "").isdigit():
+                    return None
+                shu = (kbn or "RAW") != "RAW" or int(v) in outs or int(v) == b["hinmoku_id"]
+                return C.badge("投入（流す品目）" if shu else "部材（現品票をスキャンして使う）", "primary" if shu else "neutral")
+
+            hin["note"] = note
             fields = [hin, {"col": "kousei_suuryou", "jp": "構成数量（投入1あたり。品目の基準単位）", "kind": "num"}]
         else:
             fields = [hin, {"col": "sanshutsu_hiritsu", "jp": "産出比率（1＝全量）", "kind": "num"},
                       {"col": "hyoujun_budomari", "jp": "標準歩留（1＝100%）", "kind": "num"}]
-        name = "投入品目" if io == "IN" else "産出品目"
         if w:
+            name = ("投入品目" if w["shuzai"] else "部材") if io == "IN" else "産出品目"
             self.start_form(name, "M_BOP_HINMOKU_WARIATE", fields, row_id=w["bop_hinmoku_wariate_id"],
                             vals={"hinmoku_id": w["hinmoku_id"], "kousei_suuryou": _q(w["kousei_suuryou"]),
                                   "sanshutsu_hiritsu": _q(w["sanshutsu_hiritsu"]), "hyoujun_budomari": _q(w["hyoujun_budomari"])},
                             labels={"hinmoku_id": f"{_hin(w)}　{w['hinmoku_mei']}"})
+            self.form["kbn"]["hinmoku_id"] = w["hinmoku_kbn"]
             return
+        name = "投入・部材" if io == "IN" else "産出品目"
         self.start_form(f"{name}を足す", "M_BOP_HINMOKU_WARIATE", fields,
                         vals={"kousei_suuryou": "1"} if io == "IN" else {"sanshutsu_hiritsu": "1"},
                         fixed={"bop_shiyou_kasho_id": u["bop_shiyou_kasho_id"], "koutei_group_step_id": s["koutei_group_step_id"],
@@ -465,11 +641,20 @@ class Kousei:
     async def katashiki_tasu(self, houjin_id: int, s: dict):
         have = {k["souchi_katashiki_id"] for k in s["souchi_katashiki"]}
         items = [i for i in await self.sentaku("souchi_katashiki", houjin_id) if i["value"] not in have]
+        n = self.kyoutsuu(koutei_id=s["koutei_id"])
 
         async def chosen(v):
             vals = {"houjin_id": houjin_id, "koutei_id": s["koutei_id"], "souchi_katashiki_id": v}
-            await self.run(lambda: hoshu.hoshu_hozon(self.db, self.u["user_cd"], "M_KOUTEI_SOUCHI_KATASHIKI", vals),
-                           f"{s['koutei_mei']} で使える装置型式を足しました")
+            mei = next((i["label"] for i in items if i["value"] == v), "")
+
+            async def go():
+                await self.run(lambda: hoshu.hoshu_hozon(self.db, self.u["user_cd"], "M_KOUTEI_SOUCHI_KATASHIKI", vals),
+                               f"{s['koutei_mei']} で使える装置型式を足しました")
+
+            # 版を持たず、この工程を使うすべての製品に効く（DESIGN_NOTES 903）
+            C.confirm_dialog(self.ctx, "装置型式を足す",
+                             f"{s['koutei_mei']} で使える装置型式に {mei} を足します。この工程を使う製品BOP {n} 件に効きます。",
+                             go, ok_text="足す")
 
         C.choice_dialog(self.ctx, f"{s['koutei_mei']} で使える装置型式", items, chosen, height=420,
                         empty_text="足せる装置型式がありません")
@@ -512,24 +697,19 @@ class Kousei:
                         vals={"tejun_no": max([x["tejun_no"] for x in h["tejun"]] or [0]) + 1},
                         fixed={"sagyou_hyoujun_id": h["sagyou_hyoujun_id"]}, done="手順を足しました")
 
-    async def han_shinki_ko(self, table: str, row_id: int):
-        """工程に付く版の表（検査規格）の新しい版（作成中）を作り、作った版を選ぶ。"""
-        await self.run(lambda: hoshu.han_shinki(self.db, self.u["user_cd"], table, row_id),
-                       "新しい版（作成中）を作りました。直してから承認してください",
-                       after=lambda r: self._select(self.sel[:-1] + (r["id"],)))
-
     async def hyoujun_han(self, h: dict):
         await self.run(lambda: hoshu.han_shinki(self.db, self.u["user_cd"], "M_SAGYOU_HYOUJUN", h["sagyou_hyoujun_id"]),
                        "作業標準の新しい版（作成中）を作りました。直してから承認してください",
                        after=lambda r: self._select(self.sel[:-1] + (r["id"],)))
 
-    def f_kansan(self, b: dict, w: dict, k: dict | None = None):
+    def f_kansan(self, b: dict, w: dict, k: dict | None = None, n_k: int | None = None):
         fields = [{"col": "tani", "jp": "単位（例：フープ、箱）", "kind": "text", "required": True},
                   {"col": "kansan_keisuu", "jp": f"1 単位が何 {w['kijun_tani']} か", "kind": "num", "required": True}]
         if k:
-            self.start_form("単位換算", "M_HINMOKU_TANI_KANSAN", fields, row_id=k["hinmoku_tani_kansan_id"],
+            self.start_form("単位換算（全製品に共通）", "M_HINMOKU_TANI_KANSAN", fields, row_id=k["hinmoku_tani_kansan_id"],
                             vals={"tani": k["tani"], "kansan_keisuu": _q(k["kansan_keisuu"])},
-                            sakujo=("M_HINMOKU_TANI_KANSAN", k["hinmoku_tani_kansan_id"], f"単位換算（{k['tani']}）"))
+                            sakujo=("M_HINMOKU_TANI_KANSAN", k["hinmoku_tani_kansan_id"], f"単位換算（{k['tani']}）",
+                                    f"この品目を使う製品BOP {n_k} 件に効きます。" if n_k is not None else ""))
             return
         self.start_form("単位換算を足す", "M_HINMOKU_TANI_KANSAN", fields,
                         fixed={"houjin_id": b["houjin_id"], "hinmoku_id": w["hinmoku_id"]}, done="単位換算を足しました")
@@ -626,29 +806,57 @@ class Kousei:
         await self.run(lambda: hoshu.han_shinki(self.db, self.u["user_cd"], table, row_id),
                        "新しい版（作成中）を作りました。直してから承認してください", after=after)
 
-    def han_shounin(self, table: str, row_id: int):
+    async def han_shounin(self, table: str, row_id: int):
+        """承認の確認：対象と版、廃止になる版、前の承認済の版との差、影響（DESIGN_NOTES 904）。結果は右の欄の上に残す。"""
+        m = await C.run_guarded(self.ctx, lambda: kousei.shounin_mitooshi(self.db, table, row_id))
+        if m is None:
+            return
         tsukau = "これからの検査に使われます" if table == "M_KENSA_KIKAKU" else (
             "これからの作業に使われます" if table == "M_SAGYOU_HYOUJUN" else "これから発行する現品票に使われます")
+        lines: list[ft.Control] = [C.txt(f"{m['taishou']} を承認します。承認すると直せなくなります。", T.FS_BODY, bold=True)]
+        if m["mae"]:
+            lines.append(C.status_line(f"版{m['mae']['han']}（承認済）は廃止になります", "warn", size=T.FS_SUB, wrap=True))
+            lines.append(C.txt("前の版との違い", T.FS_SMALL, color=T.SUB, bold=True))
+            lines += [C.txt(f"・{x}", T.FS_SUB) for x in m["sa"]]
+        if m["kyuuhan_shiji"]:
+            lines.append(C.status_line(f"版{m['mae']['han']}で未完了の製造指示 {len(m['kyuuhan_shiji'])} 件は、版{m['mae']['han']}のまま"
+                                       f"作り切ります（{'、'.join(m['kyuuhan_shiji'][:5])}"
+                                       f"{' ほか' if len(m['kyuuhan_shiji']) > 5 else ''}）", "info", size=T.FS_SUB, wrap=True))
+        if m["eikyou_bop"]:
+            lines.append(C.status_line(f"版{m['mae']['han']}を使う製品BOP {len(m['eikyou_bop'])} 件は、承認後は廃止の版を使うことに"
+                                       "なります。製品ごとに新しい版を作って付け替えてください", "warn", size=T.FS_SUB, wrap=True))
+            lines += [C.txt(f"・{_hin(p)} {p['hinmoku_mei'] or ''}　版{p['han']} {label('HAN_JOUTAI_KBN', p['joutai_kbn'])}",
+                            T.FS_SUB) for p in m["eikyou_bop"]]
+        if m["kakunin"]:
+            lines.append(C.status_line(f"見直す点 {len(m['kakunin'])} 件（右の欄）", "warn", size=T.FS_SUB, wrap=True))
 
         def done(r):
+            if table == "M_KOUTEI_GROUP":
+                n = len(m["eikyou_bop"])
+                text = (f"承認しました。製品BOP {n} 件は前の版のままです。製品の構成で新しい版を作って付け替えてください"
+                        if n else "承認しました。製品BOP の工程グループに選べます")
+                self.kekka = (text, "warn" if n else "ok")
+                return text
             kyuu = r.get("kyuuhan_shiji") or []   # 廃止した版の未完了の製造指示（旧版のまま作り切れる。DESIGN_NOTES 219）
-            return f"承認しました。{tsukau}" + (f"（旧版の未完了の製造指示 {len(kyuu)} 件）" if kyuu else "")
+            text = f"承認しました。{tsukau}" + (f"（旧版の未完了の製造指示 {len(kyuu)} 件は旧版のまま）" if kyuu else "")
+            self.kekka = (text, "ok")
+            return text
 
         async def go():
             await self.run(lambda: hoshu.han_shounin(self.db, self.u["user_cd"], table, row_id), done)
 
-        C.confirm_dialog(self.ctx, "承認", "この版を承認します。承認すると直せなくなり、前の承認済の版は廃止になります。", go,
-                         ok_text="承認する")
+        C.confirm_dialog(self.ctx, "承認", ft.Column(lines, spacing=8, tight=True), go, ok_text="承認する", cancel_text="戻る")
 
     # ------------------------------------------------------------------ 描画
     def draw(self):
         idx = [k for k, _ in VIEWS].index(self.view)
-        counts = [len({b["hinmoku_id"] for b in self.bops}), None, None]
+        counts = [len(self.ichiran_rows()), None, None]     # 一覧：表に出ている製品BOP の数（検索・絞り込みに合わせる）
         self.tabs_box.content = C.tabs([(n, counts[i]) for i, (_, n) in enumerate(VIEWS)], idx, self.set_view)
         {"ichiran": self.v_ichiran, "seihin": self.v_seihin, "group": self.v_group}[self.view]()
         box = self.parts[self.view]["box"]
         if self.body_box.content is not box:
             self.body_box.content = box
+        self.kiroku()
         try:
             self.root.update()
         except Exception:  # noqa: BLE001
@@ -696,23 +904,33 @@ class Kousei:
                             on_click=lambda e, k=key: self.pick(k), ink=True, key="n_" + "_".join(str(x) for x in key))
 
     # ---------------- 一覧
+    def ichiran_hit(self, b: dict) -> bool:
+        if self.houjin and b["houjin_cd"] != self.houjin:
+            return False
+        if not self.haishi and b["joutai_kbn"] == "OBSOLETE":
+            return False
+        ken = self.kensaku.lower()
+        return not ken or ken in self.bop_text(b)
+
+    def ichiran_rows(self) -> list[dict]:
+        return [b for b in self.bops if self.ichiran_hit(b)]
+
     def v_ichiran(self):
         houjins = sorted({b["houjin_cd"] for b in self.bops})
-        ken = self.kensaku.lower()
+        rows = self.ichiran_rows()
 
-        def hit(b: dict) -> bool:
-            if self.houjin and b["houjin_cd"] != self.houjin:
-                return False
-            if not self.haishi and b["joutai_kbn"] == "OBSOLETE":
-                return False
-            return not ken or ken in self.bop_text(b)
-
-        rows = [b for b in self.bops if hit(b)]
-
-        async def on_search(v):
+        def search(v: str):
             self.kensaku = v.strip()
+            if self.kensaku:            # 当たった製品だけを開く
+                self.hiraki = {b["seihin_bop_id"] for b in self.ichiran_rows()}
             self.draw()
-            self.ctx.log("kousei-kensaku", {"q": self.kensaku, "kensuu": len([b for b in self.bops if hit(b)])})
+            self.ctx.log("kousei-kensaku", {"q": self.kensaku, "kensuu": len(self.ichiran_rows())})
+
+        def clear():
+            self.kensaku, self.houjin, self.haishi = "", None, False
+            self.hiraki = {b["seihin_bop_id"] for b in self.bops if b["joutai_kbn"] == "APPROVED"}
+            self.draw()
+            self.ctx.log("kousei-kensaku", {"q": "", "kensuu": len(self.ichiran_rows())})
 
         def set_houjin(h):
             self.houjin = h
@@ -726,62 +944,87 @@ class Kousei:
             self.hiraki = {b["seihin_bop_id"] for b in rows} if on else set()
             self.draw()
 
+        q = C.text_input(self.kensaku, hint="検索（製品・品目・工程・装置型式）", on_submit=search, expand=True, key="ks_kensaku")
+        kensaku_btns = [C.outline_button("検索", lambda: search(q.value or ""), width=96, height=46, key="ks_kensaku_btn",
+                                         icon=ft.Icons.SEARCH),
+                        C.button("条件を消す", clear, kind="text", width=120, height=46, key="ks_clear",
+                                 disabled=not (self.kensaku or self.houjin or self.haishi))]
         fb = lambda t, on, sel, key: C.button(t, on, selected=sel, height=46, key=key)  # noqa: E731
+        narabi = C.view_switch([n for _, n in NARABI], [k for k, _ in NARABI].index(self.narabi), self.set_narabi,
+                               keys=["k_narabi_gyaku", "k_narabi_jun"])
         if C.is_fiori():
             # List report：上に検索と法人の絞り込み（フィルターの帯）、表の上に「製品BOP（件数）」と表に効く操作
             bar = ft.Column([
-                ft.Row([C.text_input(self.kensaku, hint="検索（製品・品目・工程・装置型式）", on_submit=on_search,
-                                     expand=True, key="ks_kensaku")], vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ft.Row([q] + kensaku_btns, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 ft.Row([fb("すべての法人", lambda: set_houjin(None), self.houjin is None, "ks_h_all")]
                        + [fb(f"法人{h}", lambda hh=h: set_houjin(hh), self.houjin == h, f"ks_h_{h}") for h in houjins]
                        + [ft.Container(expand=True), fb("廃止の版も出す", toggle_haishi, self.haishi, "ks_haishi")],
                        spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 C.list_toolbar("製品BOP", len(rows), actions=[
+                    narabi,
                     C.button("すべて開く", lambda: all_open(True), kind="text", width=130, height=46, key="ks_open"),
                     C.button("すべて畳む", lambda: all_open(False), kind="text", width=130, height=46, key="ks_close")]
                     + ([C.primary_button("新規", self.shinki_bop, width=110, height=46, icon=ft.Icons.ADD, key="ks_shinki")]
                        if self.can_edit else []))], spacing=12)
         else:
-            bar = None
-        bar = bar or ft.Column([
-            ft.Row([C.text_input(self.kensaku, hint="検索（製品・品目・工程・装置型式）", on_submit=on_search, expand=True,
-                                 key="ks_kensaku"),
-                    C.outline_button("すべて開く", lambda: all_open(True), width=130, height=46, key="ks_open"),
-                    C.outline_button("すべて畳む", lambda: all_open(False), width=130, height=46, key="ks_close")]
-                   + ([C.primary_button("新規", self.shinki_bop, width=110, height=46, icon=ft.Icons.ADD, key="ks_shinki")]
-                      if self.can_edit else []), spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            ft.Row([fb("すべての法人", lambda: set_houjin(None), self.houjin is None, "ks_h_all")]
-                   + [fb(f"法人{h}", lambda hh=h: set_houjin(hh), self.houjin == h, f"ks_h_{h}") for h in houjins]
-                   + [ft.Container(expand=True),
-                      fb("廃止の版も出す", toggle_haishi, self.haishi, "ks_haishi")], spacing=8)], spacing=8)
+            bar = ft.Column([
+                ft.Row([q] + kensaku_btns + ([C.primary_button("新規", self.shinki_bop, width=110, height=46, icon=ft.Icons.ADD,
+                                                               key="ks_shinki")] if self.can_edit else []),
+                       spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ft.Row([fb("すべての法人", lambda: set_houjin(None), self.houjin is None, "ks_h_all")]
+                       + [fb(f"法人{h}", lambda hh=h: set_houjin(hh), self.houjin == h, f"ks_h_{h}") for h in houjins]
+                       + [fb("廃止の版も出す", toggle_haishi, self.haishi, "ks_haishi"), ft.Container(expand=True),
+                          C.outline_button("すべて開く", lambda: all_open(True), width=120, height=46, key="ks_open"),
+                          C.outline_button("すべて畳む", lambda: all_open(False), width=120, height=46, key="ks_close")],
+                       spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ft.Row([ft.Icon(ft.Icons.SWAP_VERT, size=20, color=T.SUB),
+                        C.txt(NARABI_UE[self.narabi], T.FS_SUB, color=T.SUB, bold=True, expand=True), narabi],
+                       spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)], spacing=8)
+        self.parts["ichiran"]["head"].content = self.ichiran_head()
         body: list[ft.Control] = []
         for b in rows:
             opened = b["seihin_bop_id"] in (self.hiraki or set())
             body.append(self.ichiran_seihin(b, opened))
             if not opened:
                 continue
-            self.ichiran_usages(b, body)
-            for m in kousei.moto_bop(self.bops, b):   # 元になる中間品の製品BOP（遡り）
-                mb = m["bop"]
-                body.append(ft.Container(
-                    ft.Row([ft.Icon(ft.Icons.SUBDIRECTORY_ARROW_RIGHT, size=20, color=T.PRIMARY),
-                            C.badge("元の中間品", "primary"), C.txt(_hin(mb), T.FS_BODY, bold=True),
-                            C.txt(mb["hinmoku_mei"], T.FS_BODY),
-                            C.txt(_moto_sub(m, self.bops), T.FS_SMALL, color=T.SUB, expand=True),
-                            C.button("構成を開く", lambda i=mb["seihin_bop_id"]: self.open_bop(i), kind="text", height=40,
-                                     width=120, key=f"ks_moto_{b['seihin_bop_id']}_{mb['seihin_bop_id']}")],
-                           spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                    padding=ft.Padding.only(left=6 + INDENT * (m["dan"] - 1), right=4, top=6, bottom=6),
-                    bgcolor=T.SELECTED_BG, border=T.border_bottom()))
-                self.ichiran_usages(mb, body)
+            motos = kousei.moto_bop(self.bops, b)   # 元になる中間品の製品BOP（遡り）
+            if self.narabi == "jun":
+                # 作る順：先に作る元の中間品（いちばん遠い元から）を製品の工程の前に出す
+                for m in reversed(motos):
+                    self.ichiran_moto(b, m, body)
+                self.ichiran_usages(b, body)
+            else:
+                self.ichiran_usages(b, body)
+                for m in motos:
+                    self.ichiran_moto(b, m, body)
         if not rows:
-            body.append(C.empty_state("当てはまる製品がありません"))
+            jouken = [f"検索「{self.kensaku}」" if self.kensaku else "", f"法人{self.houjin}" if self.houjin else "",
+                      "" if self.haishi else "廃止の版は除く"]
+            body.append(C.empty_state("当てはまる製品がありません（" + "・".join(x for x in jouken if x) + "）"))
         self.fill(bar, body)
 
+    def ichiran_head(self) -> ft.Control:
+        cell = lambda c, w: ft.Container(c, expand=w)  # noqa: E731
+        return ft.Row([cell(C.txt(n, T.FS_SMALL, color=T.SUB, bold=True), w) for n, w in ichiran_cols(self.narabi)], spacing=12)
+
+    def ichiran_moto(self, b: dict, m: dict, body: list):
+        mb = m["bop"]
+        body.append(ft.Container(
+            ft.Row([ft.Icon(ft.Icons.SUBDIRECTORY_ARROW_RIGHT, size=20, color=T.PRIMARY),
+                    C.badge("元の中間品", "primary"), C.txt(_hin(mb), T.FS_BODY, bold=True),
+                    C.txt(mb["hinmoku_mei"], T.FS_BODY),
+                    C.txt(_moto_sub(m, self.bops), T.FS_SMALL, color=T.SUB, expand=True),
+                    C.button("構成を開く", lambda i=mb["seihin_bop_id"]: self.open_bop(i), kind="text", height=40,
+                             width=120, key=f"ks_moto_{b['seihin_bop_id']}_{mb['seihin_bop_id']}")],
+                   spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            padding=ft.Padding.only(left=6 + INDENT * (m["dan"] - 1), right=4, top=6, bottom=6),
+            bgcolor=T.SELECTED_BG, border=T.border_bottom()))
+        self.ichiran_usages(mb, body)
+
     def ichiran_usages(self, b: dict, body: list):
-        """一覧：製品BOP の工程グループと工程の行（流れる順の逆）。"""
+        """一覧：製品BOP の工程グループと工程の行（並びの切替に合わせる）。"""
         multi = len(b["shiyou_kasho"]) > 1
-        for u in _gyaku(b["shiyou_kasho"]):
+        for u in self.jun(b["shiyou_kasho"]):
             body.append(ft.Container(
                 ft.Row([ft.Icon(ft.Icons.LAYERS_OUTLINED, size=18, color=T.SUB),
                         C.txt(f"{u['shiyou_jun']}　{u['koutei_group_mei']}", T.FS_BODY, bold=True),
@@ -792,7 +1035,7 @@ class Kousei:
                               T.FS_SMALL, color=T.SUB, expand=True)], spacing=8,
                        vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 padding=ft.Padding.only(left=10 + INDENT, right=10, top=8, bottom=8), border=T.border_bottom()))
-            for s in _gyaku(u["steps"]):
+            for s in self.jun(u["steps"]):
                 body.append(self.ichiran_step(u, s))
 
     @staticmethod
@@ -830,14 +1073,25 @@ class Kousei:
             padding=ft.Padding.only(left=6, right=4, top=6, bottom=6), bgcolor=T.PANEL_BG, border=T.border_bottom(T.LINE_STRONG),
             on_click=toggle, ink=True, key=f"ks_bop_{bid}")
 
+    @staticmethod
+    def step_text(s: dict) -> str:
+        parts = [s["koutei_cd"], s["koutei_mei"] or ""]
+        for w in s["tounyuu"] + s["sanshutsu"]:
+            parts += [w["itm_cd"], w["sub1"] or "", w["hinmoku_mei"] or ""]
+        for k in s["souchi_katashiki"]:
+            parts += [k["souchi_katashiki_cd"], k["souchi_katashiki_mei"] or ""] + [x["souchi_cd"] for x in k["souchi"]]
+        return " ".join(parts).lower()
+
     def ichiran_step(self, u: dict, s: dict) -> ft.Control:
-        ins = [(f"{_hin(w)} {w['hinmoku_mei']}　{C.fmt_qty(w['kousei_suuryou'])} {w['kijun_tani']}", w["shuzai"],
-                T.TEXT if w["shuzai"] else T.SUB) for w in s["tounyuu"]]
+        ken = self.kensaku.lower()
+        hit = lambda w: bool(ken) and ken in f"{w['itm_cd']} {w['sub1'] or ''} {w['hinmoku_mei'] or ''}".lower()  # noqa: E731
+        ins = [(f"{_hin(w)} {w['hinmoku_mei']}　{C.fmt_qty(w['kousei_suuryou'])} {w['kijun_tani']}", w["shuzai"] or hit(w),
+                T.PRIMARY_DARK if hit(w) else (T.TEXT if w["shuzai"] else T.SUB)) for w in s["tounyuu"]]
         outs: list = []
         for w in s["sanshutsu"]:
             r = w["sanshutsu_hiritsu"]
             outs.append((f"{_hin(w)} {w['hinmoku_mei']}" + (f"　比率 {C.fmt_qty(r)}" if r is not None and r != 1 else "")
-                         + f"　{w['kijun_tani']}", True))
+                         + f"　{w['kijun_tani']}", True, T.PRIMARY_DARK if hit(w) else T.TEXT))
         h = _henka_text(s["henka"])
         if h:
             outs.append(ft.Row([C.badge(h[0], h[1])], tight=True))
@@ -849,40 +1103,54 @@ class Kousei:
         first = ft.Container(ft.Column([C.txt(f"{s['step_no']}　{s['koutei_mei']}", T.FS_BODY, bold=True),
                                         C.txt(sub, T.FS_SMALL, color=T.SUB)], spacing=0, tight=True),
                              padding=ft.Padding.only(left=INDENT * 2))
-        cells = [first, _lines(outs), _lines(ins), _lines(kat), _lines(hy)]
-        return ft.Container(ft.Row([ft.Container(c, expand=w) for c, (_n, w) in zip(cells, ICHIRAN_COLS)], spacing=12,
-                                   vertical_alignment=ft.CrossAxisAlignment.START),
-                            padding=ft.Padding.symmetric(horizontal=10, vertical=8), border=T.border_bottom())
+        io = [_lines(ins), _lines(outs)] if self.narabi == "jun" else [_lines(outs), _lines(ins)]
+        cells = [first] + io + [_lines(kat), _lines(hy)]
+        atari = bool(ken) and ken in self.step_text(s)     # 検索で当たった工程の行に地を付ける
+        return ft.Container(ft.Row([ft.Container(c, expand=w) for c, (_n, w) in zip(cells, ichiran_cols(self.narabi))],
+                                   spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
+                            padding=ft.Padding.symmetric(horizontal=10, vertical=8), border=T.border_bottom(),
+                            bgcolor=T.SELECTED_BG if atari else None, key=f"ks_step_{u['bop_shiyou_kasho_id']}_{s['koutei_group_step_id']}"
+                            if atari else None)
 
     def shinki_bop(self):
-        self.view = "seihin"
-        self.f_bop_shinki()
+        def go():
+            self.view, self.kekka = "seihin", None
+            self.f_bop_shinki()
+        self.guard(go)
 
     # ---------------- 製品の構成
     def choose_seihin(self):
-        items = [{"value": b["seihin_bop_id"], "label": f"{_hin(b)}　{b['hinmoku_mei']}",
+        items = [{"value": b["seihin_bop_id"], "label": f"{_hin(b)}　{b['hinmoku_mei']}", "kbn": b["joutai_kbn"],
                   "sub": f"法人{b['houjin_cd']}　版{b['han']}　{label('HAN_JOUTAI_KBN', b['joutai_kbn'])}"} for b in self.bops]
-        C.choice_dialog(self.ctx, "製品BOP を選ぶ", items, self.open_bop, height=460)
+        C.choice_dialog(self.ctx, "製品BOP を選ぶ", items, self.open_bop, height=460, search=True,
+                        kakusu=("廃止の版も出す", lambda i: i.get("kbn") == "OBSOLETE"))
+
+    def shinki_chuu(self) -> bool:
+        """新しい製品BOP を入力しているところか（左の木は空にする）。"""
+        return bool(self.form) and self.form["table"] == "M_SEIHIN_BOP" and self.form["id"] is None
 
     def v_seihin(self):
         b = self.bop
-        if not b:
-            self.fill(None, [C.empty_state("製品BOP がありません")]
+        if self.shinki_chuu() or not b:
+            self.fill(None, [C.empty_state("新しい製品BOP を作成中" if self.form else "製品BOP がありません")]
                       + ([C.primary_button("新しい製品BOP を作る", self.f_bop_shinki, key="kb_shinki")]
                          if self.can_edit and not self.form else []), self.panel(lambda: ft.Column([])))
             return
         self.nodes = {("bop",): {"kind": "bop"}}
 
-        def set_sub(v):
-            self.sub = v
-            self.draw()
+        def set_sub(i):
+            def go():
+                self.sub = ("nagare", "buzai")[i]
+                self.draw()
+            self.guard(go)
 
-        top = ft.Row([C.button(f"{_hin(b)}　{b['hinmoku_mei']}", self.choose_seihin, height=T.BTN_H, expand=True,
-                               icon=ft.Icons.UNFOLD_MORE, sub=f"版{b['han']}　{label('HAN_JOUTAI_KBN', b['joutai_kbn'])}",
-                               key="kb_seihin"),
-                      C.button("工程の流れ", lambda: set_sub("nagare"), selected=self.sub == "nagare", width=124, key="kb_nagare"),
-                      C.button("部材表", lambda: set_sub("buzai"), selected=self.sub == "buzai", width=96, key="kb_buzai")],
-                     spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        top = ft.Column([
+            ft.Row([C.button(f"{_hin(b)}　{b['hinmoku_mei']}", lambda: self.guard(self.choose_seihin), height=T.BTN_H,
+                             expand=True, icon=ft.Icons.UNFOLD_MORE,
+                             sub=f"版{b['han']}　{label('HAN_JOUTAI_KBN', b['joutai_kbn'])}", key="kb_seihin"),
+                    C.view_switch(["工程の流れ", "部材表"], 0 if self.sub == "nagare" else 1, set_sub, keys=["kb_nagare", "kb_buzai"])],
+                   spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            self.narabi_bar()], spacing=6)
         tree = self.seihin_tree(b)      # 部材表のときも、右の欄が行を引けるよう木は作る
         if self.sel not in self.nodes:
             self.sel = ("bop",)
@@ -890,34 +1158,43 @@ class Kousei:
         self.fill(top, [self.buzai_table(b)] if self.sub == "buzai" else tree, self.panel(self.p_seihin))
 
     def seihin_tree(self, b: dict) -> list[ft.Control]:
-        rows: list[ft.Control] = [self.tree_row(("bop",), 0, ft.Icons.INVENTORY_2_OUTLINED, f"{_hin(b)}　{b['hinmoku_mei']}",
-                                                bold=True, badges=[C.badge(f"版{b['han']}", "neutral"), _joutai(b["joutai_kbn"])],
-                                                sub=f"法人{b['houjin_cd']}　適用開始 {b['tekiyou_kaishi_bi'] or '—'}")]
-        self.usage_rows(b, rows)
-        self.seni_rows(b, rows)
+        """製品の構成の木。作る順のときは、先に作る元の中間品（いちばん遠い元から）を製品の上に出す。"""
+        head = self.tree_row(("bop",), 0, ft.Icons.INVENTORY_2_OUTLINED, f"{_hin(b)}　{b['hinmoku_mei']}",
+                             bold=True, badges=[C.badge(f"版{b['han']}", "neutral"), _joutai(b["joutai_kbn"])]
+                             + ([C.badge(f"見直す {len(b['kakunin'])}", "warn")] if b["kakunin"] and b["joutai_kbn"] != "OBSOLETE"
+                                else []),
+                             sub=f"法人{b['houjin_cd']}　適用開始 {b['tekiyou_kaishi_bi'] or '—'}")
+        mine: list[ft.Control] = [head]
+        self.usage_rows(b, mine)
+        self.seni_rows(b, mine)
         motos = kousei.moto_bop(self.bops, b)
+        moto_rows: list[ft.Control] = []
         if motos:
-            rows.append(ft.Container(C.txt("元になる中間品（遡り）", T.FS_SMALL, color=T.SUB, bold=True),
-                                     padding=ft.Padding.only(left=6, top=18, bottom=4)))
-        for m in motos:
+            moto_rows.append(ft.Container(C.txt("元になる中間品（先に作る）" if self.narabi == "jun" else "元になる中間品（遡り）",
+                                                T.FS_SMALL, color=T.SUB, bold=True),
+                                          padding=ft.Padding.only(left=6, top=18 if self.narabi != "jun" else 4, bottom=4)))
+        for m in (reversed(motos) if self.narabi == "jun" else motos):
             mb = m["bop"]
             key = ("mb", mb["seihin_bop_id"])
             self.nodes[key] = {"kind": "mb", "m": m, "moto": mb}
-            rows.append(self.tree_row(key, 0, ft.Icons.SUBDIRECTORY_ARROW_RIGHT, f"{_hin(mb)}　{mb['hinmoku_mei']}", bold=True,
-                                      icon_color=T.PRIMARY, badges=[C.badge("元の中間品", "primary")],
-                                      sub=_moto_sub(m, self.bops),
-                                      trailing=C.button("構成を開く", lambda i=mb["seihin_bop_id"]: self.open_bop(i),
-                                                        kind="text", height=40, width=120,
-                                                        key=f"kb_moto_{mb['seihin_bop_id']}")))
-            self.usage_rows(mb, rows, moto=mb)
-        return rows
+            moto_rows.append(self.tree_row(key, 0, ft.Icons.SUBDIRECTORY_ARROW_RIGHT, f"{_hin(mb)}　{mb['hinmoku_mei']}", bold=True,
+                                           icon_color=T.PRIMARY, badges=[C.badge("元の中間品", "primary")],
+                                           sub=_moto_sub(m, self.bops),
+                                           trailing=C.button("構成を開く", lambda i=mb["seihin_bop_id"]: self.open_bop(i),
+                                                             kind="text", height=40, width=120,
+                                                             key=f"kb_moto_{mb['seihin_bop_id']}")))
+            self.usage_rows(mb, moto_rows, moto=mb)
+        if self.narabi == "jun" and motos:
+            return moto_rows + [ft.Container(height=14)] + mine
+        return mine + moto_rows
 
     def usage_rows(self, b: dict, rows: list, moto: dict | None = None):
         """製品の構成の木：工程グループ（使用箇所）と、その中の工程・品目などの行。moto＝元になる中間品の製品BOP の行
         （右の欄はその製品BOP の中身を出す）。"""
         ex = {"moto": moto} if moto else {}
         multi = len(b["shiyou_kasho"]) > 1
-        for u in _gyaku(b["shiyou_kasho"]):
+        mi = self.minaosu(b)
+        for u in self.jun(b["shiyou_kasho"]):
             uid = u["bop_shiyou_kasho_id"]
             ukey = ("u", uid)
             self.nodes[ukey] = {"kind": "u", "u": u, **ex}
@@ -928,6 +1205,7 @@ class Kousei:
                 self.draw()
 
             rows.append(self.tree_row(ukey, 1, ft.Icons.LAYERS_OUTLINED, f"{u['shiyou_jun']}　{u['koutei_group_mei']}", bold=True,
+                                      badges=[C.badge("見直す", "warn")] if (uid, None) in mi else None,
                                       sub=f"{u['koutei_group_cd']} 版{u['koutei_group_han']}　{u['kitei_jisshi_kyoten_cd']} "
                                           f"{u['kitei_jisshi_kyoten_mei']}"
                                           + (f"　標準LT {C.fmt_qty(u['hyoujun_lt'])}日" if u["hyoujun_lt"] is not None else "")
@@ -960,14 +1238,22 @@ class Kousei:
                                            else "進み方がまだありません", T.FS_SUB, color=T.FAINT),
                                      padding=ft.Padding.only(left=6 + INDENT, top=4, bottom=8)))
 
+    def minaosu(self, b: dict) -> set:
+        """見直す点のある場所 {(使用箇所 ID, ステップ ID または None)}（木の行に「見直す」の札。廃止の版は出さない）。"""
+        if b["joutai_kbn"] == "OBSOLETE":
+            return set()
+        return {(x["bop_shiyou_kasho_id"], x["koutei_group_step_id"]) for x in b.get("kakunin_ichi") or []
+                if x["bop_shiyou_kasho_id"]}
+
     def seihin_steps(self, b: dict, u: dict, rows: list, moto: dict | None = None):
         uid = u["bop_shiyou_kasho_id"]
         ex = {"moto": moto} if moto else {}
-        for s in _gyaku(u["steps"]):
+        mi = self.minaosu(b)
+        for s in self.jun(u["steps"]):
             sid = s["koutei_group_step_id"]
             skey = ("s", uid, sid)
             self.nodes[skey] = {"kind": "s", "u": u, "s": s, **ex}
-            badges = []
+            badges = [C.badge("見直す", "warn")] if (uid, sid) in mi else []
             if s["step_shubetsu_kbn"] != "INHOUSE":
                 badges.append(C.badge(label("STEP_SHUBETSU_KBN", s["step_shubetsu_kbn"]), "warn"))
             h = _henka_text(s["henka"])
@@ -977,20 +1263,22 @@ class Kousei:
                                       badges=badges,
                                       sub=f"{s['jisshi_kyoten_cd']} {s['jisshi_kyoten_mei']}" + ("（この工程だけ別の拠点）"
                                                                                                  if s["uwagaki"] else "")))
+            outs, ins = [], []
             for w in s["sanshutsu"]:
                 key = ("w", w["bop_hinmoku_wariate_id"])
                 self.nodes[key] = {"kind": "w", "u": u, "s": s, "w": w, "io": "OUT", **ex}
                 r = w["sanshutsu_hiritsu"]
-                rows.append(self.tree_row(key, 3, ft.Icons.LOGOUT, f"{_hin(w)}　{w['hinmoku_mei']}", icon_color=T.GREEN,
+                outs.append(self.tree_row(key, 3, ft.Icons.LOGOUT, f"{_hin(w)}　{w['hinmoku_mei']}", icon_color=T.GREEN,
                                           badges=[C.badge("産出", "ok")],
                                           trailing=(f"比率 {C.fmt_qty(r)}　" if r is not None and r != 1 else "") + w["kijun_tani"]))
             for w in s["tounyuu"]:
                 key = ("w", w["bop_hinmoku_wariate_id"])
                 self.nodes[key] = {"kind": "w", "u": u, "s": s, "w": w, "io": "IN", **ex}
-                rows.append(self.tree_row(key, 3, ft.Icons.LOGIN, f"{_hin(w)}　{w['hinmoku_mei']}",
-                                          icon_color=T.PRIMARY if w["shuzai"] else T.SUB,
-                                          badges=[C.badge("投入" if w["shuzai"] else "部材", "primary" if w["shuzai"] else "neutral")],
-                                          trailing=f"{C.fmt_qty(w['kousei_suuryou'])} {w['kijun_tani']}"))
+                ins.append(self.tree_row(key, 3, ft.Icons.LOGIN, f"{_hin(w)}　{w['hinmoku_mei']}",
+                                         icon_color=T.PRIMARY if w["shuzai"] else T.SUB,
+                                         badges=[C.badge("投入" if w["shuzai"] else "部材", "primary" if w["shuzai"] else "neutral")],
+                                         trailing=f"{C.fmt_qty(w['kousei_suuryou'])} {w['kijun_tani']}"))
+            rows += (ins + outs) if self.narabi == "jun" else (outs + ins)   # 作る順は投入・部材が先
             for k in s["souchi_katashiki"]:
                 key = ("kt", uid, sid, k["koutei_souchi_katashiki_id"])
                 self.nodes[key] = {"kind": "kt", "u": u, "s": s, "k": k, **ex}
@@ -1014,34 +1302,49 @@ class Kousei:
                                           trailing=f"項目 {x['koumoku_suu']}"))
 
     def buzai_table(self, b: dict) -> ft.Control:
-        """部材表。元になる中間品の製品BOP があれば、その部材表も下に続ける（遡り）。"""
+        """部材表。元になる中間品の製品BOP があれば、その部材表も続ける（遡り。作る順なら先に作る元を上に）。"""
         motos = kousei.moto_bop(self.bops, b)
         if not motos:
-            return self.buzai_one(b)
-        out: list[ft.Control] = [self.buzai_one(b)]
-        for m in motos:
+            return ft.Column([self.buzai_one(b)], spacing=8)
+        own = [self.buzai_one(b)]
+        others: list[ft.Control] = []
+        for m in (reversed(motos) if self.narabi == "jun" else motos):
             mb = m["bop"]
-            out.append(ft.Container(ft.Row([ft.Icon(ft.Icons.SUBDIRECTORY_ARROW_RIGHT, size=20, color=T.PRIMARY),
-                                             C.badge("元の中間品", "primary"),
-                                             C.txt(f"{_hin(mb)}　{mb['hinmoku_mei']}", T.FS_BODY, bold=True),
-                                             C.txt(_moto_sub(m, self.bops), T.FS_SMALL, color=T.SUB, expand=True)],
-                                            spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                                    padding=ft.Padding.only(top=14, bottom=2)))
-            out.append(self.buzai_one(mb))
-        return ft.Column(out, spacing=8)
+            others.append(ft.Container(ft.Row([ft.Icon(ft.Icons.SUBDIRECTORY_ARROW_RIGHT, size=20, color=T.PRIMARY),
+                                                C.badge("元の中間品", "primary"),
+                                                C.txt(f"{_hin(mb)}　{mb['hinmoku_mei']}", T.FS_BODY, bold=True),
+                                                C.txt(_moto_sub(m, self.bops), T.FS_SMALL, color=T.SUB, expand=True)],
+                                               spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                                       padding=ft.Padding.only(top=14, bottom=2)))
+            others.append(self.buzai_one(mb))
+        if self.narabi == "jun":
+            seihin = ft.Container(ft.Row([ft.Icon(ft.Icons.INVENTORY_2_OUTLINED, size=20, color=T.SUB),
+                                          C.txt(f"{_hin(b)}　{b['hinmoku_mei']}", T.FS_BODY, bold=True)], spacing=8),
+                                  padding=ft.Padding.only(top=14, bottom=2))
+            return ft.Column(others + [seihin] + own, spacing=8)
+        return ft.Column(own + others, spacing=8)
 
     def buzai_one(self, b: dict) -> ft.Control:
-        mei = {"BUZAI": ("部材", "neutral"), "SHUZAI": ("投入品", "primary"), "SANSHUTSU": ("産出品", "ok")}
-        t = C.Table([("種類", 96), ("品目", 4), ("投入する工程・数量", 5), ("産出する工程", 4)], scroll=False)
+        mei = {"BUZAI": ("部材", "neutral"), "SHUZAI": ("流す品目", "primary"), "SANSHUTSU": ("産出品", "ok")}
+        t = C.Table([("種類", 96), ("品目", 4), ("投入する工程（順番-工程）・数量", 5), ("製品1あたり", 2), ("産出する工程", 4)],
+                    scroll=False)
         rows = []
-        for x in kousei.buzai_hyou(b):
+        xs = kousei.buzai_hyou(b)
+        if self.narabi != "jun":         # 製品から：出来る品目 → 流す品目 → 部材
+            order = {"SANSHUTSU": 0, "SHUZAI": 1, "BUZAI": 2}
+            xs = sorted(xs, key=lambda x: order[x["shurui"]])
+        jun = (lambda v: v) if self.narabi == "jun" else (lambda v: list(reversed(v)))  # noqa: E731
+        for x in xs:
             rows.append([ft.Row([C.badge(*mei[x["shurui"]])], tight=True),
                          ft.Column([C.txt(_hin(x), T.FS_BODY, bold=True),
                                     C.txt(f"{x['hinmoku_mei']}　{x['kijun_tani']}", T.FS_SMALL, color=T.SUB)], spacing=0, tight=True),
-                         _lines([f"{i['basho']}　{C.fmt_qty(i['kousei_suuryou'])} {x['kijun_tani']}" for i in x["tounyuu"]]),
+                         _lines([f"{i['basho']}　{C.fmt_qty(i['kousei_suuryou'])} {x['kijun_tani']}" for i in jun(x["tounyuu"])]),
+                         C.txt(f"{C.fmt_qty(x['seihin_atari'])} {x['kijun_tani']}" if x["seihin_atari"] is not None
+                               else ("—" if x["shurui"] != "BUZAI" else "求められない"), T.FS_SUB,
+                               color=T.TEXT if x["seihin_atari"] is not None else T.FAINT),
                          _lines([o["basho"] + (f"　比率 {C.fmt_qty(o['sanshutsu_hiritsu'])}"
                                                if o["sanshutsu_hiritsu"] is not None and o["sanshutsu_hiritsu"] != 1 else "")
-                                 for o in x["sanshutsu"]])])
+                                 for o in jun(x["sanshutsu"])])])
         t.set_rows(rows, empty_text="品目の割当がありません")
         return t.control
 
@@ -1054,59 +1357,111 @@ class Kousei:
             body.controls.append(C.error_to_panel(self.err))
         return body
 
+    def field_err(self) -> tuple[str | None, str | None]:
+        """業務エラーが入力欄の1つの話なら、その欄の列と文（必須・値の誤り）。"""
+        f, e = self.form, self.err
+        if not f or e is None or getattr(e, "code", None) not in ("HOSHU_HISSU", "HOSHU_ATAI_FUSEI"):
+            return None, None
+        koumoku = (getattr(e, "detail", None) or {}).get("koumoku")
+        try:
+            jp = {c["col"]: c["jp"] for c in hoshu.hoshu_meta(f["table"])["columns"]}
+        except Exception:  # noqa: BLE001
+            return None, None
+        col = next((fd["col"] for fd in f["fields"] if jp.get(fd["col"]) == koumoku), None)
+        if not col:
+            return None, None
+        return col, ("入れてください" if e.code == "HOSHU_HISSU" else e.message)
+
     def form_panel(self) -> ft.Control:
         f = self.form
         ctrls: list[ft.Control] = []
         focus = True
+        err_col, err_text = self.field_err()
         for fd in f["fields"]:
             col = fd["col"]
-            lab = fd["jp"] + ("＊" if fd.get("required") else "")
+            lab = fd["jp"] + ("（必須）" if fd.get("required") else "")
             v = f["vals"].get(col, "")
-            if fd["kind"] == "choice":
+            bad = col == err_col
+            if fd["kind"] == "choice" and C.is_smartcraft():
+                # SmartCraft風：選ぶ欄も入力欄と同じ形（枠線にラベルが浮く欄）
+                ctl = C.float_field(lab, f["labels"].get(col) or (v if v else "選ぶ"), (lambda x=fd: self.form_choose(x)),
+                                    active=bool(v), key=f"f_{col}")
+            elif fd["kind"] == "choice":
                 ctl = C.button(f["labels"].get(col) or (v if v else "選ぶ"), (lambda x=fd: self.form_choose(x)),
                                selected=bool(v), height=48, key=f"f_{col}")
+                if bad:
+                    ctl.border = T.border_all(T.RED, 2)
             elif fd["kind"] == "multi":
                 ctl = ft.TextField(value=v, multiline=True, min_lines=2, max_lines=6, text_size=T.FS_BODY,
-                                   border_color=T.LINE_STRONG, focused_border_color=T.PRIMARY, border_radius=T.RADIUS,
+                                   border_color=T.RED if bad else T.LINE_STRONG, focused_border_color=T.PRIMARY,
+                                   border_radius=T.RADIUS,
                                    bgcolor=T.SURFACE, content_padding=ft.Padding.symmetric(horizontal=12, vertical=12),
                                    key=f"f_{col}",
                                    on_change=lambda e, c=col: f["vals"].__setitem__(c, e.control.value or ""))
             else:
                 num = fd["kind"] in ("int", "num")
-                ctl = C.text_input(v, hint={"date": "YYYY-MM-DD", "num": "数", "int": "整数"}.get(fd["kind"], ""),
+                ctl = C.text_input(v, hint={"date": "YYYY-MM-DD"}.get(fd["kind"], ""),
                                    size=T.FS_BODY, key=f"f_{col}", autofocus=focus and not v,
                                    keyboard=ft.KeyboardType.NUMBER if num else ft.KeyboardType.TEXT,
                                    on_change=lambda val, c=col: f["vals"].__setitem__(c, val))
+                if bad:
+                    ctl.border_color = T.RED
                 focus = False
-            ctrls.append(ft.Column([C.txt(lab, T.FS_SMALL, color=T.SUB), ctl], spacing=2, tight=True))
+            parts: list[ft.Control] = [ctl] if fd["kind"] == "choice" and C.is_smartcraft() else \
+                [C.txt(lab, T.FS_SMALL, color=T.RED if bad else T.SUB, bold=bad), ctl]
+            note = fd.get("note")
+            if note:
+                n = note(f["vals"], f["kbn"].get(col))
+                if n is not None:
+                    parts.append(ft.Row([n], tight=True))
+            if bad:
+                parts.append(C.txt(err_text, T.FS_SMALL, color=T.RED, bold=True))
+            ctrls.append(ft.Column(parts, spacing=2, tight=True))
+        # 項目の話のエラーは欄の下に出し、下の帯は要約だけにする
+        err_panel = (C.message_panel("入力を確かめてください（1件）", "ERROR") if err_col
+                     else (C.error_to_panel(self.err) if self.err else None))
         if C.is_fiori():
             # Object page（編集中）：見出し・項目のセクション・フッター（削除｜やめる・保存）
             body: list[ft.Control] = [C.obj_section("項目", ft.Column(ctrls, spacing=10, tight=True))]
-            if self.err:
-                body.insert(0, C.error_to_panel(self.err))
+            if err_panel:
+                body.insert(0, err_panel)
             acts: list[ft.Control] = []
             if f["sakujo"]:
-                tb, rid, mei = f["sakujo"]
+                tb, rid, mei, *ek = f["sakujo"]
                 acts.append(C.button("削除", lambda: self.ask_sakujo(tb, rid, mei, select=self.gsel if self.view == "group"
-                                                                   else self.sel), kind="danger", key="f_sakujo"))
+                                                                   else self.sel, eikyou="".join(ek)), kind="danger",
+                                     key="f_sakujo"))
             acts += [C.outline_button("やめる", self.form_yameru, width=110, key="f_yameru"),
                      C.primary_button("保存", self.form_hozon, height=T.BTN_H, width=120, key="f_hozon")]
             return C.column_page(ft.Column(body, spacing=16, tight=True),
                                  header=C.object_header(f["title"], tags=[C.badge("編集中", "primary")]),
                                  footer=C.footer_bar(acts))
         foot: list[ft.Control] = []
-        if self.err:
-            foot.append(C.error_to_panel(self.err))
+        if err_panel:
+            foot.append(err_panel)
         foot.append(ft.Row([C.outline_button("やめる", self.form_yameru, width=110, key="f_yameru"),
                             C.primary_button("保存", self.form_hozon, height=T.BTN_H, expand=True, key="f_hozon")], spacing=8))
         if f["sakujo"]:
-            tb, rid, mei = f["sakujo"]
+            tb, rid, mei, *ek = f["sakujo"]
             foot.append(C.button("削除", lambda: self.ask_sakujo(tb, rid, mei, select=self.gsel if self.view == "group"
-                                                               else self.sel), kind="danger", key="f_sakujo"))
+                                                               else self.sel, eikyou="".join(ek)), kind="danger",
+                                 key="f_sakujo"))
         return ft.Column([C.txt(f["title"], T.FS_H2 - 2, bold=True),
                           ft.Column(ctrls, spacing=10, scroll=ft.ScrollMode.AUTO, expand=True)] + foot, spacing=10)
 
+    def kyoutsuu_ku(self, what: str, n: int, btns: list) -> list[ft.Control]:
+        """版を持たない操作（全製品に共通）の区画：見出しと、効く製品BOP の数、操作（DESIGN_NOTES 903）。"""
+        if not btns:
+            return []
+        return [ft.Container(ft.Column([
+            ft.Row([ft.Icon(ft.Icons.PUBLIC, size=18, color=T.SUB), C.txt("全製品に共通", T.FS_SMALL, color=T.SUB, bold=True),
+                    C.txt(f"{what}を使う製品BOP {n} 件に効く", T.FS_SMALL, color=T.SUB, expand=True)],
+                   spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)] + btns, spacing=6, tight=True),
+            padding=ft.Padding.only(top=8), border=ft.Border.only(top=ft.BorderSide(1, T.LINE)))]
+
     def _panel(self, title: str, sub: str | None, kvs: list, btns: list, extra: list | None = None) -> ft.Column:
+        if self.kekka:      # 承認の結果（次の手）を右の欄の上に残す
+            kvs = [C.status_line(self.kekka[0], self.kekka[1], size=T.FS_SUB, wrap=True)] + list(kvs)
         if C.is_fiori():
             # Object page：見出し（題・補足）、セクション「詳細」（項目）と続き（extra）、下に操作の欄
             body: list[ft.Control] = []
@@ -1133,6 +1488,8 @@ class Kousei:
 
     def p_seihin(self) -> ft.Column:
         n = self.nodes.get(self.sel) or {"kind": "bop"}
+        if self.sub == "buzai":
+            n = {"kind": "bop"}         # 部材表のときは、見えていない木の行ではなく製品BOP の要約を出す
         b = n.get("moto") or self.bop   # 元になる中間品の行なら、その製品BOP の中身を出す
         kind = n["kind"]
         if kind == "mb":
@@ -1142,24 +1499,36 @@ class Kousei:
                 _kv("版", ft.Row([C.txt(str(mb["han"]), T.FS_BODY, bold=True), _joutai(mb["joutai_kbn"])], spacing=8)),
                 _kv("法人", mb["houjin_cd"]), _kv("品目区分", label("HINMOKU_KBN", mb["hinmoku_kbn"])),
                 _kv("投入する工程", _moto_sub(m, self.bops).split("　版")[0]),
-                _kv("工程グループ", "、".join(f"{u['shiyou_jun']} {u['koutei_group_mei']}" for u in mb["shiyou_kasho"]))],
+                _kv("工程グループ", "、".join(f"{u['shiyou_jun']} {u['koutei_group_mei']}" for u in self.jun(mb["shiyou_kasho"])))],
                 [C.primary_button("この製品BOP を開く", lambda: self.open_bop(mb["seihin_bop_id"]), height=T.BTN_H,
                                   icon=ft.Icons.OPEN_IN_NEW, key="kb_moto_open")])
         draft = b["henshuu_ka"] and self.can_edit
         ob = lambda t, fn, **kw: C.outline_button(t, fn, **kw)  # noqa: E731
         if kind == "bop":
-            kak = [C.status_line(x, "warn", size=T.FS_SUB) for x in b["kakunin"]] if b["joutai_kbn"] != "OBSOLETE" else []
+            kak = []
+            if b["joutai_kbn"] != "OBSOLETE":
+                for x in b.get("kakunin_ichi") or []:
+                    line = C.status_line(x["text"], "warn", size=T.FS_SUB, wrap=True)
+                    if x["bop_shiyou_kasho_id"]:      # 押すとその行を選ぶ
+                        key = ("s", x["bop_shiyou_kasho_id"], x["koutei_group_step_id"]) if x["koutei_group_step_id"] \
+                            else ("u", x["bop_shiyou_kasho_id"])
+                        line = ft.Container(line, on_click=lambda e, k=key: self.pick(k), ink=True, border_radius=T.RADIUS,
+                                            key="kb_kakunin_" + "_".join(str(v) for v in key))
+                    kak.append(line)
             btns: list[ft.Control] = []
             if draft:
                 btns += [C.primary_button("工程グループを足す", lambda: self.f_usage(b), height=T.BTN_H, icon=ft.Icons.ADD,
                                           key="kb_usage"),
                          ft.Row([ob("進み方を足す", lambda: self.f_seni(b), expand=1, key="kb_seni"),
                                  ob("適用開始日", lambda: self.f_bop_henshuu(b), expand=1, key="kb_bi")], spacing=8),
-                         ft.Row([ob("承認", lambda: self.han_shounin("M_SEIHIN_BOP", b["seihin_bop_id"]), expand=1,
-                                    key="kb_shounin"),
-                                 C.button("この版を削除", lambda: self.ask_sakujo(
-                                     "M_SEIHIN_BOP", b["seihin_bop_id"], f"{_hin(b)} 版{b['han']}", ko="工程グループ・品目の割当・進み方"),
-                                     kind="danger", expand=1, key="kb_sakujo")], spacing=8)]
+                         # 終える操作（承認）は右、壊す操作（削除）は左に離す
+                         ft.Container(ft.Row([C.button("この版を削除", lambda: self.ask_sakujo(
+                             "M_SEIHIN_BOP", b["seihin_bop_id"], f"{_hin(b)} 版{b['han']}", ko="工程グループ・品目の割当・進み方"),
+                             kind="danger", height=44, size=T.FS_SUB, key="kb_sakujo"), ft.Container(expand=True),
+                             ob("承認", lambda: self.han_shounin("M_SEIHIN_BOP", b["seihin_bop_id"]), width=140,
+                                icon=ft.Icons.TASK_ALT, key="kb_shounin")],
+                             vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                             padding=ft.Padding.only(top=8), border=ft.Border.only(top=ft.BorderSide(1, T.LINE)))]
             else:
                 btns += self._kotei("製品BOP", "M_SEIHIN_BOP", b["seihin_bop_id"], b["joutai_kbn"])
             if self.can_edit:
@@ -1187,41 +1556,48 @@ class Kousei:
                              ko="品目の割当・進み方"), kind="danger", key="kb_sakujo")]
             btns.append(ob("工程グループの中身を開く", lambda: self.open_group(u["koutei_group_id"]), key="kb_group",
                            icon=ft.Icons.OPEN_IN_NEW))
-            return self._panel(f"{u['shiyou_jun']}　{u['koutei_group_mei']}", "工程グループ（この製品での使い方）", [
-                _kv("順番", str(u["shiyou_jun"])),
-                _kv("工程グループ", ft.Row([C.txt(f"{u['koutei_group_cd']} 版{u['koutei_group_han']}", T.FS_BODY),
-                                            _joutai(u["koutei_group_joutai_kbn"])], spacing=8)),
-                _kv("実施拠点", f"{u['kitei_jisshi_kyoten_cd']} {u['kitei_jisshi_kyoten_mei']}"),
-                _kv("標準LT", f"{C.fmt_qty(u['hyoujun_lt'])} 日" if u["hyoujun_lt"] is not None else None),
-                _kv("工程", "、".join(f"{x['step_no']} {x['koutei_mei']}" for x in u["steps"]))], btns)
+            kvs = [_kv("順番", str(u["shiyou_jun"])),
+                   _kv("工程グループ", ft.Row([C.txt(f"{u['koutei_group_cd']} 版{u['koutei_group_han']}", T.FS_BODY),
+                                               _joutai(u["koutei_group_joutai_kbn"])], spacing=8)),
+                   _kv("実施拠点", f"{u['kitei_jisshi_kyoten_cd']} {u['kitei_jisshi_kyoten_mei']}"),
+                   _kv("標準LT", f"{C.fmt_qty(u['hyoujun_lt'])} 日" if u["hyoujun_lt"] is not None else None),
+                   _kv("工程", "、".join(f"{x['step_no']} {x['koutei_mei']}" for x in self.jun(u["steps"])))]
+            kvs += [C.status_line(x["text"], "warn", size=T.FS_SUB, wrap=True) for x in b.get("kakunin_ichi") or []
+                    if x["bop_shiyou_kasho_id"] == u["bop_shiyou_kasho_id"] and not x["koutei_group_step_id"]
+                    and b["joutai_kbn"] != "OBSOLETE"]
+            return self._panel(f"{u['shiyou_jun']}　{u['koutei_group_mei']}", "工程グループ（この製品での使い方）", kvs, btns)
         if kind == "s":
             h = _henka_text(s["henka"])
             btns = []
             if draft:
-                btns += [ft.Row([C.primary_button("投入品目を足す", lambda: self.f_wariate(b, u, s, "IN"), height=T.BTN_H,
+                btns += [ft.Row([C.primary_button("投入・部材を足す", lambda: self.f_wariate(b, u, s, "IN"), height=T.BTN_H,
                                                   expand=1, size=T.FS_BODY, key="kb_in"),
-                                 C.primary_button("産出品目を足す", lambda: self.f_wariate(b, u, s, "OUT"), height=T.BTN_H,
-                                                  expand=1, size=T.FS_BODY, key="kb_out")], spacing=8),
+                                 ob("産出品目を足す", lambda: self.f_wariate(b, u, s, "OUT"), height=T.BTN_H,
+                                    expand=1, size=T.FS_BODY, key="kb_out")], spacing=8),
                          ft.Row([ob("実施拠点を変える", lambda: self.kyoten_uwagaki(u, s), expand=1, key="kb_kyoten")]
                                 + ([ob("既定に戻す", lambda: self.kyoten_modosu(s), expand=1, key="kb_kyoten_modosu")]
                                    if s["uwagaki"] else []), spacing=8)]
-            if self.can_edit:
-                btns.append(ft.Row([ob("装置型式を足す", lambda: self.katashiki_tasu(b["houjin_id"], s), expand=1, key="kb_kt"),
-                                    ob("作業標準を足す", lambda: self.f_hyoujun(b, s), expand=1, key="kb_hy")], spacing=8))
             btns.append(C.button("工程グループの中身を開く", lambda: self.open_group(u["koutei_group_id"]), kind="text",
                                  key="kb_group", icon=ft.Icons.OPEN_IN_NEW))
-            return self._panel(f"{s['step_no']}　{s['koutei_mei']}", f"工程（{u['shiyou_jun']} {u['koutei_group_mei']} の中）", [
-                _kv("工程", f"{s['koutei_cd']}　{label('KOUTEI_KBN', s['koutei_kbn'])}"),
-                _kv("種別", label("STEP_SHUBETSU_KBN", s["step_shubetsu_kbn"])
-                    + (f"（{label('SHIKYUU_KEITAI_KBN', s['shikyuu_keitai_kbn'])}支給）" if s["shikyuu_keitai_kbn"] else "")),
-                _kv("実施拠点", f"{s['jisshi_kyoten_cd']} {s['jisshi_kyoten_mei']}" + ("（この工程だけ別の拠点）" if s["uwagaki"] else "")),
-                _kv("投入", f"{len(s['tounyuu'])} 品目"), _kv("産出", f"{len(s['sanshutsu'])} 品目"),
-                _kv("変化", ft.Row([C.badge(h[0], h[1])], tight=True) if h else "品目・単位は変わらない"),
-                _kv("装置型式", "、".join(k["souchi_katashiki_cd"] for k in s["souchi_katashiki"]) or "使わない"),
-                _kv("作業標準", f"{len(s['sagyou_hyoujun'])} 件")], btns)
+            if self.can_edit:
+                btns += self.kyoutsuu_ku("この工程", self.kyoutsuu(koutei_id=s["koutei_id"]), [
+                    ft.Row([ob("装置型式を足す", lambda: self.katashiki_tasu(b["houjin_id"], s), expand=1, key="kb_kt"),
+                            ob("作業標準を足す", lambda: self.f_hyoujun(b, s), expand=1, key="kb_hy")], spacing=8)])
+            kvs = [_kv("工程", f"{s['koutei_cd']}　{label('KOUTEI_KBN', s['koutei_kbn'])}"),
+                   _kv("種別", label("STEP_SHUBETSU_KBN", s["step_shubetsu_kbn"])
+                       + (f"（{label('SHIKYUU_KEITAI_KBN', s['shikyuu_keitai_kbn'])}支給）" if s["shikyuu_keitai_kbn"] else "")),
+                   _kv("実施拠点", f"{s['jisshi_kyoten_cd']} {s['jisshi_kyoten_mei']}" + ("（この工程だけ別の拠点）" if s["uwagaki"] else "")),
+                   _kv("投入・部材", f"{len(s['tounyuu'])} 品目"), _kv("産出", f"{len(s['sanshutsu'])} 品目"),
+                   _kv("変化", ft.Row([C.badge(h[0], h[1])], tight=True) if h else "品目・単位は変わらない"),
+                   _kv("装置型式", "、".join(k["souchi_katashiki_cd"] for k in s["souchi_katashiki"]) or "使わない"),
+                   _kv("作業標準", f"{len(s['sagyou_hyoujun'])} 件")]
+            kvs += [C.status_line(x["text"], "warn", size=T.FS_SUB, wrap=True) for x in b.get("kakunin_ichi") or []
+                    if x["koutei_group_step_id"] == s["koutei_group_step_id"]
+                    and x["bop_shiyou_kasho_id"] == u["bop_shiyou_kasho_id"] and b["joutai_kbn"] != "OBSOLETE"]
+            return self._panel(f"{s['step_no']}　{s['koutei_mei']}", f"工程（{u['shiyou_jun']} {u['koutei_group_mei']} の中）", kvs, btns)
         if kind == "w":
             w, io = n["w"], n["io"]
-            mei = "投入品目" if io == "IN" else "産出品目"
+            mei = ("投入品目" if w["shuzai"] else "部材") if io == "IN" else "産出品目"   # 木の札と同じ語
             kvs = [_kv("品目", f"{_hin(w)}　{w['hinmoku_mei']}", bold=True), _kv("品目区分", label("HINMOKU_KBN", w["hinmoku_kbn"])),
                    _kv("基準単位", w["kijun_tani"])]
             if io == "IN":
@@ -1229,10 +1605,11 @@ class Kousei:
                         _kv("扱い", "投入（この工程に流すロットの品目）" if w["shuzai"] else "部材（現品票をスキャンして使う）")]
             else:
                 kvs += [_kv("産出比率", C.fmt_qty(w["sanshutsu_hiritsu"])), _kv("標準歩留", C.fmt_qty(w["hyoujun_budomari"]))]
+            n_k = self.kyoutsuu(hinmoku_id=w["hinmoku_id"])
             extra: list[ft.Control] = [C.txt("単位換算", T.FS_SMALL, color=T.SUB, bold=True)]
             for k in w["tani_kansan"]:
                 extra.append(C.list_row(f"1 {k['tani']} ＝ {C.fmt_qty(k['kansan_keisuu'])} {w['kijun_tani']}", height=44,
-                                        on_click=(lambda kk=k: self.f_kansan(b, w, kk)) if self.can_edit else None,
+                                        on_click=(lambda kk=k: self.f_kansan(b, w, kk, n_k)) if self.can_edit else None,
                                         trailing=ft.Icon(ft.Icons.EDIT_OUTLINED, size=18, color=T.SUB) if self.can_edit else None,
                                         key=f"kb_kansan_{k['hinmoku_tani_kansan_id']}"))
             if not w["tani_kansan"]:
@@ -1245,7 +1622,7 @@ class Kousei:
                                                                                                     s["koutei_group_step_id"])),
                                   kind="danger", key="kb_sakujo")]
             if self.can_edit:
-                btns.append(ob("単位換算を足す", lambda: self.f_kansan(b, w), key="kb_kansan"))
+                btns += self.kyoutsuu_ku("この品目", n_k, [ob("単位換算を足す", lambda: self.f_kansan(b, w), key="kb_kansan")])
             return self._panel(mei, f"{s['step_no']} {s['koutei_mei']}", kvs, btns, extra)
         if kind == "kt":
             return self.p_katashiki(n["k"], s, ("s", u["bop_shiyou_kasho_id"], s["koutei_group_step_id"]))
@@ -1268,20 +1645,27 @@ class Kousei:
                              select=("s", u["bop_shiyou_kasho_id"], s["koutei_group_step_id"])), kind="danger", key="kb_sakujo")]
             elif self.can_edit:
                 btns += [C.status_line(f"{label('HAN_JOUTAI_KBN', x['joutai_kbn'])}の版は直せません", "info", size=T.FS_SUB),
-                         C.primary_button("新しい版を作って直す", lambda: self.hyoujun_han(x), height=T.BTN_H, key="kb_han")]
+                         C.primary_button("作業標準の新しい版を作る", lambda: self.hyoujun_han(x), height=T.BTN_H, key="kb_han")]
             return self._panel(f"作業標準　{_hin(x)}", f"{s['koutei_mei']}　{x['hinmoku_mei']}（全製品に共通）", [
                 _kv("版", ft.Row([C.txt(str(x["han"]), T.FS_BODY, bold=True), _joutai(x["joutai_kbn"])], spacing=8)),
                 _kv("標準作業時間", f"{C.fmt_qty(x['hyoujun_jikan_fun'])} 分" if x["hyoujun_jikan_fun"] is not None else None),
-                _kv("注意事項", x["chuui_jikou"]), _kv("作業標準書", x["bunsho_sanshou"])], btns, extra)
+                _kv("注意事項", x["chuui_jikou"]), _kv("作業標準書", x["bunsho_sanshou"]),
+                _kv("効く製品", f"この工程を使う製品BOP {self.kyoutsuu(koutei_id=s['koutei_id'])} 件")], btns, extra)
         if kind == "ke":
             x = n["x"]
             btns = []
             if self.can_edit and x["joutai_kbn"] == "DRAFT":
                 btns.append(C.primary_button("承認", lambda: self.han_shounin("M_KENSA_KIKAKU", x["kensa_kikaku_id"]),
                                              height=T.BTN_H, key="kb_shounin"))
+                btns.append(ob("検査項目を直す（マスタ保守）",
+                               lambda: self.guard(lambda: self.ctx.navigate("/master-hoshu", table="M_KENSA_KIKAKU_KOUMOKU")),
+                               key="kb_kensa_hoshu", icon=ft.Icons.OPEN_IN_NEW))
             elif self.can_edit:
-                btns.append(ob("新しい版", lambda: self.han_shinki_ko("M_KENSA_KIKAKU", x["kensa_kikaku_id"]), key="kb_han"))
-            btns.append(ob("検査項目を見る", lambda: self.ctx.navigate("/master", tab="kensa"), key="kb_kensa",
+                # 検査項目はこの画面では直せないので、版を作るのもマスタ保守で（作ってすぐ項目を直せる所）
+                btns.append(ob("新しい版はマスタ保守で",
+                               lambda: self.guard(lambda: self.ctx.navigate("/master-hoshu", table="M_KENSA_KIKAKU")),
+                               key="kb_kensa_hoshu", icon=ft.Icons.OPEN_IN_NEW))
+            btns.append(ob("検査項目を見る", lambda: self.guard(lambda: self.ctx.navigate("/master", tab="kensa")), key="kb_kensa",
                            icon=ft.Icons.OPEN_IN_NEW))
             return self._panel(f"検査規格　{_hin(x)}", s["koutei_mei"], [
                 _kv("版", ft.Row([C.txt(str(x["han"]), T.FS_BODY, bold=True), _joutai(x["joutai_kbn"])], spacing=8)),
@@ -1307,11 +1691,12 @@ class Kousei:
             extra.append(C.list_row(C.txt(f"{d['souchi_cd']}　{d['souchi_mei'] or ''}", T.FS_SUB), height=44,
                                     subtitle=f"{d['kyoten_cd']} {d['sagyouku_cd'] or ''}",
                                     trailing=C.badge(label("KADOU_JOUTAI_KBN", d["kadou_joutai_kbn"]), "ok" if run else "warn")))
+        n = self.kyoutsuu(koutei_id=s["koutei_id"])
         btns = []
         if self.can_edit:
-            btns.append(C.button("この工程から外す", lambda: self.ask_sakujo(
+            btns = self.kyoutsuu_ku("この工程", n, [C.button("この工程から外す", lambda: self.ask_sakujo(
                 "M_KOUTEI_SOUCHI_KATASHIKI", k["koutei_souchi_katashiki_id"], f"{s['koutei_mei']} の装置型式 {k['souchi_katashiki_cd']}",
-                select=back), kind="danger", key="kb_sakujo"))
+                select=back, eikyou=f"この工程を使う製品BOP {n} 件に効きます。"), kind="danger", key="kb_sakujo")])
         return self._panel(f"{k['souchi_katashiki_cd']}　{k['souchi_katashiki_mei'] or ''}",
                            f"{s['koutei_mei']} で使える装置型式（全製品に共通）",
                            [_kv("型番", k["kataban"])], btns, extra)
@@ -1320,23 +1705,37 @@ class Kousei:
     def choose_group(self):
         items = [{"value": g["koutei_group_id"], "label": f"{g['koutei_group_cd']}　{g['koutei_group_mei']}",
                   "sub": f"法人{g['houjin_cd']}　版{g['han']}　{label('HAN_JOUTAI_KBN', g['joutai_kbn'])}"} for g in self.groups]
-        C.choice_dialog(self.ctx, "工程グループを選ぶ", items, self.open_group, height=460)
+        C.choice_dialog(self.ctx, "工程グループを選ぶ", items, self.open_group, height=460, search=True)
+
+    def mae_no_seihin(self, g: dict) -> list[tuple[dict, dict]]:
+        """同じ工程グループ（法人＋コード）のほかの版を使う、廃止でない製品BOP（版の付け替えが要るもの）：[(版, 製品BOP)]。"""
+        out = []
+        for x in self.groups:
+            if (x["houjin_id"], x["koutei_group_cd"]) == (g["houjin_id"], g["koutei_group_cd"]) and x["koutei_group_id"] != g["koutei_group_id"]:
+                out += [(x, p) for p in x["shiyou_seihin"] if p["joutai_kbn"] != "OBSOLETE"]
+        return out
 
     def v_group(self):
         g = self.grp
-        if not g:
-            self.fill(None, [C.empty_state("工程グループがありません")]
+        shinki = ([C.primary_button("新規", lambda: self.guard(self.f_group_shinki), width=110, height=T.BTN_H, icon=ft.Icons.ADD,
+                                    key="kg_shinki")] if self.can_edit else [])
+        if not g or (self.form and self.form["table"] == "M_KOUTEI_GROUP" and self.form["id"] is None):
+            self.fill(ft.Row(shinki) if g else None,
+                      [C.empty_state("新しい工程グループを作成中" if self.form else "工程グループがありません")]
                       + ([C.primary_button("新しい工程グループを作る", self.f_group_shinki, key="kg_shinki")]
                          if self.can_edit and not self.form else []), self.panel(lambda: ft.Column([])))
             return
         self.nodes = {("g",): {"kind": "g"}}
-        top = ft.Row([C.button(f"{g['koutei_group_cd']}　{g['koutei_group_mei']}", self.choose_group, height=T.BTN_H, expand=True,
-                               icon=ft.Icons.UNFOLD_MORE, sub=f"版{g['han']}　{label('HAN_JOUTAI_KBN', g['joutai_kbn'])}",
-                               key="kg_group")], spacing=8)
+        top = ft.Column([
+            ft.Row([C.button(f"{g['koutei_group_cd']}　{g['koutei_group_mei']}", lambda: self.guard(self.choose_group),
+                             height=T.BTN_H, expand=True, icon=ft.Icons.UNFOLD_MORE,
+                             sub=f"版{g['han']}　{label('HAN_JOUTAI_KBN', g['joutai_kbn'])}", key="kg_group")] + shinki,
+                   spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            self.narabi_bar()], spacing=6)
         rows: list[ft.Control] = [self.tree_row(("g",), 0, ft.Icons.LAYERS_OUTLINED, f"{g['koutei_group_cd']}　{g['koutei_group_mei']}",
                                                 bold=True, badges=[C.badge(f"版{g['han']}", "neutral"), _joutai(g["joutai_kbn"])],
                                                 sub=f"法人{g['houjin_cd']}　適用開始 {g['tekiyou_kaishi_bi'] or '—'}")]
-        for s in _gyaku(g["steps"]):
+        for s in self.jun(g["steps"]):
             key = ("gs", s["koutei_group_step_id"])
             self.nodes[key] = {"kind": "gs", "s": s}
             badges = [C.badge(label("STEP_SHUBETSU_KBN", s["step_shubetsu_kbn"]), "warn")] if s["step_shubetsu_kbn"] != "INHOUSE" else []
@@ -1367,6 +1766,17 @@ class Kousei:
             self.nodes[key] = {"kind": "gp", "p": p}
             rows.append(self.tree_row(key, 1, ft.Icons.INVENTORY_2_OUTLINED, _hin(p),
                                       badges=[C.badge(f"版{p['han']}", "neutral"), _joutai(p["joutai_kbn"])]))
+        mae = self.mae_no_seihin(g)
+        if mae:         # ほかの版を使う製品（版を上げたあと、付け替えが要る製品が分かるように）
+            rows.append(head(f"ほかの版を使う製品（{len(mae)}）"))
+        for x, p in mae:
+            key = ("gp", p["seihin_bop_id"])
+            if key in self.nodes:
+                continue
+            self.nodes[key] = {"kind": "gp", "p": p, "gban": x}
+            rows.append(self.tree_row(key, 1, ft.Icons.INVENTORY_2_OUTLINED, _hin(p),
+                                      badges=[C.badge(f"版{p['han']}", "neutral"), _joutai(p["joutai_kbn"]),
+                                              C.badge(f"工程グループ 版{x['han']}", "warn" if x["joutai_kbn"] == "OBSOLETE" else "neutral")]))
         if self.gsel not in self.nodes:
             self.gsel = ("g",)
         self.fill(top, rows, self.panel(self.p_group))
@@ -1383,22 +1793,23 @@ class Kousei:
                 btns += [C.primary_button("工程を足す", lambda: self.f_gstep(g), height=T.BTN_H, icon=ft.Icons.ADD, key="kg_step"),
                          ft.Row([ob("進み方を足す", lambda: self.f_gseni(g), expand=1, key="kg_seni"),
                                  ob("名前・開始日", lambda: self.f_group_henshuu(g), expand=1, key="kg_henshuu")], spacing=8),
-                         ft.Row([ob("承認", lambda: self.han_shounin("M_KOUTEI_GROUP", g["koutei_group_id"]), expand=1,
-                                    key="kg_shounin"),
-                                 C.button("この版を削除", lambda: self.ask_sakujo(
-                                     "M_KOUTEI_GROUP", g["koutei_group_id"], f"{g['koutei_group_cd']} 版{g['han']}", ko="工程・進み方"),
-                                     kind="danger", expand=1, key="kg_sakujo")], spacing=8)]
+                         ft.Container(ft.Row([C.button("この版を削除", lambda: self.ask_sakujo(
+                             "M_KOUTEI_GROUP", g["koutei_group_id"], f"{g['koutei_group_cd']} 版{g['han']}", ko="工程・進み方"),
+                             kind="danger", height=44, size=T.FS_SUB, key="kg_sakujo"), ft.Container(expand=True),
+                             ob("承認", lambda: self.han_shounin("M_KOUTEI_GROUP", g["koutei_group_id"]), width=140,
+                                icon=ft.Icons.TASK_ALT, key="kg_shounin")],
+                             vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                             padding=ft.Padding.only(top=8), border=ft.Border.only(top=ft.BorderSide(1, T.LINE)))]
             else:
                 btns += self._kotei("工程グループ", "M_KOUTEI_GROUP", g["koutei_group_id"], g["joutai_kbn"])
             if self.can_edit:
-                btns.append(ft.Row([C.button("グループを作る", self.f_group_shinki, kind="text", icon=ft.Icons.ADD, expand=1,
-                                             size=T.FS_SUB, height=44, key="kg_shinki"),
-                                    C.button("工程を作る", lambda: self.f_koutei(g), kind="text", icon=ft.Icons.ADD, expand=1,
-                                             size=T.FS_SUB, height=44, key="kg_koutei")], spacing=0))
+                btns.append(C.button("工程を作る", lambda: self.f_koutei(g), kind="text", icon=ft.Icons.ADD,
+                                     size=T.FS_SUB, height=44, key="kg_koutei"))
             return self._panel(f"{g['koutei_group_cd']}　{g['koutei_group_mei']}", "工程グループ（続けて行う工程のまとまり）", [
                 _kv("版", ft.Row([C.txt(str(g["han"]), T.FS_BODY, bold=True), _joutai(g["joutai_kbn"])], spacing=8)),
                 _kv("適用開始日", g["tekiyou_kaishi_bi"]), _kv("法人", g["houjin_cd"]), _kv("工程", f"{len(g['steps'])}"),
-                _kv("使う製品", f"{len(g['shiyou_seihin'])}")], btns)
+                _kv("使う製品", f"{len(g['shiyou_seihin'])}" + (f"（ほかの版を使う製品 {len(self.mae_no_seihin(g))}）"
+                                                               if self.mae_no_seihin(g) else ""))], btns)
         if kind == "gs":
             s = n["s"]
             btns = []
@@ -1408,8 +1819,9 @@ class Kousei:
                                                                           f"{s['step_no']} {s['koutei_mei']}", ko="前後の進み方"),
                                   kind="danger", key="kg_sakujo")]
             if self.can_edit:
-                btns.append(ft.Row([ob("装置型式を足す", lambda: self.katashiki_tasu(g["houjin_id"], s), expand=1, key="kg_kt"),
-                                    ob("工程の名前", lambda: self.f_koutei(g, s), expand=1, key="kg_koutei_mei")], spacing=8))
+                btns += self.kyoutsuu_ku("この工程", self.kyoutsuu(koutei_id=s["koutei_id"]), [
+                    ft.Row([ob("装置型式を足す", lambda: self.katashiki_tasu(g["houjin_id"], s), expand=1, key="kg_kt"),
+                            ob("工程の名前", lambda: self.f_koutei(g, s), expand=1, key="kg_koutei_mei")], spacing=8)])
             return self._panel(f"{s['step_no']}　{s['koutei_mei']}", "工程（ステップ）", [
                 _kv("工程", f"{s['koutei_cd']}　{label('KOUTEI_KBN', s['koutei_kbn'])}"),
                 _kv("種別", label("STEP_SHUBETSU_KBN", s["step_shubetsu_kbn"])),
@@ -1430,14 +1842,18 @@ class Kousei:
                 _kv("種別", label("M_KOUTEI_GROUP_SENI.SENI_SHUBETSU_KBN", e["seni_shubetsu_kbn"]))], btns)
         if kind == "gp":
             p = n["p"]
-            return self._panel(_hin(p), "この工程グループを使う製品BOP", [
-                _kv("版", ft.Row([C.txt(str(p["han"]), T.FS_BODY, bold=True), _joutai(p["joutai_kbn"])], spacing=8))],
+            x = n.get("gban")
+            return self._panel(_hin(p), "この工程グループを使う製品BOP" if not x else f"工程グループの版{x['han']}を使う製品BOP", [
+                _kv("版", ft.Row([C.txt(str(p["han"]), T.FS_BODY, bold=True), _joutai(p["joutai_kbn"])], spacing=8))]
+                + ([_kv("使う版", ft.Row([C.txt(f"{x['koutei_group_cd']} 版{x['han']}", T.FS_BODY), _joutai(x["joutai_kbn"])],
+                                         spacing=8))] if x else []),
                 [C.primary_button("製品の構成を開く", lambda: self.open_bop(p["seihin_bop_id"]), height=T.BTN_H, key="kg_open")])
         return ft.Column([])
 
 
 async def build(ctx, params: dict) -> ft.Control:
     k = Kousei(ctx, params)
+    await k.load_narabi()
     await C.run_guarded(ctx, k.load)
     k.draw()
     return k.root

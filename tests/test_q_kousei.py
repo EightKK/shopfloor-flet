@@ -80,7 +80,8 @@ async def test_tani_no_henka_to_buzai_hyou(db):
     # 部材表：部材 → 流す品目 → 出来る品目
     th = kousei.buzai_hyou(_bop(rows, "TH-7310", 1))
     assert [(x["itm_cd"], x["shurui"]) for x in th] == [("TH-PIN-01", "BUZAI"), ("TH-2040", "SHUZAI"), ("TH-7310", "SANSHUTSU")]
-    assert th[0]["tounyuu"] == [{"basho": "10-10 組立", "kousei_suuryou": D(2)}]
+    assert th[0]["tounyuu"] == [{"basho": "10-10 組立", "kousei_suuryou": D(2), "nagare": 0}]
+    assert th[0]["seihin_atari"] == D("2.020202") and th[1]["seihin_atari"] is None      # 製品1あたり（部材だけ）
     fg = kousei.buzai_hyou(_bop(rows, "FG-7310-A", 3))
     assert [x["itm_cd"] for x in fg if x["shurui"] == "BUZAI"] == ["PL-MAT-11", "PL-MAT-14", "PL-MAT-20", "PL-MAT-31"]
     semi = next(x for x in fg if x["itm_cd"] == "SEMI-2030")
@@ -221,3 +222,192 @@ async def test_gamen_no_kumitate(db):
     await k2.load()
     assert k2.can_edit is False and k2.view == "seihin" and k2.bop_id == d["seihin_bop_id"]
     k2.draw()
+
+
+async def _mid111_atarashii_han(db):
+    """G-111A の新しい版を作って承認し、MID-111 の新しい版（作成中）を作る（DESIGN_NOTES 59 の付け替えの手順）。"""
+    gs = await kousei.koutei_group_ichiran(db)
+    g1 = next(g for g in gs if g["koutei_group_cd"] == "G-111A" and g["joutai_kbn"] == "APPROVED")
+    g2 = await hoshu.han_shinki(db, "admin", "M_KOUTEI_GROUP", g1["koutei_group_id"])
+    rows = await kousei.kousei_ichiran(db)
+    mid = next(b for b in rows if b["itm_cd"] == "MID-111" and b["joutai_kbn"] == "APPROVED")
+    n = await hoshu.han_shinki(db, "admin", "M_SEIHIN_BOP", mid["seihin_bop_id"])
+    return g1, g2, await kousei.bop_kousei(db, n["id"])
+
+
+async def test_tsukekae_de_wariate_ga_utsuru(db):
+    """工程グループを別の版に付け替えると、品目割当・拠点の上書きが同じ工程の新しいステップへ移る（DESIGN_NOTES 901）。"""
+    g1, g2, b = await _mid111_atarashii_han(db)
+    m = await kousei.shounin_mitooshi(db, "M_KOUTEI_GROUP", g2["id"])
+    assert m["mae"]["id"] == g1["koutei_group_id"] and m["sa"] == ["前の版と同じ内容です"]
+    assert {p["itm_cd"] for p in m["eikyou_bop"]} == {"MID-111"}            # 前の版を使う製品BOP（作成中の新しい版も）
+    await hoshu.han_shounin(db, "admin", "M_KOUTEI_GROUP", g2["id"])
+    u = b["shiyou_kasho"][0]
+    n_w = sum(len(s["tounyuu"]) + len(s["sanshutsu"]) for s in u["steps"])
+    assert n_w >= 2 and u["koritsu"] == 0
+    mi = await kousei.tsukekae_mitooshi(db, u["bop_shiyou_kasho_id"], g2["id"])
+    assert mi["wariate"] == n_w and mi["utsusenai"] == []
+    await hoshu.hoshu_hozon(db, "admin", "M_BOP_SHIYOU_KASHO", {"koutei_group_id": g2["id"]}, u["bop_shiyou_kasho_id"])
+    b2 = await kousei.bop_kousei(db, b["seihin_bop_id"])
+    u2 = b2["shiyou_kasho"][0]
+    assert u2["koutei_group_id"] == g2["id"] and u2["koritsu"] == 0
+    assert sum(len(s["tounyuu"]) + len(s["sanshutsu"]) for s in u2["steps"]) == n_w     # 木に残る
+    assert [s["koutei_cd"] for s in u2["steps"]] == [s["koutei_cd"] for s in u["steps"]]
+    r = await hoshu.han_shounin(db, "admin", "M_SEIHIN_BOP", b["seihin_bop_id"])
+    assert r["haishi"]
+    # 承認の確認（製品BOP）：対象・廃止になる版・差
+    gs = await kousei.koutei_group_ichiran(db)
+    assert next(g for g in gs if g["koutei_group_id"] == g2["id"])["shiyou_seihin"]
+
+
+async def test_tsukekae_utsusenai_to_tomaru(db):
+    """移す先の工程が無いと付け替えを止め、件数と工程名を出す。直接の割当も別の版の工程は断る。"""
+    g1, g2, b = await _mid111_atarashii_han(db)
+    u = b["shiyou_kasho"][0]
+    s0 = next(s for s in u["steps"] if s["tounyuu"] or s["sanshutsu"])
+    g2b = next(g for g in await kousei.koutei_group_ichiran(db) if g["koutei_group_id"] == g2["id"])
+    st = next(s for s in g2b["steps"] if s["koutei_id"] == s0["koutei_id"])
+    await kousei.sakujo(db, "admin", "M_KOUTEI_GROUP_STEP", st["koutei_group_step_id"])
+    mi = await kousei.tsukekae_mitooshi(db, u["bop_shiyou_kasho_id"], g2["id"])
+    assert mi["utsusenai"] and mi["utsusenai"][0]["koutei_mei"] == s0["koutei_mei"]
+    with pytest.raises(GyoumuError) as e:
+        await hoshu.hoshu_hozon(db, "admin", "M_BOP_SHIYOU_KASHO", {"koutei_group_id": g2["id"]}, u["bop_shiyou_kasho_id"])
+    assert e.value.code == "BOP_TSUKEKAE_FUKA" and s0["koutei_mei"] in e.value.message
+    assert (await kousei.bop_kousei(db, b["seihin_bop_id"]))["shiyou_kasho"][0]["koutei_group_id"] == g1["koutei_group_id"]
+    # 別の版の工程を指す品目の割当は、マスタ保守の汎用の保存でも断る
+    other = next(s for s in g2b["steps"] if s["koutei_group_step_id"] != st["koutei_group_step_id"])
+    w = (s0["tounyuu"] + s0["sanshutsu"])[0]
+    with pytest.raises(GyoumuError) as e:
+        await hoshu.hoshu_hozon(db, "admin", "M_BOP_HINMOKU_WARIATE", {"koutei_group_step_id": other["koutei_group_step_id"]},
+                                w["bop_hinmoku_wariate_id"])
+    assert e.value.code == "HOSHU_CHECK"
+
+
+async def test_koritsu_shita_wariate_wa_shounin_dekinai(db):
+    """付け替えの前の不具合で、工程グループの版に無い工程を指したまま残った割当は、見直す点に出て承認を止める。
+    使用箇所を保存し直すと同じ工程へ移り、承認できる（DESIGN_NOTES 901）。"""
+    from genpin.db.base import update
+
+    g1, g2, b = await _mid111_atarashii_han(db)
+    await hoshu.han_shounin(db, "admin", "M_KOUTEI_GROUP", g2["id"])
+    u = b["shiyou_kasho"][0]
+    await update(db, "M_BOP_SHIYOU_KASHO", u["bop_shiyou_kasho_id"], {"koutei_group_id": g2["id"]}, "admin", "TEST")  # 前の不具合
+    b2 = await kousei.bop_kousei(db, b["seihin_bop_id"])
+    n = b2["shiyou_kasho"][0]["koritsu"]
+    assert n >= 2 and any("今の版に無い工程" in x for x in b2["kakunin"])
+    assert next(x for x in b2["kakunin_ichi"] if "今の版に無い工程" in x["text"])["bop_shiyou_kasho_id"] == u["bop_shiyou_kasho_id"]
+    assert (await hoshu.koritsu(db, b["seihin_bop_id"]))[0]["kensuu"] == n
+    with pytest.raises(GyoumuError) as e:
+        await hoshu.han_shounin(db, "admin", "M_SEIHIN_BOP", b["seihin_bop_id"])
+    assert e.value.code == "HOSHU_HAN_KORITSU"
+    await hoshu.hoshu_hozon(db, "admin", "M_BOP_SHIYOU_KASHO", {"hyoujun_lt": "3"}, u["bop_shiyou_kasho_id"])
+    assert (await kousei.bop_kousei(db, b["seihin_bop_id"]))["shiyou_kasho"][0]["koritsu"] == 0
+    await hoshu.han_shounin(db, "admin", "M_SEIHIN_BOP", b["seihin_bop_id"])
+
+
+async def test_shounin_mitooshi_to_kyoutsuu(db):
+    """承認の前の確認：製品BOP は前の承認済の版との差と未完了の製造指示。作業標準は手順の数。版の無い付帯情報が効く製品。"""
+    rows = await kousei.kousei_ichiran(db)
+    v3 = _bop(rows, "SEMI-2040", 3)
+    m = await kousei.shounin_mitooshi(db, "M_SEIHIN_BOP", v3["seihin_bop_id"])
+    assert m["taishou"].startswith("製品BOP SEMI-2040 A") and m["han"] == 3 and m["mae"]["han"] == 2
+    assert any(x.startswith("工程グループ：外す 2") for x in m["sa"])
+    assert isinstance(m["kyuuhan_shiji"], list) and m["eikyou_bop"] == []
+    fg = _bop(rows, "FG-7310-A", 3)
+    hy = fg["shiyou_kasho"][0]["steps"][1]["sagyou_hyoujun"][0]
+    n = await hoshu.han_shinki(db, "admin", "M_SAGYOU_HYOUJUN", hy["sagyou_hyoujun_id"])
+    m = await kousei.shounin_mitooshi(db, "M_SAGYOU_HYOUJUN", n["id"])
+    assert m["mae"]["id"] == hy["sagyou_hyoujun_id"] and m["sa"] == [f"手順：{len(hy['tejun'])} → {len(hy['tejun'])}"]
+    with pytest.raises(GyoumuError):
+        await kousei.shounin_mitooshi(db, "M_HINMOKU", 1)
+    mekki = fg["shiyou_kasho"][0]["steps"][2]
+    assert {b["itm_cd"] for b in kousei.kyoutsuu_seihin(rows, koutei_id=mekki["koutei_id"])} == {"FG-7310-A", "SEMI-2040"}
+    assert all(b["joutai_kbn"] != "OBSOLETE" for b in kousei.kyoutsuu_seihin(rows, koutei_id=mekki["koutei_id"]))
+    pl = mekki["tounyuu"][1]["hinmoku_id"]
+    assert len(kousei.kyoutsuu_seihin(rows, hinmoku_id=pl)) == 3
+
+
+async def test_gamen_narabi_hakai_shounin(db, monkeypatch):
+    """画面：作る順でも全行を組み立てられる／入力が変わっていれば切替の前に破棄の確認／承認の確認に対象・差が出る／
+    工程グループの付け替えの前に割当を移す確認（DESIGN_NOTES 901・904・905・906）。"""
+    import types
+
+    ft = pytest.importorskip("flet")
+    import inspect
+
+    if "min_height" not in inspect.signature(ft.Container).parameters:
+        pytest.skip("共通部品が使う Container.min_height が無い版の flet（アプリは flet 1.1.4）")
+    from genpin.services import master
+    from genpin.ui import components as C
+    from genpin.ui.screens import kousei as K
+
+    asked = []
+
+    def fake_confirm(ctx, title, message, on_ok, **kw):
+        asked.append({"title": title, "message": message, "on_ok": on_ok, **kw})
+
+    monkeypatch.setattr(C, "confirm_dialog", fake_confirm)
+    navs = []
+    ctx = types.SimpleNamespace(db=db, page=None, kengen_mode=False, demo_mode=True, log=lambda *a: None, prefs=None,
+                                notify=lambda *a, **k: None, navigate=lambda *a, **k: navs.append((a, k)))
+    ctx.user = await master.riyousha_settei(db, "admin")
+    k = K.Kousei(ctx, {})
+    await k.load_narabi()
+    await k.load()
+    assert k.narabi == "gyaku"
+    k.draw()
+    k.narabi = "jun"
+    k.draw()
+    assert K.ichiran_cols("jun")[1][0] == "投入・部材" and K.ichiran_cols("gyaku")[1][0] == "産出・変化"
+    k.view = "seihin"
+    for b in k.bops:
+        k.bop_id, k.sel = b["seihin_bop_id"], ("bop",)
+        for sub in ("nagare", "buzai"):
+            k.sub = sub
+            k.draw()
+            for key in list(k.nodes):
+                k.sel = key
+                k.draw()
+    k.sub = "nagare"
+    fg = next(b for b in k.bops if b["itm_cd"] == "FG-111X")
+    k.open_bop(fg["seihin_bop_id"])
+    assert navs and navs[-1][1] == {"_kiroku": True, "view": "seihin", "bop": fg["seihin_bop_id"]}   # URL に残す
+    # 作る順の木：元の中間品（MID-111）が製品より上
+    texts = [getattr(getattr(c, "key", None), "value", c.key) if hasattr(c, "key") else None for c in k.parts["seihin"]["list"].controls]
+    assert texts.index("n_mb_" + str(next(b for b in k.bops if b["itm_cd"] == "MID-111")["seihin_bop_id"])) < texts.index("n_bop")
+    # 入力が変わっていなければ確認なしで移り、変わっていれば破棄の確認
+    d = next(b for b in k.bops if b["joutai_kbn"] == "DRAFT")
+    k.open_bop(d["seihin_bop_id"])
+    k.f_usage(k.bop)
+    k.pick(("bop",))
+    assert k.form is None and not asked
+    k.f_usage(k.bop)
+    k.form["vals"]["hyoujun_lt"] = "5"
+    k.pick(("bop",))
+    assert k.form is not None and asked[-1]["ok_text"] == "破棄する" and asked[-1]["cancel_text"] == "入力に戻る"
+    await C.call(asked[-1]["on_ok"])
+    assert k.form is None and k.sel == ("bop",)
+    # 承認の確認：対象と版、廃止になる版、差
+    await k.han_shounin("M_SEIHIN_BOP", d["seihin_bop_id"])
+    msg = asked[-1]["message"]
+    assert asked[-1]["title"] == "承認" and isinstance(msg, ft.Column)
+    assert "SEMI-2040 A" in msg.controls[0].value and "版3" in msg.controls[0].value
+    # 工程グループの付け替え：割当を移す確認を出してから保存する
+    g1 = next(g for g in k.groups if g["koutei_group_cd"] == "G-111A" and g["joutai_kbn"] == "APPROVED")
+    g2 = await hoshu.han_shinki(db, "admin", "M_KOUTEI_GROUP", g1["koutei_group_id"])
+    await hoshu.han_shounin(db, "admin", "M_KOUTEI_GROUP", g2["id"])
+    mid = next(b for b in k.bops if b["itm_cd"] == "MID-111")
+    nb = await hoshu.han_shinki(db, "admin", "M_SEIHIN_BOP", mid["seihin_bop_id"])
+    await k.reload()
+    k.open_bop(nb["id"])
+    u = k.bop["shiyou_kasho"][0]
+    k.f_usage(k.bop, u)
+    k.form["vals"]["koutei_group_id"] = str(g2["id"])
+    await k.form_hozon()
+    assert asked[-1]["title"] == "工程グループの付け替え" and "品目の割当" in asked[-1]["message"]
+    await C.call(asked[-1]["on_ok"])
+    u2 = k.bop["shiyou_kasho"][0]
+    assert u2["koutei_group_id"] == g2["id"] and sum(len(s["tounyuu"]) + len(s["sanshutsu"]) for s in u2["steps"]) >= 2
+    # 工程グループの画面：ほかの版を使う製品
+    k.open_group(g2["id"])
+    assert any(n.get("gban") for n in k.nodes.values())
