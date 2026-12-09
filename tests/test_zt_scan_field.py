@@ -32,6 +32,7 @@ def _scan_state(monkeypatch):
     C._scan_state.update(busy=False, hold=0)
     monkeypatch.setattr(C, "_scan_ref", None)
     monkeypatch.setattr(C, "_APP_CTX", None)
+    monkeypatch.setattr(C.ScanField, "SCAN_QUIET_SEC", 0.0)   # 次の読取を待つ間（test_tsugi_no_yomitori_wo_matsu で確かめる）
     yield
     C._scan_q.clear()
     C._scan_state.update(busy=False, hold=0)
@@ -242,6 +243,24 @@ async def test_focus_scan_now_no_sedai(monkeypatch):
     assert calls == [1, 1]
 
 
+async def test_yomitori_ga_utsushita_focus_wo_ubawanai(monkeypatch):
+    """読取の処理が数量の欄などへフォーカスを移したら（text_input の on_focus）、処理の後にスキャン欄へ奪い返さない。
+    移さなかったときは戻す（棚卸の実棚数量。DESIGN_NOTES 277）。"""
+    from genpin.ui import components as C
+
+    calls = []
+    monkeypatch.setattr(C, "refocus_scan", lambda *a, **k: calls.append(1))
+
+    def to_qty(v):
+        C._bump_focus(SimpleNamespace(data=None))   # 数量の欄がフォーカスを得た
+    sf = C.ScanField(_ctx(), "x", to_qty, key="t8b")
+    await sf._submit(E("A1"))
+    assert calls == []
+    sf.on_scan = lambda v: None
+    await sf._submit(E("B1"))
+    assert calls == [1]
+
+
 async def test_reuse():
     """reuse：文言とハンドラだけを替えて今の欄にする。文言が変わったときだけ hint_changed を立てる。"""
     from genpin.ui import components as C
@@ -350,3 +369,108 @@ async def test_scan_ran_wa_gamen_no_ki_kara_tadoreru(db, theme, monkeypatch):
             if not C._in_tree(c, cur.field):
                 ng.append(f"{route} {params} {cur.field.key}")
     assert n >= 5 and not ng, ng
+
+
+def test_set_body_de_scan_ran_wo_okurinaosanai():
+    """描き直し（C.set_body）で、使い続けるスキャン欄を Flutter へ送り直さない（DESIGN_NOTES 275）。Container の content を
+    直に替えると、key が同じでも中身をまるごと送り直し、欄が Python の少し前の値で作り直されて読取の途中の文字が欠けた。
+    差分は Flet 1.1.4 の ObjectPatch で作り、送るときと同じに msgpack で符号化して前の状態を覚えさせる。"""
+    import msgpack
+    from flet.controls.base_control import BaseControl
+    from flet.controls.object_patch import ObjectPatch
+    from flet.messaging.protocol import configure_encode_object_for_msgpack
+
+    from genpin.ui import components as C
+
+    enc = configure_encode_object_for_msgpack(BaseControl)
+
+    class Gamen:
+        ctx = _ctx()
+
+        def on_scan(self, v):
+            pass
+
+    hazusu = []   # 部品表から外された部品（Flet の session.patch_control は removed にあって added に無い部品を外す）
+
+    def okuru(root):
+        p, added, removed = ObjectPatch.from_diff(root, root, control_cls=BaseControl)
+        msgpack.packb(p.to_message(), default=enc)
+        hazusu[:] = [c for c in removed if c._i not in {a._i for a in added}]
+        return p.patch
+
+    def fukumu(ops, target):
+        def walk(v):
+            if v is target:
+                return True
+            if isinstance(v, (list, tuple)):
+                return any(walk(x) for x in v)
+            return any(walk(getattr(v, a, None)) for a in ("content", "controls") if getattr(v, a, None) is not None)
+        return any(walk(op.get("value")) for op in ops)
+
+    for naosu in (False, True):
+        g = Gamen()
+        root = ft.Container()
+
+        texts, waku = [], []
+
+        def draw(msg):
+            sf = C.scan_field(g, "scan_t", "スキャン", g.on_scan)
+            texts.append(ft.Text(msg))
+            waku.append(ft.Container(sf.control))   # 1つの子として使い続ける（トレース照会の見出し）
+            body = ft.Column([texts[-1], waku[-1], ft.Text("下")])
+            if naosu:
+                C.set_body(root, body, "bamen")
+            else:
+                root.content = ft.Container(body, key="bamen")
+            return sf
+
+        sf = draw("1")
+        p, _, _ = ObjectPatch.from_diff(None, root, control_cls=BaseControl)
+        msgpack.packb(p.to_message(), default=enc)
+        draw("2")
+        okuru(root)
+        hazusu2 = list(hazusu)
+        sf2 = draw("3")
+        assert sf2 is sf   # 同じ欄を使い続ける（scan_field）
+        ops = okuru(root)
+        assert fukumu(ops, sf.field) is (not naosu)
+        if naosu:   # 変わった文字だけを送る
+            assert [op["path"][-1] for op in ops] == ["value"] and ops[0]["value"] == "3"
+            # 使い続けている欄も「外した部品」に入る（Flet 1.1.4）→ update_body・reindex_scan_fields で部品表に戻す
+            assert sf.field in hazusu2
+            index = {}
+            C._APP_CTX = SimpleNamespace(page=SimpleNamespace(session=SimpleNamespace(index=index)),
+                                         shell=SimpleNamespace(body=SimpleNamespace(content=root)))
+            # key で突き合わせた比較は新しい部品に _frozen の印を付ける（値を変えると Flet が例外にする）→ 外す
+            assert hasattr(texts[-1], "_frozen")
+            C.after_body_update(root)
+            assert index[sf.field._i] is sf.field and index[sf.control._i] is sf.control
+            assert not hasattr(texts[-1], "_frozen")
+            assert sf.control._parent() is waku[-1]   # 親を今の枠に付け直す（欄の update() がページへたどれる）
+            texts[-1].value = "4"   # 1分ごとの作業時間の更新など
+
+
+async def test_tsugi_no_yomitori_wo_matsu(monkeypatch):
+    """Enter の後に次の読取が打たれている途中（欄の値が変わり続ける）なら、その Enter が届いてから順に処理する（277）。
+    先に処理すると場面が変わり、次の読取が前の場面の欄と次の場面の欄に分かれて頭が欠けた（作業リスト → 作業）。"""
+    from genpin.ui import components as C
+
+    monkeypatch.setattr(C.ScanField, "SCAN_QUIET_SEC", 0.02)
+    monkeypatch.setattr(C.ScanField, "SCAN_CLEAR_SEC", 5)
+    o = Owner()
+    sf = C.ScanField(_ctx(), "x", o.a, key="t9")
+
+    async def utsu():   # 次の読取の打鍵（Flutter からの通知で欄の値が変わる）
+        for i in (1, 2):
+            await asyncio.sleep(0.01)
+            sf.field.value = "L1" + "B2"[:i]
+            if o.got:
+                return "processed-early"
+        await sf._submit(E("L1B2"))
+        return "ok"
+
+    sf.field.value = "L1"
+    t = asyncio.ensure_future(utsu())
+    await sf._submit(E("L1"))
+    assert await t == "ok"
+    assert o.got == [("a", "L1"), ("a", "B2")]

@@ -455,12 +455,14 @@ class ScanField:
         # 作り直したときは、Flutter が同じ欄を使い続けて on_focus が来ないことがあるので、前の欄の状態を引き継ぐ
         prev = _scan_ref() if _scan_ref else None
         self.focused = bool(prev is not None and prev.field.key == key and prev.focused)
+        _all_scans.add(self)
         self.activate()
         row: list[ft.Control] = [self.field]
         if ctx.demo_mode and candidates is not None:
             row.append(button("一覧", self._open_candidates, width=104, height=56, key=f"{key}_kouho",
                               icon=ft.Icons.FORMAT_LIST_BULLETED))
-        self.control = ft.Row(row, spacing=T.GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        # key を付ける：描き直しの差分（set_body）で、使い続けるこの行が位置ではなく key で前の行と突き合わされる
+        self.control = ft.Row(row, spacing=T.GAP, vertical_alignment=ft.CrossAxisAlignment.CENTER, key=f"{key}_row")
 
     def activate(self) -> "ScanField":
         """この欄を「今のスキャン欄」にする（refocus_scan・読取の列の行き先）。"""
@@ -513,10 +515,26 @@ class ScanField:
         if v:
             _scan_q.append((self, v))
         spawn(self._clear_later)
+        # 続けて次の読取が打たれている途中なら、その Enter が届くまで処理を待つ（DESIGN_NOTES 277）。先に処理して場面が
+        # 変わる（作業リスト → 作業）と、次の読取の頭がこの欄に、残りが次の場面の欄に分かれて入り、頭が欠けた
+        await self._wait_quiet()
         await _scan_drain()
 
     SCAN_CLEAR_SEC = 0.5   # 読取の後、欄が静かになってから空にするまでの秒数
     SCAN_JOIN_SEC = 3.0    # 前の Enter からこの秒数以内の読取だけ、欄に残った前の値を頭から外す
+    SCAN_QUIET_SEC = 0.05  # Enter の後、欄の値がこの間変わらなければ次の読取は打たれていないとみなす
+    SCAN_QUIET_MAX = 1.0   # 待つのはここまで（手で打ち続けているときなど）
+
+    async def _wait_quiet(self):
+        """Enter の後、欄の値（Flutter からの通知で変わる）が SCAN_QUIET_SEC の間変わらなくなるまで待つ。"""
+        t0 = _monotonic()
+        v = self.field.value
+        while _monotonic() - t0 < self.SCAN_QUIET_MAX:
+            await asyncio.sleep(self.SCAN_QUIET_SEC)
+            nv = self.field.value
+            if nv == v:
+                return
+            v = nv
 
     async def _clear_later(self):
         """読み終えた値を欄から消す。次の打鍵が届いていない（欄の値が読んだときのまま）ときだけ消す（打っている途中の
@@ -570,10 +588,136 @@ class ScanField:
                       empty_text="この場面で読めるものはありません")
 
 
+def scan_field(holder: Any, key: str, hint: str, on_scan: Callable[[str], Any], *,
+               candidates: Callable[[], Awaitable[list[dict]]] | None = None) -> ScanField:
+    """画面（holder）ごと・key ごとに1つのスキャン欄を作り、描き直しでは同じ欄を使い続ける（reuse）。
+
+        self.scan = C.scan_field(self, "tsumi_scan", "積む現品票をスキャン", self.on_scan, candidates=self.kouho)
+
+    描き直しのたびに ScanField を作り直すと、Flutter 側でも欄が作り直され、その間に打たれた読取の文字が消える。
+    使い続ける欄を Flutter へ送り直さないよう、画面の本文は set_body で載せる（DESIGN_NOTES 275）。文言が変わったときは描き直しの後に
+    update_scan_hints(holder) を呼ぶ。"""
+    scans = holder.__dict__.setdefault("_scan_fields", {})
+    sf = scans.get(key)
+    if sf is None:
+        sf = scans[key] = ScanField(holder.ctx, hint, on_scan, candidates=candidates, key=key)
+    else:
+        sf.reuse(hint, on_scan, candidates)
+    return sf
+
+
+def set_body(root: ft.Container, body: ft.Control, key: str, *, expand: bool = True) -> None:
+    """画面の本文を差し替える（描き直し。root は画面の外枠の Container。この後に root.update()）。
+
+    Flet 1.1.4 は Container の content（1つの子）を別の部品に替えると、key が同じでも中身をまるごと送り直す
+    （object_patch.py の _compare_values：非 frozen で別の物なら replace）。送り直すと、使い続けている
+    スキャン欄（scan_field）も Python が持っている少し前の値で作り直され、その間に打たれた文字が消える・
+    フォーカスが外れる。リストの子なら同じ key どうしを突き合わせて差分だけを送る（_compare_lists の
+    「rebuilt object scenario」）ので、本文は外枠の中の1列のリストに key つきで載せる（場面ごとに key を変える）。
+    使い続けている部品は差分に含まれない（DESIGN_NOTES 275）。expand=False は高さを中身に合わせる（見出しの帯など）。"""
+    slot = root.content
+    if not (isinstance(slot, ft.Column) and getattr(slot, "data", None) == "_genpin_body_slot"):
+        slot = ft.Column([], expand=expand, tight=not expand, spacing=0,
+                         horizontal_alignment=ft.CrossAxisAlignment.STRETCH, data="_genpin_body_slot")
+        root.content = slot
+    slot.controls = [ft.Container(body, expand=expand, key=key)]
+
+
+def update_body(root: ft.Control) -> None:
+    """set_body の後の描き直し：root.update() の後、使い続けているスキャン欄を Flet のセッションの部品表に戻す。
+
+    Flet 1.1.4 は key で突き合わせた（作り直した）親の古い子をすべて「外した部品」として部品表から抜く
+    （object_patch.py の get_removed_controls が古い親の __prev_lists をたどる）。使い続けている欄もそこに入るため、
+    以後 Flutter から届く欄の値（apply_patch）が Python 側に入らず、欄の値が打ちかけの値のまま止まり、読んだ後に
+    欄を空にできなかった（イベントは Flet が木を探して戻すので届く）。画面に載っている欄を部品表に戻す（DESIGN_NOTES 275）。"""
+    try:
+        root.update()
+    except Exception:  # noqa: BLE001  (まだページに載っていない)
+        return
+    after_body_update(root)
+
+
+def after_body_update(root: ft.Control) -> None:
+    """set_body で載せた本文を送った後の後始末（update_body。root.update 以外で送ったときはこれを呼ぶ）。
+
+    - key で突き合わせた差分（frozen の比較）は、新しく作った部品に _frozen の印を付け、以後その部品の値を変える・
+      update() すると Flet が例外にする（作業時間の1分ごとの更新、部分の update など）。今までどおり部品を変えて
+      update() できるよう、本文の部品の印を外す（印は次の描き直しの比較には要らない：同じ key どうしは frozen で
+      比べる）。
+    - 使い続けている部品の親を今の親に付け直す。1つの子（Container の content など）として使い続けた部品は、Flet が
+      親を付け直さず、消えた前の親を指したままになり、その部品の update()（読んだ後に欄を空にする）が「ページに
+      載っていない」で失敗した。
+    - 使い続けているスキャン欄を部品表に戻す（reindex_scan_fields）。"""
+    _unfreeze(root, None)
+    reindex_scan_fields()
+
+
+def _unfreeze(v: Any, parent: Any, seen: set | None = None, depth: int = 0) -> None:
+    """v 以下の部品の _frozen の印を外し、部品の親（_parent）を木のとおりに付け直す（after_body_update）。"""
+    import dataclasses
+
+    from flet.controls.base_control import BaseControl
+
+    if seen is None:
+        seen = set()
+    if depth > 200:
+        return
+    if isinstance(v, (list, tuple)):
+        for x in v:
+            _unfreeze(x, parent, seen, depth + 1)
+        return
+    if isinstance(v, dict):
+        for x in v.values():
+            _unfreeze(x, parent, seen, depth + 1)
+        return
+    if not dataclasses.is_dataclass(v) or isinstance(v, type) or id(v) in seen:
+        return
+    seen.add(id(v))
+    if "_frozen" in getattr(v, "__dict__", {}):
+        try:
+            object.__delattr__(v, "_frozen")
+        except AttributeError:
+            pass
+    if isinstance(v, BaseControl):
+        if parent is not None and parent is not v:
+            v._parent = weakref.ref(parent)
+        parent = v
+    for f in dataclasses.fields(v):
+        if f.name.startswith("_") or f.metadata.get("skip", False):
+            continue
+        x = getattr(v, f.name, None)
+        if isinstance(x, (list, tuple, dict)) or dataclasses.is_dataclass(x):
+            _unfreeze(x, parent, seen, depth + 1)
+
+
+def reindex_scan_fields() -> None:
+    ctx = _APP_CTX
+    try:
+        index = ctx.page.session.index
+        body = getattr(getattr(getattr(ctx, "shell", None), "body", None), "content", None)
+    except Exception:  # noqa: BLE001  (テストの偽のページなど)
+        return
+    if body is None:
+        return
+    for sf in list(_all_scans):
+        if not _in_tree(body, sf.field):
+            continue
+        for c in (sf.control, *sf.control.controls, sf.field):
+            if getattr(c, "_i", None) is not None and index.get(c._i) is not c:
+                index[c._i] = c
+
+
+def update_scan_hints(holder: Any) -> None:
+    """scan_field で使い続けている欄の文言の変更を送る（描き直しの差分には使い続けている部品の変更が入らない）。"""
+    for sf in (holder.__dict__.get("_scan_fields") or {}).values():
+        sf.update_hint()
+
+
+_all_scans: "weakref.WeakSet[ScanField]" = weakref.WeakSet()   # 作ったスキャン欄（reindex_scan_fields）
 _scan_ref = None   # 今のスキャン欄（ScanField の弱参照。いちばん新しく作ったか reuse したもの）
 _scan_q: list = []   # 処理を待つ読取 [(ScanField, 値)]（前の読取の処理中に届いたもの）
 _scan_state = {"busy": False, "hold": 0}   # busy＝読取の処理中、hold＝ボタンの処理中の数
-_focus = {"gen": 0}   # 入力欄（ScanField・text_input）がフォーカスを得た回数（refocus_scan が奪い返さない判定）
+_focus = {"gen": 0, "input": 0}   # 入力欄（ScanField・text_input）がフォーカスを得た回数（refocus_scan が奪い返さない判定）
 
 
 async def _scan_drain() -> None:
@@ -582,6 +726,7 @@ async def _scan_drain() -> None:
     if _scan_state["busy"] or _scan_state["hold"]:
         return
     _scan_state["busy"] = True
+    gen0 = _focus["gen"]
     try:
         while _scan_q and not _scan_state["hold"]:
             sf, val = _scan_q.pop(0)
@@ -599,7 +744,10 @@ async def _scan_drain() -> None:
                 report_exception(ex, "ScanField.on_scan")
     finally:
         _scan_state["busy"] = False
-    refocus_scan(delay=0, now=True)
+    # 読取の処理が数量の欄などへフォーカスを移したとき（棚卸の実棚数量）は奪い返さない。描き直しても同じスキャン欄を
+    # 使い続けるので「作ったばかりの欄」の扱いでは防げない（DESIGN_NOTES 277）
+    if _focus["input"] <= gen0:
+        refocus_scan(delay=0, now=True)
 
 
 def _scan_target(sf) -> "ScanField | None":
@@ -616,6 +764,8 @@ def _scan_target(sf) -> "ScanField | None":
 
 def _bump_focus(e=None) -> None:
     _focus["gen"] += 1
+    if e is not None:   # text_input の on_focus（ScanField は e なしで呼ぶ）
+        _focus["input"] = _focus["gen"]
 
 
 def _monotonic() -> float:

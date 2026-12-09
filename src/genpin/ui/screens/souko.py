@@ -102,22 +102,16 @@ class Souko:
 
     def draw(self):
         body = [self.tab_junbi, self.tab_ukeire, self.tab_tana][self.tab]()
+        # タブごとの key で載せる（使い続けるスキャン欄を送り直さない。C.set_body・C.scan_field。DESIGN_NOTES 275）
         if C.is_fiori():   # タブは白い帯、中身はどのタブも列（C.fcl）。列がそれぞれ白い面
             tabs = C.tabs([(TABS[0], len(self.junbi) or None), (TABS[1], None), (TABS[2], None)], self.tab, self.set_tab)
-            self.root.content = C.fiori_page(body, tabs=tabs, own_surface=True)
-            try:
-                self.root.update()
-            except Exception:  # noqa: BLE001
-                pass
-            return
-        self.root.content = ft.Column([C.tabs([(TABS[0], len(self.junbi) or None), (TABS[1], None), (TABS[2], None)],
-                                              self.tab, self.set_tab),
-                                       ft.Container(body, expand=True, padding=ft.Padding.only(top=10))],
-                                      spacing=0, expand=True)
-        try:
-            self.root.update()
-        except Exception:  # noqa: BLE001
-            pass
+            C.set_body(self.root, C.fiori_page(body, tabs=tabs, own_surface=True), f"souko_{self.tab}")
+        else:
+            C.set_body(self.root, ft.Column([C.tabs([(TABS[0], len(self.junbi) or None), (TABS[1], None), (TABS[2], None)],
+                                                    self.tab, self.set_tab),
+                                             ft.Container(body, expand=True, padding=ft.Padding.only(top=10))],
+                                            spacing=0, expand=True), f"souko_{self.tab}")
+        C.update_body(self.root)   # 使い続けるスキャン欄を Flet の部品表に戻す（DESIGN_NOTES 275）
 
     # ================================================================ 出荷準備
     async def pick_junbi(self, no):
@@ -382,8 +376,8 @@ class Souko:
             nokori = d["lot_suu"] - d["picking_zumi"]
             ctrls.append(C.next_step(f"下のロットを置き場所から取り、現品票をスキャンしてください（あと {nokori}）" if nokori
                                      else "そろいました。「出荷を確定」を押すと在庫から出します", key="sk_tsugi"))
-            ctrls.append(C.ScanField(self.ctx, "配分したロットの現品票をスキャン（出荷場へ）", self.on_pick_scan,
-                                     candidates=self.pick_kouho, key="pick_scan").control)
+            ctrls.append(C.scan_field(self, "pick_scan", "配分したロットの現品票をスキャン（出荷場へ）", self.on_pick_scan,
+                                      candidates=self.pick_kouho).control)
         if self.err:
             ctrls.append(C.error_to_panel(self.err))
         elif self.last and self.last["kind"] == "warn":
@@ -711,8 +705,9 @@ class Souko:
                        ft.Container(expand=True),
                        C.primary_button("棚卸を確定", self.tana_kakutei, width=200, height=T.BTN_H, key="btn_tana_kakutei")],
                       spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER)
-        ctrls = [head, C.ScanField(self.ctx, "数えるロットの現品票をスキャン", self.tana_scan, candidates=self.tana_kouho,
-                                   autofocus=not self.count, key="tana_scan").control]
+        # 使い続ける欄（数量の欄へのフォーカスは tana_scan の後に qty_field.focus() で移す）
+        ctrls = [head, C.scan_field(self, "tana_scan", "数えるロットの現品票をスキャン", self.tana_scan,
+                                    candidates=self.tana_kouho).control]
         if self.tana_err:
             ctrls.append(C.error_to_panel(self.tana_err))
         if not self.count and not self.tana_last:

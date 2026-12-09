@@ -435,6 +435,7 @@ class TraceShoukai:
             self.graph_col.controls = [self.graph] + ([foot] if foot else [])
             self.cols.content = C.fcl(self.graph_col, self.side if self.z else None, ratio=(65, 35))
         self.update()
+        C.after_body_update(self.head)   # 部品の印を外し、使い続けるスキャン欄を部品表に戻す（C.update_body。DESIGN_NOTES 275）
 
     def ikkatsu_button(self) -> ft.Control | None:
         """前方トレースのときの「影響ロットを一括保留」（後方・図なしは None）。"""
@@ -477,7 +478,8 @@ class TraceShoukai:
             ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER))
         if self.error is not None:
             lines.append(C.error_to_panel(self.error))
-        self.head.content = ft.Column(lines, spacing=10, tight=True)
+        # key つきで載せる（使い続けるスキャン欄を送り直さない。C.set_body。DESIGN_NOTES 275）
+        C.set_body(self.head, ft.Column(lines, spacing=10, tight=True), "trace_head", expand=False)
 
     def summary_text(self) -> str:
         """「後方トレース：12ロット　法人A 10、法人B 2　4段」"""
@@ -511,7 +513,7 @@ class TraceShoukai:
             lines.append(C.object_header(title, tags=tags, attrs=attrs))
         if self.error is not None:
             lines.append(ft.Container(C.error_to_panel(self.error), padding=ft.Padding.only(left=8, right=8, bottom=10)))
-        self.head.content = ft.Column(lines, spacing=0, tight=True)
+        C.set_body(self.head, ft.Column(lines, spacing=0, tight=True), "trace_head_f", expand=False)
 
     def draw_graph(self):
         z = self.z

@@ -26,7 +26,7 @@ tools/gen_service_api.py が src/genpin/services/ の docstring から生成す�
 | BUZAI_FUSOKU | 8 | WARN | あと {fusoku} {tani}。もう1本スキャンしてください |
 | SUURYOU_CHOUKA | 9 | ERROR | 残り {nokori}。入力済の合計が投入数を超えています。数え直して数量を直してください。 |
 | TACHAKUSHU | 10 | WARN | このロットは{sagyousha_mei}さんが {chakushu_jikoku} から作業中です。一緒に作業するなら「作業に加わる」を押してください。 |
-| TACHUUDAN | 10 | WARN | このロットは{sagyousha_mei}さんが {chakushu_jikoku} に着手し、中断しています。一緒に作業するなら「作業に加わる」を押してください。 |
+| TACHUUDAN | 10 | WARN | {sagyousha_mei}さんが {chakushu_jikoku} に着手し、中断しています。一緒に作業するなら「作業に加わる」を押してください。 |
 | IDOU_HITSUYOU | 12 | WARN | {kyoten_mei}へ移動 |
 | HYOUJUN_CHOUKA | 13 | WARN | 標準超過 |
 | TORIKESHI_KANRYOU_ZUMI | 14 | ERROR | 完了を登録したあとは、ここでは取り消せません。班長に訂正を頼んでください。 |

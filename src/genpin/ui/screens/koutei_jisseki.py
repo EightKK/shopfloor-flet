@@ -162,17 +162,16 @@ class Jisseki:
 
     def draw(self):
         self._cur_scan = None
+        # 作業時間の文字は描くたびに作り直す（keika_ctrl）。描いた画面に無ければ ticker が前の（外れた）文字を更新しない
+        self.keika_base = self.keika_text = None
         body = {"list": self.draw_list, "work": self.draw_work, "kanryou": self.draw_kanryou,
                 "result": self.draw_result}[self.scene]()
-        # 場面ごとに同じ key の外枠に載せる：Flet 1.1.4 は同じ key の部品を作り直しても前の部品と突き合わせて差分だけを
-        # 送る（flet/controls/object_patch.py の「rebuilt object scenario」）。外枠ごと入れ替えると、使い続けている
-        # スキャン欄も Flutter 側で作り直され、読取の途中の文字とフォーカスが消える（DESIGN_NOTES 259）
-        self.root.content = ft.Container(body, expand=True, key=f"kj_{self.scene}")
+        # 場面ごとの key で載せる：同じ key の本文は前の本文と突き合わせて差分だけを送る。Container の content を
+        # 直に替えると中身をまるごと送り直し、使い続けているスキャン欄が Python の少し前の値で作り直されて、読取の途中の
+        # 文字が欠けていた（C.set_body。DESIGN_NOTES 259・275）
+        C.set_body(self.root, body, f"kj_{self.scene}")
         self.root.bgcolor = T.BG if C.is_smartcraft() else None
-        try:
-            self.root.update()
-        except Exception:  # noqa: BLE001  (まだページに載っていない)
-            pass
+        C.update_body(self.root)   # 使い続けるスキャン欄を Flet の部品表に戻す（DESIGN_NOTES 275）
         if self._cur_scan is not None:
             self._cur_scan.update_hint()
         # 押したボタンにフォーカスを残さない（次の読取がスキャン欄に入り、末尾の Enter でボタンがもう一度押されないように）
@@ -1056,7 +1055,10 @@ class Jisseki:
             ("品名", f"{lot['hinmoku_mei']}（{_hin(lot)}）"),
             ("工程", f"{kt['step_no']} {kt['koutei_mei']}"),
         ]
-        if y.get("souchi_hitsuyou") or (j and j.get("souchi")):
+        fuka = self.scene != "result" and y["joutai"] == "CHAKUSHU_FUKA"
+        if fuka:
+            pass   # 着手できないロットでは装置の項目を出さない（「未スキャン」で読むべきものがあるように見せない。標準と同じ）
+        elif y.get("souchi_hitsuyou") or (j and j.get("souchi")):
             if j and j.get("souchi"):
                 sv = _souchi_hyouji(j["souchi"])
             else:

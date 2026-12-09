@@ -72,9 +72,9 @@ MESSAGES: dict[str, dict] = {
     "TACHAKUSHU": {"no": 10, "level": "WARN",
                    "text": "このロットは{sagyousha_mei}さんが {chakushu_jikoku} から作業中です。"
                            "一緒に作業するなら「作業に加わる」を押してください。"},
-    # 他の人が中断中（TACHAKUSHU の中断中の言い方。DESIGN_NOTES 260）
+    # 他の人が中断中（TACHAKUSHU の中断中の言い方。DESIGN_NOTES 260。1文目が1行に収まるよう「このロットは」を付けない。276）
     "TACHUUDAN": {"no": 10, "level": "WARN",
-                  "text": "このロットは{sagyousha_mei}さんが {chakushu_jikoku} に着手し、中断しています。"
+                  "text": "{sagyousha_mei}さんが {chakushu_jikoku} に着手し、中断しています。"
                           "一緒に作業するなら「作業に加わる」を押してください。"},
     "IDOU_HITSUYOU": {"no": 12, "level": "WARN", "text": "{kyoten_mei}へ移動"},
     "HYOUJUN_CHOUKA": {"no": 13, "level": "WARN", "text": "標準超過"},

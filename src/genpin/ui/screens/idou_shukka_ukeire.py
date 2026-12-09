@@ -477,17 +477,16 @@ class IdouShukkaUkeire:
     # ---- 描画 ----
     def draw(self):
         if self.mode == "torikeshi" and self.tk is not None:
-            self.root.content = self.draw_torikeshi()
+            body = self.draw_torikeshi()
         elif self.mode == "new":
-            self.root.content = self.draw_new()
+            body = self.draw_new()
         elif self.mode == "result":
-            self.root.content = self.draw_result()
+            body = self.draw_result()
         else:
-            self.root.content = self.draw_list()
-        try:
-            self.root.update()
-        except Exception:  # noqa: BLE001
-            pass
+            body = self.draw_list()
+        # 場面ごとの key で載せる（新規のスキャン欄を送り直さない。C.set_body。DESIGN_NOTES 275）
+        C.set_body(self.root, body, f"idou_{self.mode}")
+        C.update_body(self.root)   # 使い続けるスキャン欄を Flet の部品表に戻す（DESIGN_NOTES 275）
 
     def panel(self, content, **kw) -> ft.Container:
         return ft.Container(content, bgcolor=T.SURFACE, border=T.border_all(), border_radius=T.RADIUS, **kw)
@@ -655,7 +654,8 @@ class IdouShukkaUkeire:
 
     def draw_new(self) -> ft.Control:
         u = self.user
-        self.scan = C.ScanField(self.ctx, "積む現品票をスキャン", self.on_scan, candidates=self.tsumi_kouho, key="tsumi_scan")
+        # 描き直しても同じ欄を使い続ける（区分・行き先の行を押した直後の読取を落とさない。DESIGN_NOTES 275）
+        self.scan = C.scan_field(self, "tsumi_scan", "積む現品票をスキャン", self.on_scan, candidates=self.tsumi_kouho)
         kubun_rows = [C.list_row(lbl, subtitle=KUBUN_IMI.get(k), selected=k == self.n_kubun,
                                  on_click=(lambda k=k: self.set_n_kubun(k)), key=f"n_kubun_{k}") for k, lbl, _ in KUBUN_NEW]
         saki_lbl = dict((k, s) for k, _, s in KUBUN_NEW)[self.n_kubun]
