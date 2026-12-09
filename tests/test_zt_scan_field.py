@@ -277,6 +277,23 @@ async def test_reuse():
     assert not sf.hint_changed
 
 
+def test_scan_field_no_autofocus():
+    """scan_field：使い続ける欄でも autofocus を場面に合わせる（棚卸の数量の入力中は数量の欄に譲る。DESIGN_NOTES 279）。"""
+    from genpin.ui import components as C
+
+    class Gamen:
+        ctx = _ctx()
+
+        def on_scan(self, v):
+            pass
+
+    g = Gamen()
+    sf = C.scan_field(g, "tana", "スキャン", g.on_scan)
+    assert sf.field.autofocus
+    assert C.scan_field(g, "tana", "スキャン", g.on_scan, autofocus=False) is sf and not sf.field.autofocus
+    assert C.scan_field(g, "tana", "スキャン", g.on_scan) is sf and sf.field.autofocus
+
+
 async def test_kanryou_nyuuryoku_ni_todokanai(db):
     """工程実績入力：作業の場面でボタンの処理中に読んだ作業者カードは、その処理で完了入力に移ったら処理しない
     （見えないまま作業者を加えない。シェルが無くても場面の判定で止める）。作業の場面に戻ってからの読取は処理する。"""
@@ -436,7 +453,7 @@ def test_set_body_de_scan_ran_wo_okurinaosanai():
         assert fukumu(ops, sf.field) is (not naosu)
         if naosu:   # 変わった文字だけを送る
             assert [op["path"][-1] for op in ops] == ["value"] and ops[0]["value"] == "3"
-            # 使い続けている欄も「外した部品」に入る（Flet 1.1.4）→ update_body・reindex_scan_fields で部品表に戻す
+            # 使い続けている欄も「外した部品」に入る（Flet 1.1.4）→ update_body・after_body_update で部品表に戻す
             assert sf.field in hazusu2
             index = {}
             C._APP_CTX = SimpleNamespace(page=SimpleNamespace(session=SimpleNamespace(index=index)),
@@ -448,6 +465,150 @@ def test_set_body_de_scan_ran_wo_okurinaosanai():
             assert not hasattr(texts[-1], "_frozen")
             assert sf.control._parent() is waku[-1]   # 親を今の枠に付け直す（欄の update() がページへたどれる）
             texts[-1].value = "4"   # 1分ごとの作業時間の更新など
+
+
+def _flet_okuru():
+    """Flet 1.1.4 の page.update() と同じ送り方：ObjectPatch で差分を作り、送るときと同じに msgpack で符号化し
+    （前の状態の控えを作らせる）、session.patch_control と同じに部品表を直す（removed を抜き、added を入れる）。"""
+    import msgpack
+    from flet.controls.base_control import BaseControl
+    from flet.controls.object_patch import ObjectPatch
+    from flet.messaging.protocol import configure_encode_object_for_msgpack
+
+    enc = configure_encode_object_for_msgpack(BaseControl)
+    index: dict = {}
+
+    def okuru(ctl, first=False):
+        p, added, removed = ObjectPatch.from_diff(None if first else ctl, ctl, control_cls=BaseControl)
+        msgpack.packb(p.to_message(), default=enc)
+        for c in removed:
+            index.pop(c._i, None)
+        for c in added:
+            index[c._i] = c
+        return p.patch
+
+    return okuru, index
+
+
+def _fukumu(ops, target) -> bool:
+    """差分の中に target（部品）が丸ごと入っているか。"""
+    def walk(v):
+        if v is target:
+            return True
+        if isinstance(v, (list, tuple)):
+            return any(walk(x) for x in v)
+        return any(walk(getattr(v, a, None)) for a in ("content", "controls") if getattr(v, a, None) is not None)
+    return any(walk(op.get("value")) for op in ops)
+
+
+@pytest.mark.parametrize("kaisuu", [1, 2])
+def test_set_body_no_ato_mo_bubun_no_koushin_ga_todoku(kaisuu):
+    """同じ key で描き直した（C.set_body・after_body_update）後も、本文の部品をその場で変えた差分が届く（DESIGN_NOTES 278）。
+    (1) 本文の中の部品の visible を変えて祖先（外枠より上。page.update() の代わり）から送ると届く（上部バーの「案内」）、
+    (2) 作り直した Column の controls.append・付け替えが届く、(3) 使い続けるスキャン欄は差分に入らない、
+    (4) 印（_frozen）が残らず、作り直した部品・使い続けている部品の親をたどると page に着き、使い続けている部品
+    （スキャン欄・移動の便番号の欄のような入力欄）が部品表にある。"""
+    from genpin.ui import components as C
+
+    okuru, index = _flet_okuru()
+    C._APP_CTX = SimpleNamespace(page=SimpleNamespace(session=SimpleNamespace(index=index)))
+
+    class Gamen:
+        ctx = _ctx()
+
+        def on_scan(self, v):
+            pass
+
+    g = Gamen()
+    aite = C.text_input("", key="aite")   # 画面が1回だけ作って描き直しのたびに使う入力欄（移動の便番号）
+    page = ft.Column([])                    # page（シェル）の代わり
+    root = ft.Container()
+    page.controls.append(root)
+    cur: dict = {}
+
+    def draw(n):
+        sf = C.scan_field(g, "scan_t", "スキャン", g.on_scan)
+        cur["ns"] = ft.Row([ft.Text("次へ")], visible=False)   # C.next_step（案内が切）の代わり
+        cur["lst"] = ft.Column([ft.Text(f"a{n}")], key="lst")
+        cur["waku"] = ft.Container(sf.control)   # 1つの子として使い続ける（トレース照会の見出し）
+        C.set_body(root, ft.Column([ft.Text(str(n)), cur["waku"], ft.Container(ft.Column([cur["ns"]])),
+                                    ft.Row([ft.Column([aite])]), cur["lst"]]), "bamen")
+        return sf
+
+    sf = draw(0)
+    okuru(page, first=True)
+    for n in range(1, kaisuu + 1):
+        assert draw(n) is sf
+        ops = okuru(root)
+        assert ops and not _fukumu(ops, sf.field) and not _fukumu(ops, aite)   # (3)
+        C.after_body_update(root)
+
+    # (4)
+    def walk(c):
+        yield c
+        for a in ("content", "controls"):
+            v = getattr(c, a, None)
+            for x in (v if isinstance(v, list) else [v]):
+                if isinstance(x, ft.Control):
+                    yield from walk(x)
+    assert not [c for c in walk(page) if "_frozen" in c.__dict__]
+    for c in (cur["ns"], cur["lst"], sf.field, sf.control, aite):
+        p = c
+        while p is not page:
+            p = p._parent()
+            assert p is not None
+    assert index[sf.field._i] is sf.field and index[sf.control._i] is sf.control and index[aite._i] is aite
+    cur["ns"].visible = True   # 1分ごとの更新・部分の update の代わりに値を変えられる（Frozen で例外にならない）
+
+    # (1) 祖先から送る（app.toggle_annai の page.update()）
+    ops = okuru(page)
+    assert [o["value"] for o in ops if o["path"][-1] == "visible"] == [True], ops
+    # 次の同じ key の描き直しでも、送った値どうしで比べる（今は見えているので visible の差分は無い）
+    draw(kaisuu + 1)
+    assert cur["ns"].visible is False
+    ops = okuru(root)
+    assert [o["value"] for o in ops if o["path"][-1] == "visible"] == [False], ops
+    C.after_body_update(root)
+
+    # (2) 作り直した Column の append・付け替え
+    lst = cur["lst"]
+    lst.controls.append(ft.Text("NEW"))
+    ops = okuru(lst)
+    assert [o["op"] for o in ops] == ["add"] and ops[0]["value"].value == "NEW"
+    lst.controls = [ft.Text("REPL")]
+    ops = okuru(lst)
+    assert ops and any(getattr(o.get("value"), "value", None) == "REPL" for o in ops), ops
+    assert index[aite._i] is aite and index[sf.field._i] is sf.field
+
+
+def test_flet_no_naibu_ni_tayoru_tokoro():
+    """after_body_update が頼る Flet 1.1.4 の内部の動き（Flet を上げてここが落ちたら components._settle を見直す。
+    DESIGN_NOTES 278）：key で突き合わせて作り直した部品には _frozen の印が付き、前の状態の控え（__prev_lists）が無く、
+    使い続けている部品は「外した部品」に入る。符号化の関数は印の無い部品に控えを作る。"""
+    from flet.controls.base_control import BaseControl
+    from flet.controls.object_patch import ObjectPatch
+    from flet.messaging.protocol import configure_encode_object_for_msgpack
+
+    okuru, index = _flet_okuru()
+    keep = ft.Text("keep")
+    root = ft.Column([])
+
+    def draw(n):
+        root.controls = [ft.Container(ft.Column([ft.Text(str(n)), keep]), key="k")]
+        return root.controls[0]
+
+    draw(0)
+    okuru(root, first=True)
+    assert keep._i in index
+    box = draw(1)
+    _, added, removed = ObjectPatch.from_diff(root, root, control_cls=BaseControl)
+    assert "_frozen" in box.__dict__ and "_frozen" in box.content.__dict__
+    assert "__prev_lists" not in box.content.__dict__
+    assert keep in removed and keep not in added
+    enc = configure_encode_object_for_msgpack(BaseControl)
+    del box.content._frozen
+    enc(box.content)
+    assert box.content.__dict__["__prev_lists"]["controls"] == box.content.controls
 
 
 async def test_tsugi_no_yomitori_wo_matsu(monkeypatch):

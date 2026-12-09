@@ -111,7 +111,7 @@ class Souko:
                                                     self.tab, self.set_tab),
                                              ft.Container(body, expand=True, padding=ft.Padding.only(top=10))],
                                             spacing=0, expand=True), f"souko_{self.tab}")
-        C.update_body(self.root)   # 使い続けるスキャン欄を Flet の部品表に戻す（DESIGN_NOTES 275）
+        C.update_body(self.root)   # 送った後、作り直した部品・使い続ける部品を整える（DESIGN_NOTES 275・278）
 
     # ================================================================ 出荷準備
     async def pick_junbi(self, no):
@@ -646,6 +646,9 @@ class Souko:
             self.tana = await souko.tanaoroshi_shousai(self.db, self.tana["tanaoroshi_no"])
             self.ctx.log("tana-nyuuryoku", {"no": r["genpinhyo_no"], "sai": str(r["sai_suuryou"])})
             self.draw()
+            # 数量の欄（フォーカスを持っていた）が消えたので、次のロットの読取のためにスキャン欄へ戻す（描き直しても同じ
+            # 欄を使い続けるので、作り直した欄の autofocus では戻らない。DESIGN_NOTES 279）
+            C.refocus_scan()
 
     def tana_kakutei(self):
         t = self.tana
@@ -705,9 +708,10 @@ class Souko:
                        ft.Container(expand=True),
                        C.primary_button("棚卸を確定", self.tana_kakutei, width=200, height=T.BTN_H, key="btn_tana_kakutei")],
                       spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER)
-        # 使い続ける欄（数量の欄へのフォーカスは tana_scan の後に qty_field.focus() で移す）
+        # 使い続ける欄（数量の欄へのフォーカスは tana_scan の後に qty_field.focus() で移す）。数量の入力中は数量の欄が
+        # autofocus を持つので、スキャン欄は autofocus にしない（タブを切り替えて戻ったとき、数量の欄がフォーカスを取る）
         ctrls = [head, C.scan_field(self, "tana_scan", "数えるロットの現品票をスキャン", self.tana_scan,
-                                    candidates=self.tana_kouho).control]
+                                    candidates=self.tana_kouho, autofocus=not self.count).control]
         if self.tana_err:
             ctrls.append(C.error_to_panel(self.tana_err))
         if not self.count and not self.tana_last:

@@ -104,7 +104,7 @@ class BunkatsuTougou:
         # 場面ごとの key で載せる（使い続けるスキャン欄を送り直さない。C.set_body・C.scan_field。DESIGN_NOTES 275）
         C.set_body(self.root, ft.Column([self.subbar(), ft.Container(self.body(), expand=True)], spacing=0, expand=True),
                    f"bt_{self.mode}")
-        C.update_body(self.root)   # 使い続けるスキャン欄を Flet の部品表に戻す（DESIGN_NOTES 275）
+        C.update_body(self.root)   # 送った後、作り直した部品・使い続ける部品を整える（DESIGN_NOTES 275・278）
         C.update_scan_hints(self)
 
     def subbar(self) -> ft.Control:

@@ -486,7 +486,7 @@ class IdouShukkaUkeire:
             body = self.draw_list()
         # 場面ごとの key で載せる（新規のスキャン欄を送り直さない。C.set_body。DESIGN_NOTES 275）
         C.set_body(self.root, body, f"idou_{self.mode}")
-        C.update_body(self.root)   # 使い続けるスキャン欄を Flet の部品表に戻す（DESIGN_NOTES 275）
+        C.update_body(self.root)   # 送った後、作り直した部品・使い続ける部品を整える（DESIGN_NOTES 275・278）
 
     def panel(self, content, **kw) -> ft.Container:
         return ft.Container(content, bgcolor=T.SURFACE, border=T.border_all(), border_radius=T.RADIUS, **kw)

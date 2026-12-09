@@ -109,7 +109,7 @@ class Hinshitsu:
                                                      (TABS[2], None)], self.tab, self.set_tab),
                                              ft.Container(body, expand=True, padding=ft.Padding.only(top=10))],
                                             spacing=0, expand=True), f"hs_{self.tab}")
-        C.update_body(self.root)   # 使い続けるスキャン欄を Flet の部品表に戻す（DESIGN_NOTES 275）
+        C.update_body(self.root)   # 送った後、作り直した部品・使い続ける部品を整える（DESIGN_NOTES 275・278）
 
     # ================================================================ タブ1：保留・不合格
     async def load_list(self):

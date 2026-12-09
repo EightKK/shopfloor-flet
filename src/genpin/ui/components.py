@@ -455,7 +455,6 @@ class ScanField:
         # 作り直したときは、Flutter が同じ欄を使い続けて on_focus が来ないことがあるので、前の欄の状態を引き継ぐ
         prev = _scan_ref() if _scan_ref else None
         self.focused = bool(prev is not None and prev.field.key == key and prev.focused)
-        _all_scans.add(self)
         self.activate()
         row: list[ft.Control] = [self.field]
         if ctx.demo_mode and candidates is not None:
@@ -589,20 +588,23 @@ class ScanField:
 
 
 def scan_field(holder: Any, key: str, hint: str, on_scan: Callable[[str], Any], *,
-               candidates: Callable[[], Awaitable[list[dict]]] | None = None) -> ScanField:
+               candidates: Callable[[], Awaitable[list[dict]]] | None = None, autofocus: bool = True) -> ScanField:
     """画面（holder）ごと・key ごとに1つのスキャン欄を作り、描き直しでは同じ欄を使い続ける（reuse）。
 
         self.scan = C.scan_field(self, "tsumi_scan", "積む現品票をスキャン", self.on_scan, candidates=self.kouho)
 
     描き直しのたびに ScanField を作り直すと、Flutter 側でも欄が作り直され、その間に打たれた読取の文字が消える。
     使い続ける欄を Flutter へ送り直さないよう、画面の本文は set_body で載せる（DESIGN_NOTES 275）。文言が変わったときは描き直しの後に
-    update_scan_hints(holder) を呼ぶ。"""
+    update_scan_hints(holder) を呼ぶ。autofocus=False は、ほかの欄がフォーカスを取る場面（棚卸の数量の入力中）に使う
+    （autofocus は Flutter が欄を作るとき＝別の場面・タブから戻って本文を丸ごと送ったときに効く）。"""
     scans = holder.__dict__.setdefault("_scan_fields", {})
     sf = scans.get(key)
     if sf is None:
-        sf = scans[key] = ScanField(holder.ctx, hint, on_scan, candidates=candidates, key=key)
+        sf = scans[key] = ScanField(holder.ctx, hint, on_scan, candidates=candidates, key=key, autofocus=autofocus)
     else:
         sf.reuse(hint, on_scan, candidates)
+        if bool(sf.field.autofocus) != autofocus:
+            sf.field.autofocus = autofocus
     return sf
 
 
@@ -624,12 +626,8 @@ def set_body(root: ft.Container, body: ft.Control, key: str, *, expand: bool = T
 
 
 def update_body(root: ft.Control) -> None:
-    """set_body の後の描き直し：root.update() の後、使い続けているスキャン欄を Flet のセッションの部品表に戻す。
-
-    Flet 1.1.4 は key で突き合わせた（作り直した）親の古い子をすべて「外した部品」として部品表から抜く
-    （object_patch.py の get_removed_controls が古い親の __prev_lists をたどる）。使い続けている欄もそこに入るため、
-    以後 Flutter から届く欄の値（apply_patch）が Python 側に入らず、欄の値が打ちかけの値のまま止まり、読んだ後に
-    欄を空にできなかった（イベントは Flet が木を探して戻すので届く）。画面に載っている欄を部品表に戻す（DESIGN_NOTES 275）。"""
+    """set_body の後の描き直し：root.update() の後、作り直した部品と使い続けている部品を、ふつうに送った部品と同じ
+    状態に戻す（after_body_update。DESIGN_NOTES 275・278）。"""
     try:
         root.update()
     except Exception:  # noqa: BLE001  (まだページに載っていない)
@@ -640,71 +638,104 @@ def update_body(root: ft.Control) -> None:
 def after_body_update(root: ft.Control) -> None:
     """set_body で載せた本文を送った後の後始末（update_body。root.update 以外で送ったときはこれを呼ぶ）。
 
-    - key で突き合わせた差分（frozen の比較）は、新しく作った部品に _frozen の印を付け、以後その部品の値を変える・
-      update() すると Flet が例外にする（作業時間の1分ごとの更新、部分の update など）。今までどおり部品を変えて
-      update() できるよう、本文の部品の印を外す（印は次の描き直しの比較には要らない：同じ key どうしは frozen で
-      比べる）。
-    - 使い続けている部品の親を今の親に付け直す。1つの子（Container の content など）として使い続けた部品は、Flet が
-      親を付け直さず、消えた前の親を指したままになり、その部品の update()（読んだ後に欄を空にする）が「ページに
-      載っていない」で失敗した。
-    - 使い続けているスキャン欄を部品表に戻す（reindex_scan_fields）。"""
-    _unfreeze(root, None)
-    reindex_scan_fields()
+    同じ key の本文は前の本文と key で突き合わせて差分だけを送る（frozen の比較）。Flet 1.1.4 はそのとき、
+    (1) 作り直した部品（と差分で足した部品）に _frozen の印を付け（以後その部品の update() は「Frozen control cannot
+    be updated」）、(2) 前の状態の控え（__prev_lists・__prev_dicts・__prev_classes。部品を送るときの msgpack の
+    符号化でしか作らず、_frozen の部品には作らない）を作らない。控えの無い部品は、祖先から update() しても下へ降りず、
+    controls の append・付け替えの差分も空になる（例外も出ずに届かない。上部バーの「案内」が出なかった）。
+    (3) 使い続けている部品（スキャン欄・移動の便番号の欄など。作り直した親の子として前の木にあったもの）を「外した
+    部品」として部品表（page.session.index）から抜き、(4) 1つの子（Container の content）として使い続けた部品の親を
+    付け直さない（その部品の update() が「Control must be added to the page first」）。
+
+    ここで、印の付いた部品の印を外して Flet 自身の符号化の関数で控えを作り（送った直後の「ふつうに送った部品」と
+    同じ状態。_dirty も送り済みなので空にする）、その下の使い続けている部品の親を付け直して部品表に戻す（DESIGN_NOTES
+    278）。印の無い本文（場面が変わって新しい key で丸ごと送った本文）はふつうに送られているので何もしない。"""
+    try:
+        index = _APP_CTX.page.session.index
+    except Exception:  # noqa: BLE001  (テストの偽のページ)
+        index = None
+    slot = getattr(root, "content", None)
+    if isinstance(slot, ft.Column) and getattr(slot, "data", None) == "_genpin_body_slot":
+        for box in slot.controls:
+            if "_frozen" in box.__dict__:   # 同じ key で突き合わせた本文だけ
+                _settle(box, slot, index)
+    else:
+        _settle(root, None, index)
 
 
-def _unfreeze(v: Any, parent: Any, seen: set | None = None, depth: int = 0) -> None:
-    """v 以下の部品の _frozen の印を外し、部品の親（_parent）を木のとおりに付け直す（after_body_update）。"""
+_flet_enc = None   # Flet の msgpack の符号化の関数（_settle で控えを作るのに使う。出力は捨てる）
+
+
+def _settle(top: Any, top_parent: Any, index: Any) -> None:
+    """top 以下で、Flet が key で突き合わせた差分で印（_frozen）を付けた部品を「ふつうに送った部品」に戻し、その下で
+    使い続けている部品の親を付け直して部品表に戻す（after_body_update。木は1回だけたどる）。
+
+    Flet 1.1.4 の内部に頼るところ（Flet を上げたら tests/test_zt_scan_field.py の test_set_body_* で確かめる）：
+    - 属性 _frozen（object_patch.DiffBuilder._dataclass_added が付ける）・_dirty・_parent・_i
+    - 控えの属性名 __prev_lists・__prev_dicts・__prev_classes（object_patch._compare_dataclasses の非 frozen の比較が読む）
+    - 控えを作るのは flet.messaging.protocol.configure_encode_object_for_msgpack の関数（部品1つを辞書にし、_frozen が
+      無ければ控えを付ける。読むだけで before_update・_i の採番・did_mount などは起きない）。控えの作り方を写さず、
+      Flet 自身の関数を部品ごとに呼ぶ（msgpack.packb で木ごと符号化すると、使い続けている部品の控えまで今の値で
+      上書きし、まだ送っていない変更が失われる）。"""
+    global _flet_enc
     import dataclasses
 
     from flet.controls.base_control import BaseControl
 
-    if seen is None:
-        seen = set()
-    if depth > 200:
-        return
-    if isinstance(v, (list, tuple)):
-        for x in v:
-            _unfreeze(x, parent, seen, depth + 1)
-        return
-    if isinstance(v, dict):
-        for x in v.values():
-            _unfreeze(x, parent, seen, depth + 1)
-        return
-    if not dataclasses.is_dataclass(v) or isinstance(v, type) or id(v) in seen:
-        return
-    seen.add(id(v))
-    if "_frozen" in getattr(v, "__dict__", {}):
-        try:
+    if _flet_enc is None:
+        from flet.messaging.protocol import configure_encode_object_for_msgpack
+
+        _flet_enc = configure_encode_object_for_msgpack(BaseControl)
+    enc = _flet_enc
+    seen: set[int] = set()
+    stack: list[tuple[Any, Any]] = [(top, top_parent)]   # (部品, いちばん近い親の部品)
+    while stack:
+        v, parent = stack.pop()
+        if id(v) in seen:
+            continue
+        seen.add(id(v))
+        d = v.__dict__
+        if "_frozen" in d:   # 作り直した・足した部品：今の値が Flutter に届いている
             object.__delattr__(v, "_frozen")
-        except AttributeError:
-            pass
-    if isinstance(v, BaseControl):
-        if parent is not None and parent is not v:
-            v._parent = weakref.ref(parent)
-        parent = v
-    for f in dataclasses.fields(v):
-        if f.name.startswith("_") or f.metadata.get("skip", False):
-            continue
-        x = getattr(v, f.name, None)
-        if isinstance(x, (list, tuple, dict)) or dataclasses.is_dataclass(x):
-            _unfreeze(x, parent, seen, depth + 1)
-
-
-def reindex_scan_fields() -> None:
-    ctx = _APP_CTX
-    try:
-        index = ctx.page.session.index
-        body = getattr(getattr(getattr(ctx, "shell", None), "body", None), "content", None)
-    except Exception:  # noqa: BLE001  (テストの偽のページなど)
-        return
-    if body is None:
-        return
-    for sf in list(_all_scans):
-        if not _in_tree(body, sf.field):
-            continue
-        for c in (sf.control, *sf.control.controls, sf.field):
-            if getattr(c, "_i", None) is not None and index.get(c._i) is not c:
-                index[c._i] = c
+            enc(v)   # 控え（__prev_*）を作る
+            dirty = d.get("_dirty")
+            if dirty:
+                dirty.clear()
+        # 印が無い部品＝使い続けている部品とその子孫（差分は送られていない。控え・_dirty は触らない）
+        if isinstance(v, BaseControl):
+            if parent is not None and parent is not v:
+                pr = d.get("_parent")
+                if pr is None or pr() is not parent:
+                    v._parent = weakref.ref(parent)
+            if index is not None and index.get(v._i) is not v:
+                index[v._i] = v   # 使い続けている部品は Flet が部品表から抜いている（will_unmount は既定で何もしない）
+            parent = v
+        # 子：控え（Flutter が持っている子）をたどる。控えが無いときだけ dataclass の項目を見る
+        pl, pd, pc = d.get("__prev_lists"), d.get("__prev_dicts"), d.get("__prev_classes")
+        if pl is not None or pd is not None or pc is not None:
+            kids: list = []
+            for lst in (pl or {}).values():
+                kids.extend(lst)
+            for dct in (pd or {}).values():
+                kids.extend(dct.values())
+            kids.extend((pc or {}).values())
+        else:
+            kids = []
+            for f in dataclasses.fields(v):
+                if f.name.startswith("_") or f.metadata.get("skip", False):
+                    continue
+                x = getattr(v, f.name, None)
+                if isinstance(x, (list, tuple)):
+                    kids.extend(x)
+                elif isinstance(x, dict):
+                    kids.extend(x.values())
+                elif x is not None:
+                    kids.append(x)
+        for x in kids:
+            # 部品は全部たどる。部品でない値（Padding・Border など）は印の付いたものだけ（印の無い値は差分に関わって
+            # おらず、Flet も外した部品を探すときにその中へ降りない）
+            if isinstance(x, BaseControl) or ("_frozen" in getattr(x, "__dict__", ()) and dataclasses.is_dataclass(x)):
+                stack.append((x, parent))
 
 
 def update_scan_hints(holder: Any) -> None:
@@ -713,7 +744,6 @@ def update_scan_hints(holder: Any) -> None:
         sf.update_hint()
 
 
-_all_scans: "weakref.WeakSet[ScanField]" = weakref.WeakSet()   # 作ったスキャン欄（reindex_scan_fields）
 _scan_ref = None   # 今のスキャン欄（ScanField の弱参照。いちばん新しく作ったか reuse したもの）
 _scan_q: list = []   # 処理を待つ読取 [(ScanField, 値)]（前の読取の処理中に届いたもの）
 _scan_state = {"busy": False, "hold": 0}   # busy＝読取の処理中、hold＝ボタンの処理中の数

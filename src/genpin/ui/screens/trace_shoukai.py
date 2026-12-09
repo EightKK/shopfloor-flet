@@ -435,7 +435,7 @@ class TraceShoukai:
             self.graph_col.controls = [self.graph] + ([foot] if foot else [])
             self.cols.content = C.fcl(self.graph_col, self.side if self.z else None, ratio=(65, 35))
         self.update()
-        C.after_body_update(self.head)   # 部品の印を外し、使い続けるスキャン欄を部品表に戻す（C.update_body。DESIGN_NOTES 275）
+        C.after_body_update(self.head)   # 送った後、作り直した部品・使い続ける部品を整える（C.update_body。DESIGN_NOTES 275・278）
 
     def ikkatsu_button(self) -> ft.Control | None:
         """前方トレースのときの「影響ロットを一括保留」（後方・図なしは None）。"""

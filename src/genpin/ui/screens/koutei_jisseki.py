@@ -171,7 +171,7 @@ class Jisseki:
         # 文字が欠けていた（C.set_body。DESIGN_NOTES 259・275）
         C.set_body(self.root, body, f"kj_{self.scene}")
         self.root.bgcolor = T.BG if C.is_smartcraft() else None
-        C.update_body(self.root)   # 使い続けるスキャン欄を Flet の部品表に戻す（DESIGN_NOTES 275）
+        C.update_body(self.root)   # 送った後、作り直した部品・使い続ける部品を整える（DESIGN_NOTES 275・278）
         if self._cur_scan is not None:
             self._cur_scan.update_hint()
         # 押したボタンにフォーカスを残さない（次の読取がスキャン欄に入り、末尾の Enter でボタンがもう一度押されないように）

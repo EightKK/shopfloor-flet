@@ -170,6 +170,7 @@ PGlite は BIGINT・NUMERIC・日付・日時を JS の値にしないよう par
 - `AppContext`（`ui/context.py`）が `db`・`user`・`navigate`・`notify`・`demo_mode` を持つ。
 - イベントハンドラの例外はアプリ全体の受け皿（`BaseControl._trigger_event` を包む）で拾い、画面を止めない。
 - 画面を移るとき（`Shell.render`）は、前の画面で `page.show_dialog` で開いたダイアログを閉じる（`C.close_all_dialogs`。スナックバーは残す）。Flet の内部の `Page._dialogs` を読むので、Flet を上げたら確かめる。
+- スキャン欄のある画面（工程実績入力・移動・品質・倉庫・分割・トレース照会）は本文を `C.set_body` で場面ごとの key つきで載せ、`C.update_body` で送る（使い続けるスキャン欄を送り直さない）。送った後に、Flet が key で突き合わせた部品に付ける `_frozen` の印を外して前の状態の控え（`__prev_*`）を Flet の符号化の関数で作らせ、使い続けている部品を部品表に戻す（`C.after_body_update`。DESIGN_NOTES 275・278）。Flet の内部に頼るので、Flet を上げたら `tests/test_zt_scan_field.py` の `test_set_body_*`・`test_flet_no_naibu_ni_tayoru_tokoro` で確かめる。
 
 詳細は [UI_GUIDELINES.md](UI_GUIDELINES.md)。
 
