@@ -233,6 +233,13 @@ class Kousei:
         self.bops = await kousei.kousei_ichiran(self.db)
         self.groups = await kousei.koutei_group_ichiran(self.db)
         mine = lambda xs: [x for x in xs if x["houjin_id"] == self.u.get("houjin_id")] or xs  # noqa: E731
+        if self.url is None:      # 開いた直後：URL の製品BOP・工程グループが無ければ、黙ってすり替えずに一言知らせる
+            if self.bop_id and self.bop is None:
+                self.ctx.notify(f"製品BOP {self.bop_id} が見つかりません（削除されたか、URL が違います）。ほかの製品BOP を開きます",
+                                "warn")
+            if self.group_id and self.grp is None:
+                self.ctx.notify(f"工程グループ {self.group_id} が見つかりません（削除されたか、URL が違います）。"
+                                "ほかの工程グループを開きます", "warn")
         if self.bop is None:
             ok = [b for b in mine(self.bops) if b["joutai_kbn"] == "APPROVED"] or mine(self.bops)
             self.bop_id = ok[0]["seihin_bop_id"] if ok else None
@@ -550,7 +557,7 @@ class Kousei:
             async def save(v):
                 gid = v.get("koutei_group_id")
                 if str(gid) == str(u["koutei_group_id"]) or not str(gid or "").isdigit():
-                    return await hozon(v)
+                    return await hozon(v)       # 移せるものは移す。移した・残った件数は保存の文に出す（hozon_bun）
                 # 別の工程グループ（別の版など）に付け替える：割当などを同じ工程へ移す（DESIGN_NOTES 239）
                 mi = await kousei.tsukekae_mitooshi(self.db, uid, int(gid))
                 n = mi["wariate"] + mi["kyoten"] + mi["seni"]
@@ -570,12 +577,21 @@ class Kousei:
                                  go, ok_text="付け替える", cancel_text="戻る")
                 return None
 
+            def hozon_bun(r) -> str:
+                """保存の文。今の版に無い工程を指していた行を移した・移せずに残った件数も出す（DESIGN_NOTES 249）。"""
+                t = r.get("tsukekae") or {}
+                nokori = sum(x["kensuu"] for x in t.get("nokori") or [])
+                return "工程グループを保存しました" + (f"（品目の割当など {t['utsushita']} 件を同じ工程へ移しました）"
+                                                    if t.get("utsushita") else "") + (
+                    f"。今の版に無い工程を指す品目の割当など {nokori} 件は移せずに残っています（見直す点から外せます）"
+                    if nokori else "")
+
             self.start_form("工程グループ（この製品での使い方）", "M_BOP_SHIYOU_KASHO", fields, row_id=uid,
                             vals={"shiyou_jun": u["shiyou_jun"], "koutei_group_id": u["koutei_group_id"],
                                   "kitei_jisshi_kyoten_id": u["kitei_jisshi_kyoten_id"], "hyoujun_lt": _q(u["hyoujun_lt"])},
                             labels={"koutei_group_id": f"{u['koutei_group_cd']}　{u['koutei_group_mei']}",
                                     "kitei_jisshi_kyoten_id": f"{u['kitei_jisshi_kyoten_cd']}　{u['kitei_jisshi_kyoten_mei']}"},
-                            save=save, done="工程グループを保存しました")
+                            save=save, done=hozon_bun)
             return
         us = b["shiyou_kasho"]
         last = us[-1] if us else None
@@ -673,6 +689,47 @@ class Kousei:
     async def kyoten_modosu(self, s: dict):
         await self.run(lambda: hoshu.hoshu_sakujo(self.db, self.u["user_cd"], "M_BOP_STEP_KYOTEN", s["bop_step_kyoten_id"]),
                        "既定の実施拠点に戻しました")
+
+    def koritsu_btn(self, b: dict, u: dict, *, fiori: bool = False) -> list[ft.Control]:
+        """今の版に無い工程を指したまま移せない行を外すボタン（作成中の版で、その行があるときだけ。DESIGN_NOTES 249）。"""
+        if not (b["henshuu_ka"] and self.can_edit and u.get("koritsu_nokori")):
+            return []
+        fn = lambda: self.ask_koritsu_hazusu(u)  # noqa: E731
+        if fiori:
+            return [self.hbtn("移せない割当を外す", fn, kind="danger", key="kb_koritsu")]
+        return [C.button("移せない割当を外す", fn, kind="danger", key="kb_koritsu")]
+
+    async def ask_koritsu_hazusu(self, u: dict):
+        """移せない行を外す前の確認：何を（品目・工程）、何件、元に戻せないこと。"""
+        rows = await C.run_guarded(self.ctx, lambda: kousei.koritsu_meisai(self.db, u["bop_shiyou_kasho_id"]))
+        if not rows:
+            return
+        n_seni = sum(1 for x in rows if x["table"] == "M_BOP_SENI")
+        lines: list[ft.Control] = [
+            C.txt(f"{u['shiyou_jun']} {u['koutei_group_mei']} の、今の版に無い工程を指したまま移せない {len(rows)} 件を外します。",
+                  T.FS_BODY, bold=True)]
+        lines += [C.txt(f"・{x['shurui']}　{x['naiyou']}（{x['step_no']} {x['koutei_mei']}：{x['riyuu']}）", T.FS_SUB)
+                  for x in rows[:20]]
+        if len(rows) > 20:
+            lines.append(C.txt(f"ほか {len(rows) - 20} 件", T.FS_SUB))
+        if n_seni:
+            lines.append(C.status_line(f"進み方 {n_seni} 件は残し、入る工程を工程グループの最初の工程に戻します", "info",
+                                       size=T.FS_SUB, wrap=True))
+        lines.append(C.status_line("外した品目の割当・実施拠点の上書きは元に戻せません（要るものは、今の版の工程に足し直してください）",
+                                   "warn", size=T.FS_SUB, wrap=True))
+
+        def bun(r) -> str:
+            parts = [f"品目の割当 {r['wariate']} 件" if r["wariate"] else "",
+                     f"実施拠点の上書き {r['kyoten']} 件" if r["kyoten"] else "",
+                     f"進み方の入る工程 {r['seni']} 件" if r["seni"] else ""]
+            return "今の版に無い工程を指していた " + "・".join(p for p in parts if p) + " を外しました"
+
+        async def go():
+            await self.run(lambda: kousei.koritsu_hazusu(self.db, self.u["user_cd"], u["bop_shiyou_kasho_id"]), bun,
+                           select=("u", u["bop_shiyou_kasho_id"]))
+
+        C.confirm_dialog(self.ctx, "移せない割当を外す", ft.Column(lines, spacing=8, tight=True), go, ok_text="外す",
+                         cancel_text="戻る", danger=True)
 
     # ------------------------------------------------------------------ 入力欄の定義（工程に付くもの：版なし）
     async def katashiki_tasu(self, houjin_id: int, s: dict):
@@ -1749,6 +1806,9 @@ class Kousei:
             acts.append(self.hbtn("工程グループの中身を開く", lambda: self.open_group(u["koutei_group_id"]), kind="text",
                                   icon=ft.Icons.OPEN_IN_NEW, key="kb_group"))
             kak = self.kakunin_lines(b, uid=u["bop_shiyou_kasho_id"], sid=None)
+            kb = self.koritsu_btn(b, u, fiori=True)
+            if kb:
+                kak = kak + [ft.Row(kb)]
             return self.fpage(f"{u['shiyou_jun']}　{u['koutei_group_mei']}", "工程グループ（この製品での使い方）", tags=tags,
                               attrs=attrs, acts=acts, top=kak, kvs=self.kv_usage(u), secs=[
                                   C.obj_section("工程", [self.frow(("s", u["bop_shiyou_kasho_id"], x["koutei_group_step_id"]),
@@ -2070,6 +2130,7 @@ class Kousei:
             kvs += [C.status_line(x["text"], "warn", size=T.FS_SUB, wrap=True) for x in b.get("kakunin_ichi") or []
                     if x["bop_shiyou_kasho_id"] == u["bop_shiyou_kasho_id"] and not x["koutei_group_step_id"]
                     and b["joutai_kbn"] != "OBSOLETE"]
+            kvs += self.koritsu_btn(b, u)
             return self._panel(f"{u['shiyou_jun']}　{u['koutei_group_mei']}", "工程グループ（この製品での使い方）", kvs, btns)
         if kind == "s":
             btns = []

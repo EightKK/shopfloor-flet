@@ -347,7 +347,10 @@ async def _genka_kenshou(db: Database, table: str, meta: dict, v: dict) -> None:
 # ---------------------------------------------------------------------------
 # 登録・変更・削除・複製
 # ---------------------------------------------------------------------------
-async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int | None, shori: str) -> int:
+async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int | None, shori: str,
+                 out: dict | None = None) -> int:
+    """1行を保存して ID を返す。out を渡すと、使用箇所の保存で移した行の数と移せずに残った行を
+    out['tsukekae'] = {'utsushita','nokori'} に入れる。"""
     meta = hoshu_meta(table)
     cols = {c["col"]: c for c in meta["columns"]}
     row = None
@@ -389,7 +392,9 @@ async def _hozon(db: Database, user: str, table: str, values: dict, row_id: int 
                           [merged["koutei_group_id"]])
             raise GyoumuError("BOP_TSUKEKAE_FUKA", group=f"{g['koutei_group_cd']} 版{g['han']}" if g else "",
                               kensuu=sum(x["kensuu"] for x in keikaku["utsusenai"]),
-                              koutei="、".join(f"{x['step_no']} {x['koutei_mei']}" for x in keikaku["utsusenai"]))
+                              koutei=utsusenai_bun(keikaku["utsusenai"]))
+        if out is not None:
+            out["tsukekae"] = {"utsushita": len(keikaku["utsusu"]), "nokori": keikaku["utsusenai"]}
     try:
         async with db.transaction():
             if row is None:
@@ -427,52 +432,111 @@ async def tsukekae_keikaku(db: Database, bop_shiyou_kasho_id: int, koutei_group_
     """使用箇所（製品BOP の中の工程グループ）を工程グループ koutei_group_id（別の版など）に付け替えるとき、その使用箇所の
     品目割当・実施拠点の上書き・入ってくる進み方の「入る工程」を、どのステップへ移すかの見通し（DESIGN_NOTES 239）。
 
-    移す先：今のステップと同じ工程（koutei_id）の、付け替え先のステップ。同じ工程が複数あれば同じステップ番号のもの、
-    それも無ければ移せない。付け替え先のステップをすでに指している行はそのまま。
+    移す先（1対1で、結果が一意に決まるものだけ。DESIGN_NOTES 248）：前の工程グループ（の版）ごと・工程（koutei_id）ごとに、
+    前のステップと付け替え先のステップを組む。(1) ステップ番号が同じものを先に組む。(2) 残りは、個数が同じならステップ番号の
+    順に組む。個数が違えば残りは組まない（移せない）。付け替え先のステップをすでに指している行はそのまま。
+    ほかの前のステップと行き先が重なる（品目割当・拠点の上書きで、別の前のステップの行や、そのままの行と同じステップへ
+    移ることになる）ものも移せない（黙って1つのステップにまとめない）。移す行が無い前のステップは組めなくても構わない。
     戻り値: {'wariate','kyoten','seni': 移す行の数, 'utsusu': [(表, 行の ID, 列, 移す先のステップ ID)],
-             'utsusenai': [{'step_no','koutei_mei','kensuu'}]（移す先の無い工程と行の数）}
+             'utsusenai': [{'step_no','koutei_mei','riyuu','kensuu'}]（移せない工程と理由、行の数）,
+             'utsusenai_gyou': [(表, 行の ID, 列, 今のステップ ID, 理由)]（移せない行）}
     """
     refs = []
     for t, col, cond in (("M_BOP_HINMOKU_WARIATE", "koutei_group_step_id", "bop_shiyou_kasho_id = $1"),
                          ("M_BOP_STEP_KYOTEN", "koutei_group_step_id", "bop_shiyou_kasho_id = $1"),
                          ("M_BOP_SENI", "seni_saki_koutei_group_step_id",
                           "seni_saki_bop_shiyou_kasho_id = $1 AND seni_saki_koutei_group_step_id IS NOT NULL")):
-        for r in await db.query(f"SELECT {pk_column(t)} AS id, {col} AS sid FROM {t} WHERE {cond} AND sakujo_flg = 0",
-                                [int(bop_shiyou_kasho_id)]):
+        for r in await db.query(f"SELECT {pk_column(t)} AS id, {col} AS sid FROM {t} WHERE {cond} AND sakujo_flg = 0 "
+                                f"ORDER BY {pk_column(t)}", [int(bop_shiyou_kasho_id)]):
             refs.append((t, r["id"], col, r["sid"]))
-    out = {"wariate": 0, "kyoten": 0, "seni": 0, "utsusu": [], "utsusenai": []}
+    out = {"wariate": 0, "kyoten": 0, "seni": 0, "utsusu": [], "utsusenai": [], "utsusenai_gyou": []}
     if not refs:
         return out
+    gid = int(koutei_group_id)
+    ref_sids = int_array({r[3] for r in refs})
+    # 付け替え先の版のステップ、指されているステップ、そのステップの工程グループ（前の版）の生きているステップ
     steps = await db.query("""SELECT s.koutei_group_step_id AS id, s.koutei_group_id AS gid, s.step_no, s.koutei_id, p.koutei_mei,
                                      s.sakujo_flg
                                 FROM M_KOUTEI_GROUP_STEP s JOIN M_KOUTEI p ON p.koutei_id = s.koutei_id
-                               WHERE (s.koutei_group_id = $1 AND s.sakujo_flg = 0) OR s.koutei_group_step_id = ANY($2::bigint[])""",
-                           [int(koutei_group_id), int_array({r[3] for r in refs})])
+                               WHERE (s.sakujo_flg = 0 AND (s.koutei_group_id = $1 OR s.koutei_group_id IN (
+                                         SELECT x.koutei_group_id FROM M_KOUTEI_GROUP_STEP x
+                                          WHERE x.koutei_group_step_id = ANY($2::bigint[]))))
+                                  OR s.koutei_group_step_id = ANY($2::bigint[])""", [gid, ref_sids])
     by_id = {s["id"]: s for s in steps}
-    saki = [s for s in steps if s["gid"] == int(koutei_group_id) and s["sakujo_flg"] == 0]
+    saki = sorted((s for s in steps if s["gid"] == gid and s["sakujo_flg"] == 0), key=lambda s: (s["step_no"], s["id"]))
+    saki_ids = {s["id"] for s in saki}
+    referenced = {r[3] for r in refs}
+    # 前のステップ → (移す先のステップ ID か None, 理由)
+    taiou: dict = {}
+    for g in sorted({by_id[sid]["gid"] for sid in referenced if sid in by_id}):
+        mae_all = [s for s in steps if s["gid"] == g and s["id"] not in saki_ids
+                   and (s["sakujo_flg"] == 0 and g != gid or s["id"] in referenced)]
+        for k in {s["koutei_id"] for s in mae_all}:
+            mae = sorted((s for s in mae_all if s["koutei_id"] == k), key=lambda s: (s["step_no"], s["id"]))
+            ato = [s for s in saki if s["koutei_id"] == k]
+            if not ato:
+                for s in mae:
+                    taiou[s["id"]] = (None, RIYUU_NASHI)
+                continue
+            nokori_m, nokori_a = [], list(ato)
+            for s in mae:          # (1) ステップ番号が同じもの（両方で1つずつのときだけ）
+                a = [x for x in nokori_a if x["step_no"] == s["step_no"]]
+                if len(a) == 1 and sum(1 for x in mae if x["step_no"] == s["step_no"]) == 1:
+                    taiou[s["id"]] = (a[0]["id"], None)
+                    nokori_a.remove(a[0])
+                else:
+                    nokori_m.append(s)
+            if len(nokori_m) == len(nokori_a):     # (2) 残りは個数が同じなら順に
+                for s, a in zip(nokori_m, nokori_a):
+                    taiou[s["id"]] = (a["id"], None)
+            else:
+                for s in nokori_m:
+                    taiou[s["id"]] = (None, RIYUU_AIMAI)
+    # 行き先の重なり（品目割当・拠点の上書きはステップが行を区別するので、2つの前のステップを1つにまとめない）
+    for t in ("M_BOP_HINMOKU_WARIATE", "M_BOP_STEP_KYOTEN"):
+        mine = [r for r in refs if r[0] == t]
+        saki_moto: dict = {}
+        for _t, _rid, _col, sid in mine:
+            if sid in saki_ids:
+                saki_moto.setdefault(sid, set()).add(sid)
+            elif taiou.get(sid, (None,))[0] is not None:
+                saki_moto.setdefault(taiou[sid][0], set()).add(sid)
+        for n, motos in saki_moto.items():
+            if len(motos) > 1:
+                for sid in motos - {n}:
+                    taiou[(t, sid)] = (None, RIYUU_KASANARI)
     ng: dict = {}
     name = {"M_BOP_HINMOKU_WARIATE": "wariate", "M_BOP_STEP_KYOTEN": "kyoten", "M_BOP_SENI": "seni"}
     for t, rid, col, sid in refs:
-        if any(s["id"] == sid for s in saki):
+        if sid in saki_ids:
             continue
-        moto = by_id.get(sid)
-        kouho = [s for s in saki if moto and s["koutei_id"] == moto["koutei_id"]]
-        if len(kouho) > 1:
-            kouho = [s for s in kouho if s["step_no"] == moto["step_no"]]
-        if len(kouho) == 1:
-            out["utsusu"].append((t, rid, col, kouho[0]["id"]))
+        n, riyuu = taiou.get((t, sid)) or taiou.get(sid) or (None, RIYUU_NASHI)
+        if n is not None:
+            out["utsusu"].append((t, rid, col, n))
             out[name[t]] += 1
         else:
-            k = (moto["step_no"], moto["koutei_mei"]) if moto else (0, "?")
+            moto = by_id.get(sid)
+            k = (moto["step_no"], moto["koutei_mei"], riyuu) if moto else (0, "?", riyuu)
             ng[k] = ng.get(k, 0) + 1
-    out["utsusenai"] = [{"step_no": k[0], "koutei_mei": k[1], "kensuu": n} for k, n in sorted(ng.items())]
+            out["utsusenai_gyou"].append((t, rid, col, sid, riyuu))
+    out["utsusenai"] = [{"step_no": k[0], "koutei_mei": k[1], "riyuu": k[2], "kensuu": n} for k, n in sorted(ng.items())]
     return out
+
+
+RIYUU_NASHI = "同じ工程が無い"
+RIYUU_AIMAI = "同じ工程が複数あり、対応が決まらない"
+RIYUU_KASANARI = "移す先がほかの工程と重なる"
+
+
+def utsusenai_bun(utsusenai: list[dict]) -> str:
+    """移せない工程の文（「40 メッキ・膜厚選別（同じ工程が無い）、…」）。"""
+    return "、".join(f"{x['step_no']} {x['koutei_mei']}（{x['riyuu']}）" for x in utsusenai)
 
 
 async def koritsu(db: Database, seihin_bop_id: int) -> list[dict]:
     """製品BOP の中で、使用箇所の工程グループの版に無いステップを指す行（品目割当・実施拠点の上書き・進み方の入る工程）。
     付け替えの前の不具合で残ったものを見つける（DESIGN_NOTES 239）。
-    戻り値: [{'bop_shiyou_kasho_id','shiyou_jun','koutei_group_mei','kensuu'}]（使用順）"""
+    戻り値: [{'bop_shiyou_kasho_id','shiyou_jun','koutei_group_id','koutei_group_mei','kensuu'}]（使用順）"""
     return await db.query("""
         WITH x AS (
           SELECT w.bop_shiyou_kasho_id AS uid, w.koutei_group_step_id AS sid FROM M_BOP_HINMOKU_WARIATE w WHERE w.sakujo_flg = 0
@@ -481,13 +545,14 @@ async def koritsu(db: Database, seihin_bop_id: int) -> list[dict]:
           UNION ALL
           SELECT r.seni_saki_bop_shiyou_kasho_id, r.seni_saki_koutei_group_step_id FROM M_BOP_SENI r
            WHERE r.sakujo_flg = 0 AND r.seni_saki_koutei_group_step_id IS NOT NULL)
-        SELECT u.bop_shiyou_kasho_id, u.shiyou_jun, g.koutei_group_mei, count(*)::int AS kensuu
+        SELECT u.bop_shiyou_kasho_id, u.shiyou_jun, u.koutei_group_id, g.koutei_group_mei, count(*)::int AS kensuu
           FROM x JOIN M_BOP_SHIYOU_KASHO u ON u.bop_shiyou_kasho_id = x.uid
           JOIN M_KOUTEI_GROUP g ON g.koutei_group_id = u.koutei_group_id
           LEFT JOIN M_KOUTEI_GROUP_STEP s ON s.koutei_group_step_id = x.sid AND s.koutei_group_id = u.koutei_group_id
                AND s.sakujo_flg = 0
          WHERE u.seihin_bop_id = $1 AND u.sakujo_flg = 0 AND s.koutei_group_step_id IS NULL
-         GROUP BY u.bop_shiyou_kasho_id, u.shiyou_jun, g.koutei_group_mei ORDER BY u.shiyou_jun""", [int(seihin_bop_id)])
+         GROUP BY u.bop_shiyou_kasho_id, u.shiyou_jun, u.koutei_group_id, g.koutei_group_mei ORDER BY u.shiyou_jun""",
+                          [int(seihin_bop_id)])
 
 
 async def hoshu_hozon(db: Database, user: str, table: str, values: dict, row_id: int | None = None) -> dict:
@@ -497,13 +562,16 @@ async def hoshu_hozon(db: Database, user: str, table: str, values: dict, row_id:
     使用箇所（M_BOP_SHIYOU_KASHO）の工程グループを変えると、品目割当・実施拠点の上書き・入る工程を、変えた先の同じ工程へ
     移す（tsukekae_keikaku。移せない行があれば BOP_TSUKEKAE_FUKA で止める。DESIGN_NOTES 239）。品目割当・実施拠点の上書き・
     進み方の入る工程は、その使用箇所の工程グループの版の工程でなければ断る（HOSHU_CHECK）。
-    戻り値: hoshu_ichigyou と同じ形（保存後の行）
+    同じ工程グループのまま保存し直したときも、移せるものは移し、移せないものは残す（件数は戻り値の 'tsukekae'）。
+    戻り値: hoshu_ichigyou と同じ形（保存後の行）。使用箇所の変更では 'tsukekae': {'utsushita': 移した行の数,
+            'nokori': [{'step_no','koutei_mei','riyuu','kensuu'}]（移せずに残った行。DESIGN_NOTES 248・249）} も付く
     例外: HOSHU_HISSU、HOSHU_ATAI_FUSEI、HOSHU_JUUFUKU（一意キーの重複）、HOSHU_SANSHOU_NASHI、HOSHU_KASANARI（採番範囲の重なり）、
           HOSHU_CHECK、HOSHU_HAN_KOTEI（承認済・廃止の版とその子）、BOP_TSUKEKAE_FUKA
     """
+    out: dict = {}
     async with db.transaction():
-        rid = await _hozon(db, user, table, values, row_id, S_HOZON)
-    return await hoshu_ichigyou(db, table, rid)
+        rid = await _hozon(db, user, table, values, row_id, S_HOZON, out)
+    return await hoshu_ichigyou(db, table, rid) | out
 
 
 async def hoshu_sakujo(db: Database, user: str, table: str, row_id: int) -> dict:
@@ -662,7 +730,14 @@ async def han_shounin(db: Database, user: str, table: str, row_id: int) -> dict:
                                   groups="、".join(f"{g['koutei_group_cd']} 版{g['han']}" for g in gs))
             ko_ = await koritsu(db, row_id)          # 工程グループの版に無い工程を指す行（DESIGN_NOTES 239）
             if ko_:
-                raise GyoumuError("HOSHU_HAN_KORITSU", kensuu=sum(x["kensuu"] for x in ko_),
+                utsuru = nokoru = 0
+                for x in ko_:
+                    k = await tsukekae_keikaku(db, x["bop_shiyou_kasho_id"], x["koutei_group_id"])
+                    utsuru += len(k["utsusu"])
+                    nokoru += len(k["utsusenai_gyou"])
+                uchiwake = "・".join(([f"「直す」で保存し直すと移るもの {utsuru} 件"] if utsuru else [])
+                                    + ([f"移せないもの {nokoru} 件（製品構成のその工程グループで外せます）"] if nokoru else []))
+                raise GyoumuError("HOSHU_HAN_KORITSU", kensuu=sum(x["kensuu"] for x in ko_), uchiwake=uchiwake,
                                   basho="、".join(f"{x['shiyou_jun']} {x['koutei_group_mei']}" for x in ko_))
         others = await db.query(f"SELECT {pk} AS id FROM {table} WHERE {key_sql} AND joutai_kbn = 'APPROVED' "
                                 f"AND sakujo_flg = 0 AND {pk} <> ${len(key) + 1}", key + [row_id])

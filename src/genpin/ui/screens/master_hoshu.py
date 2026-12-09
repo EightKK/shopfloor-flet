@@ -171,7 +171,11 @@ class Hoshu:
                                 on_error=on_err)
         if r:
             self.err = None
-            self.ctx.notify(f"{self.meta['jp']}を{'登録' if f['id'] is None else '変更'}しました")
+            # 使用箇所の保存で、今の版に無い工程を指したまま移せずに残った行（DESIGN_NOTES 249）
+            nokori = sum(x["kensuu"] for x in (r.get("tsukekae") or {}).get("nokori") or [])
+            self.ctx.notify(f"{self.meta['jp']}を{'登録' if f['id'] is None else '変更'}しました" + (
+                f"。今の版に無い工程を指す品目の割当など {nokori} 件は移せずに残っています（製品構成の見直す点から外せます）"
+                if nokori else ""), "warn" if nokori else "info")
             self.ctx.log("hoshu-hozon", {"table": self.table, "id": r["id"], "new": f["id"] is None})
             self.sel = r["id"]
             self.form = self.form_from(r, r["id"])
