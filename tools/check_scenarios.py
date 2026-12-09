@@ -567,7 +567,7 @@ def kousei_step(ui: UI, shots: bool = True):
     shot("kousei_ichiran")
     ui.act("[GENPIN] kousei-view", lambda: ui.click_text("構成を開く", exact=True, pick="top"))
     ui.click_text("承認済", pick="top", wait=1200)                 # 製品の切替ボタン（版・状態つき）
-    ui.act("[GENPIN] kousei-view", lambda: ui.click_text("FG-7310-A"))   # 外注のリード加工を通る製品
+    ui.act("[GENPIN] kousei-view", lambda: ui.click_text("FG-7310-A　製品"))   # 外注のリード加工を通る製品（タイ側 TH-7310 A の名前にも FG-7310-A が入るので品目コード＋全角空白＋名で絞る）
     ui.act("[GENPIN] kousei-pick", lambda: ui.click_text("リード加工", pick="bottom"))   # 既定の並び（逆順）は最後の工程が上
     shot("kousei_seihin")
     ui.click_text("部材表", exact=True, wait=1200)
@@ -577,7 +577,7 @@ def kousei_step(ui: UI, shots: bool = True):
     bops = last_json(ui, "[GENPIN] kousei-load")["bops"]
     ui.go("/kousei?view=seihin", needle="[GENPIN] kousei-load", settle=1200)
     ui.click_text("承認済", pick="top", wait=1200)                 # 製品の切替ボタン（版・状態つき）
-    ui.act("[GENPIN] kousei-view", lambda: ui.click_text("版3　作成中"))
+    ui.act("[GENPIN] kousei-view", lambda: ui.click_text("版3 作成中"))   # 選ぶダイアログの副行「法人A　版3 作成中」（版と状態の間は半角空白）
     ui.act("[GENPIN] kousei-form", lambda: ui.click_text("工程グループを足す"))
     ui.click_text("選ぶ", exact=True, pick="top", wait=1200)
     ui.click_text("G-KK", wait=1200)
