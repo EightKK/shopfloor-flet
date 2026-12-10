@@ -645,10 +645,7 @@ class Souko:
             self.count = None
             self.tana = await souko.tanaoroshi_shousai(self.db, self.tana["tanaoroshi_no"])
             self.ctx.log("tana-nyuuryoku", {"no": r["genpinhyo_no"], "sai": str(r["sai_suuryou"])})
-            self.draw()
-            # 数量の欄（フォーカスを持っていた）が消えたので、次のロットの読取のためにスキャン欄へ戻す（描き直しても同じ
-            # 欄を使い続けるので、作り直した欄の autofocus では戻らない。DESIGN_NOTES 279）
-            C.refocus_scan()
+            self.draw()   # 数量の欄が消えるので、描き直しの後にスキャン欄へ戻る（C.after_body_update。DESIGN_NOTES 279・280）
 
     def tana_kakutei(self):
         t = self.tana

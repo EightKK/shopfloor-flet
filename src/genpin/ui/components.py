@@ -388,6 +388,7 @@ def text_input(value: str = "", *, hint: str = "", on_change: Callable[[str], An
         key=key,
         bgcolor=T.SURFACE, cursor_color=T.PRIMARY,
         on_focus=_bump_focus,   # 利用者が移したフォーカスをスキャン欄が奪い返さない（refocus_scan の世代）
+        on_blur=_input_blur,    # 欄がフォーカスを手放した（ボタンを押した・欄が消えた）ら、スキャン欄へ戻してよい
     )
     if on_change:
         async def _ch(e):
@@ -557,7 +558,6 @@ class ScanField:
     def _on_focus(self, e=None):
         self.focused = True
         _bump_focus()
-        self.focus_gen = _focus["gen"]
 
     def _on_tap_outside(self, e=None):
         return None
@@ -605,6 +605,17 @@ def scan_field(holder: Any, key: str, hint: str, on_scan: Callable[[str], Any], 
         sf.reuse(hint, on_scan, candidates)
         if bool(sf.field.autofocus) != autofocus:
             sf.field.autofocus = autofocus
+        # 画面から外れていた欄（タブ・場面を移って本文ごと送り直した）は、Flutter が欄を作り直す（前の欄は捨てて on_blur を
+        # 送らない）。フォーカスを持っていたままの印を外し（残ると refocus_scan が「持っている」とみなして戻さない）、
+        # 作ったばかりの欄として扱う（autofocus の欄＝数量の欄・この欄がフォーカスを取る前に refocus_scan が奪わない）。
+        # DESIGN_NOTES 280
+        try:
+            index = _APP_CTX.page.session.index
+        except Exception:  # noqa: BLE001  (テストの偽のページ)
+            index = None
+        if index is not None and index.get(sf.field._i) is not sf.field:
+            sf.focused = False
+            sf.born = _monotonic()
     return sf
 
 
@@ -661,6 +672,9 @@ def after_body_update(root: ft.Control) -> None:
                 _settle(box, slot, index)
     else:
         _settle(root, None, index)
+    # フォーカスを持っていた入力欄が消えた・ボタンを押して手放した後は、スキャン欄へ戻す（DESIGN_NOTES 280）
+    if not _input_holds_focus(index):
+        refocus_scan()
 
 
 _flet_enc = None   # Flet の msgpack の符号化の関数（_settle で控えを作るのに使う。出力は捨てる）
@@ -747,7 +761,8 @@ def update_scan_hints(holder: Any) -> None:
 _scan_ref = None   # 今のスキャン欄（ScanField の弱参照。いちばん新しく作ったか reuse したもの）
 _scan_q: list = []   # 処理を待つ読取 [(ScanField, 値)]（前の読取の処理中に届いたもの）
 _scan_state = {"busy": False, "hold": 0}   # busy＝読取の処理中、hold＝ボタンの処理中の数
-_focus = {"gen": 0, "input": 0}   # 入力欄（ScanField・text_input）がフォーカスを得た回数（refocus_scan が奪い返さない判定）
+_focus = {"gen": 0, "input": 0, "holder": None}   # 入力欄（ScanField・text_input）がフォーカスを得た回数（refocus_scan が
+# 奪い返さない判定）と、今フォーカスを持っている text_input の部品の番号（_i。_input_holds_focus）
 
 
 async def _scan_drain() -> None:
@@ -796,6 +811,39 @@ def _bump_focus(e=None) -> None:
     _focus["gen"] += 1
     if e is not None:   # text_input の on_focus（ScanField は e なしで呼ぶ）
         _focus["input"] = _focus["gen"]
+        _focus["holder"] = getattr(getattr(e, "control", None), "_i", None)
+    else:
+        _focus["holder"] = None
+
+
+def _input_blur(e=None) -> None:
+    """text_input がフォーカスを手放した（on_blur）。Flutter の TextField は欄の外を押すと（ボタン・行を押したとき）
+    フォーカスを外す。部品の番号（_i）で比べる：同じ key で作り直した欄は前の欄の _i を受け継ぎ、届く on_blur は
+    新しい部品のもの。"""
+    i = getattr(getattr(e, "control", None), "_i", None)
+    if i is not None and _focus["holder"] == i:
+        _focus["holder"] = None
+
+
+def _input_holds_focus(index: Any = "?") -> bool:
+    """text_input が今フォーカスを持っているか（スキャン欄が奪わない）。最後にフォーカスを得た text_input が手放して
+    おらず（on_blur が来ていない）、まだページにある（部品表に同じ _i がある。同じ key で作り直した欄は _i を受け継ぐ
+    ので「ある」）とき。フォーカスを持ったまま欄が消えたとき、Flutter は on_blur を送らない（欄ごと捨てる）ので
+    部品表で見る。部品表が読めないとき（テストの偽のページ）は on_blur だけで判定する（DESIGN_NOTES 280）。"""
+    h = _focus["holder"]
+    if h is None:
+        return False
+    if index == "?":
+        try:
+            index = _APP_CTX.page.session.index
+        except Exception:  # noqa: BLE001
+            index = None
+    if index is None:
+        return True
+    if h in index:
+        return True
+    _focus["holder"] = None   # 消えた欄（もう on_blur も来ない）
+    return False
 
 
 def _monotonic() -> float:
@@ -836,8 +884,9 @@ async def focus_scan_now() -> None:
     ctx = _APP_CTX
     if sf is None or ctx is None or sf.focused or _monotonic() - sf.born < SCAN_NEW_SEC:
         return
-    if getattr(sf, "focus_gen", None) is not None and sf.focus_gen != _focus["gen"]:
-        return   # 欄の後に利用者が別の入力欄を押した（数量の欄など）：そちらのフォーカスを奪わない
+    if _input_holds_focus():
+        return   # 利用者が別の入力欄（数量の欄など）を押して、まだ持っている：そちらのフォーカスを奪わない。押した
+        # ボタンへ移る前に Flutter が欄のフォーカスを外した（on_blur が届いた）・欄が消えたときは戻す（DESIGN_NOTES 280）
     if _scan_usable(ctx, sf):
         await sf.focus()
 

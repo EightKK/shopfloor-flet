@@ -32,6 +32,7 @@ def _scan_state(monkeypatch):
     C._scan_state.update(busy=False, hold=0)
     monkeypatch.setattr(C, "_scan_ref", None)
     monkeypatch.setattr(C, "_APP_CTX", None)
+    monkeypatch.setattr(C, "_focus", {"gen": 0, "input": 0, "holder": None})
     monkeypatch.setattr(C.ScanField, "SCAN_QUIET_SEC", 0.0)   # 次の読取を待つ間（test_tsugi_no_yomitori_wo_matsu で確かめる）
     yield
     C._scan_q.clear()
@@ -208,7 +209,8 @@ async def test_hazureta_ran_no_yomitori_wa_suteru(monkeypatch):
 
 
 async def test_focus_scan_now_no_sedai(monkeypatch):
-    """focus_scan_now：欄の後に利用者が別の入力欄へ移っていたら奪わない。ダイアログが開いていたら何もしない。
+    """focus_scan_now：利用者が別の入力欄へ移ってまだ持っていたら奪わない（手放したら戻す。DESIGN_NOTES 280）。
+    ダイアログが開いていたら何もしない。
     フォーカスを持っているとき・作ったばかりの欄にも何もしない。"""
     from genpin.ui import components as C
 
@@ -230,17 +232,21 @@ async def test_focus_scan_now_no_sedai(monkeypatch):
     sf._on_blur()
     await C.focus_scan_now()
     assert calls == [1]                           # ボタンを押してフォーカスが外れた：戻す
-    C._bump_focus()                               # 利用者が数量の欄などを押した（世代が進んだ）
+    qty = SimpleNamespace(control=SimpleNamespace(_i=901))
+    C._bump_focus(qty)                            # 利用者が数量の欄などを押した（まだ持っている）
     await C.focus_scan_now()
     assert calls == [1]
+    C._input_blur(qty)                            # ボタンを押して数量の欄がフォーカスを手放した：戻す
+    await C.focus_scan_now()
+    assert calls == [1, 1]
     sf._on_focus()
     sf._on_blur()
     ctx.page._dialogs.controls.append(SimpleNamespace(open=True))   # ダイアログが開いている
     await C.focus_scan_now()
-    assert calls == [1]
+    assert calls == [1, 1]
     ctx.page._dialogs.controls.clear()
     await C.focus_scan_now()
-    assert calls == [1, 1]
+    assert calls == [1, 1, 1]
 
 
 async def test_yomitori_ga_utsushita_focus_wo_ubawanai(monkeypatch):
@@ -388,7 +394,7 @@ async def test_scan_ran_wa_gamen_no_ki_kara_tadoreru(db, theme, monkeypatch):
     assert n >= 5 and not ng, ng
 
 
-def test_set_body_de_scan_ran_wo_okurinaosanai():
+def test_set_body_de_scan_ran_wo_okurinaosanai(monkeypatch):
     """描き直し（C.set_body）で、使い続けるスキャン欄を Flutter へ送り直さない（DESIGN_NOTES 275）。Container の content を
     直に替えると、key が同じでも中身をまるごと送り直し、欄が Python の少し前の値で作り直されて読取の途中の文字が欠けた。
     差分は Flet 1.1.4 の ObjectPatch で作り、送るときと同じに msgpack で符号化して前の状態を覚えさせる。"""
@@ -399,6 +405,7 @@ def test_set_body_de_scan_ran_wo_okurinaosanai():
 
     from genpin.ui import components as C
 
+    monkeypatch.setattr(C, "refocus_scan", lambda *a, **k: False)   # 非同期のループが無い（フォーカスは別のテスト）
     enc = configure_encode_object_for_msgpack(BaseControl)
 
     class Gamen:
@@ -502,7 +509,7 @@ def _fukumu(ops, target) -> bool:
 
 
 @pytest.mark.parametrize("kaisuu", [1, 2])
-def test_set_body_no_ato_mo_bubun_no_koushin_ga_todoku(kaisuu):
+def test_set_body_no_ato_mo_bubun_no_koushin_ga_todoku(kaisuu, monkeypatch):
     """同じ key で描き直した（C.set_body・after_body_update）後も、本文の部品をその場で変えた差分が届く（DESIGN_NOTES 278）。
     (1) 本文の中の部品の visible を変えて祖先（外枠より上。page.update() の代わり）から送ると届く（上部バーの「案内」）、
     (2) 作り直した Column の controls.append・付け替えが届く、(3) 使い続けるスキャン欄は差分に入らない、
@@ -510,6 +517,7 @@ def test_set_body_no_ato_mo_bubun_no_koushin_ga_todoku(kaisuu):
     （スキャン欄・移動の便番号の欄のような入力欄）が部品表にある。"""
     from genpin.ui import components as C
 
+    monkeypatch.setattr(C, "refocus_scan", lambda *a, **k: False)   # 非同期のループが無い（フォーカスは別のテスト）
     okuru, index = _flet_okuru()
     C._APP_CTX = SimpleNamespace(page=SimpleNamespace(session=SimpleNamespace(index=index)))
 
@@ -579,6 +587,125 @@ def test_set_body_no_ato_mo_bubun_no_koushin_ga_todoku(kaisuu):
     ops = okuru(lst)
     assert ops and any(getattr(o.get("value"), "value", None) == "REPL" for o in ops), ops
     assert index[aite._i] is aite and index[sf.field._i] is sf.field
+
+
+def _kieta_ran_no_gamen(monkeypatch):
+    """スキャン欄と数量の欄（text_input）のある本文を Flet と同じ送り方で載せる（DESIGN_NOTES 280 のテスト）。
+    draw(qty=True/False) で描き直して送り、after_body_update まで呼ぶ。スキャン欄へフォーカスを戻した回数を数える。"""
+    from genpin.ui import components as C
+
+    okuru, index = _flet_okuru()
+    C._APP_CTX = SimpleNamespace(page=SimpleNamespace(session=SimpleNamespace(index=index),
+                                                      _dialogs=SimpleNamespace(controls=[])), shell=None)
+
+    class Gamen:
+        ctx = _ctx()
+
+        def on_scan(self, v):
+            pass
+
+    g = Gamen()
+    page = ft.Column([])
+    root = ft.Container()
+    page.controls.append(root)
+    cur: dict = {"focus": 0}
+
+    def draw(qty: bool, first=False):
+        sf = C.scan_field(g, "scan_t", "スキャン", g.on_scan)
+        cur["qty"] = C.text_input("", key="qty") if qty else None
+        C.set_body(root, ft.Column([sf.control] + ([cur["qty"]] if qty else []) + [ft.Text("下")]), "bamen")
+        okuru(page if first else root, first=first)
+        C.after_body_update(root)
+        return sf
+
+    sf = draw(True, first=True)
+    sf.born -= C.SCAN_NEW_SEC + 1
+
+    async def focus():
+        cur["focus"] += 1
+    sf.focus = focus
+    return C, sf, draw, cur
+
+
+def _on(ctl):
+    return SimpleNamespace(control=ctl)   # Flet の on_focus・on_blur の e（e.control が欄）
+
+
+async def test_kieta_nyuuryoku_ran_kara_scan_ran_e(monkeypatch):
+    """(a) フォーカスを持っていた text_input が同じ key の描き直しで消えたら、スキャン欄へ戻す。Flutter は消えた欄の
+    on_blur を送らないので、部品表に無いことで判定する（DESIGN_NOTES 280）。ボタンを押して欄がフォーカスを手放した
+    （on_blur）ときも、描き直した後に戻す。"""
+    C, sf, draw, cur = _kieta_ran_no_gamen(monkeypatch)
+    C._bump_focus(_on(cur["qty"]))
+    sf._on_blur()
+    assert C._input_holds_focus()
+    draw(False)                       # 実棚を登録（Enter）：数量の欄が消える
+    await asyncio.sleep(0.05)
+    assert cur["focus"] == 1 and not C._input_holds_focus()
+    # ボタンを押して欄がフォーカスを手放した（欄は残る）
+    draw(True)
+    C._bump_focus(_on(cur["qty"]))
+    await asyncio.sleep(0.05)
+    C._input_blur(_on(cur["qty"]))
+    draw(True)
+    await asyncio.sleep(0.05)
+    assert cur["focus"] == 2
+
+
+async def test_nokotta_nyuuryoku_ran_kara_ubawanai(monkeypatch):
+    """(b) 同じ key で作り直されて残る text_input（打っている途中に描き直しが挟まった欄）からは奪わない。作り直した欄は
+    前の欄の _i を受け継ぐので、届く on_blur（新しい部品）でも手放したと分かる。"""
+    C, _, draw, cur = _kieta_ran_no_gamen(monkeypatch)
+    old = cur["qty"]
+    C._bump_focus(_on(old))
+    draw(True)
+    await asyncio.sleep(0.05)
+    assert cur["qty"] is not old and cur["qty"]._i == old._i
+    assert C._input_holds_focus() and cur["focus"] == 0
+    await asyncio.sleep(C.SCAN_NEW_SEC + 0.3)   # refocus_scan のあとの確かめ（delay）でも奪わない
+    assert cur["focus"] == 0
+    C._input_blur(_on(cur["qty"]))
+    assert not C._input_holds_focus()
+
+
+async def test_yomitori_ga_dashita_ran_kara_ubawanai(monkeypatch):
+    """(c) 読取の処理で新しく出た数量の欄（autofocus・focus()。棚卸の実棚数量。DESIGN_NOTES 277）は、描き直しの時点では
+    まだフォーカスを持っていない（on_focus は後から届く）が、届いた後にスキャン欄へ奪い返さない。"""
+    C, sf, draw, cur = _kieta_ran_no_gamen(monkeypatch)
+    draw(False)
+    sf._on_focus()                    # スキャン欄で読んだ
+    draw(True)                        # 読取の処理：数量の欄を出す
+    await asyncio.sleep(0)
+    sf._on_blur()
+    C._bump_focus(_on(cur["qty"]))    # 数量の欄の autofocus が効いた
+    await asyncio.sleep(0.8 + 0.3)    # refocus_scan の delay の後も
+    assert cur["focus"] == 0 and C._input_holds_focus()
+
+
+async def test_gamen_kara_hazureta_scan_ran_no_focus_no_shirushi(monkeypatch):
+    """画面から外れていた（タブを移って本文ごと送り直した）スキャン欄は、戻ってきたときにフォーカスを持っていた印を外し、
+    作ったばかりの欄として扱う（Flutter は欄を作り直し、前の欄の on_blur を送らない。DESIGN_NOTES 280）。部品表にある
+    欄（同じ場面の描き直し）は印をそのままにする。"""
+    from genpin.ui import components as C
+
+    index: dict = {}
+    C._APP_CTX = SimpleNamespace(page=SimpleNamespace(session=SimpleNamespace(index=index)))
+
+    class Gamen:
+        ctx = _ctx()
+
+        def on_scan(self, v):
+            pass
+
+    g = Gamen()
+    sf = C.scan_field(g, "tana", "スキャン", g.on_scan)
+    sf.born -= 10
+    index[sf.field._i] = sf.field
+    sf._on_focus()
+    assert C.scan_field(g, "tana", "スキャン", g.on_scan) is sf and sf.focused and sf.born < C._monotonic() - 5
+    index.clear()                                   # タブを移って欄がページから外れた
+    assert C.scan_field(g, "tana", "スキャン", g.on_scan) is sf
+    assert not sf.focused and C._monotonic() - sf.born < C.SCAN_NEW_SEC
 
 
 def test_flet_no_naibu_ni_tayoru_tokoro():
