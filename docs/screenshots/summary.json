@@ -1,0 +1,50 @@
+{
+  "ok": true,
+  "facts": {
+    "viewport": [
+      1280,
+      800
+    ],
+    "first_open": {
+      "startup_s": 25.0,
+      "ready_s": 26.2,
+      "startup": {
+        "open_ms": 4810,
+        "seed_ms": 16564,
+        "seeded": true,
+        "route": "/",
+        "versions": {
+          "flet": "1.1.4",
+          "pyodide": "314.0.7",
+          "python": "3.14.2",
+          "pglite": "0.6.0",
+          "postgres": "19.0"
+        }
+      }
+    },
+    "kousei": {
+      "bops": 9,
+      "tsuika": true
+    }
+  },
+  "external_requests": [],
+  "http_errors": [
+    "404 http://127.0.0.1:8877/assets/fonts/notosanssc/v37/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaG9_FnYkldv7JjxkkgFsFSSOPMOkySAZ73y9ViAt3acb8NexQ2w.119.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosanssc/v37/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaG9_FnYkldv7JjxkkgFsFSSOPMOkySAZ73y9ViAt3acb8NexQ2w.105.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosanstc/v36/-nFuOG829Oofr2wohFbTp9ifNAn722rq0MXz76Cy_C8mrWSt1KeqzFVoizG-KdWhyhvKuGOf8EUcrq3YKp7nxxk.114.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosanstc/v36/-nFuOG829Oofr2wohFbTp9ifNAn722rq0MXz76Cy_C8mrWSt1KeqzFVoizG-KdWhyhvKuGOf8EUcrq3YKp7nxxk.119.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosanshk/v32/nKKF-GM_FYFRJvXzVXaAPe97P1KHynJFP716qHB--oD7kYrUzT7-NvA3pTohjc3XVtNXX8A7gG1LO2KAPAw.114.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosanshk/v32/nKKF-GM_FYFRJvXzVXaAPe97P1KHynJFP716qHB--oD7kYrUzT7-NvA3pTohjc3XVtNXX8A7gG1LO2KAPAw.119.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosansjp/v53/-F6jfjtqLzI2JPCgQBnw7HFyzSD-AsregP8VFBEj756wwr4v0qHnANADNsISRDl2PRkiiWsg.119.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosansjp/v53/-F6jfjtqLzI2JPCgQBnw7HFyzSD-AsregP8VFBEj756wwr4v0qHnANADNsISRDl2PRkiiWsg.116.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.105.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.106.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.107.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.95.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.100.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.103.woff2",
+    "404 http://127.0.0.1:8877/assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.104.woff2"
+  ],
+  "crash_lines": [],
+  "errors": []
+}
