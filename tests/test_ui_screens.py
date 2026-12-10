@@ -110,7 +110,7 @@ def _texts(c) -> list[str]:
     """部品の木の文字（ft.Text の value）をすべて集める。"""
     out = []
     if isinstance(c, ft.Text) and isinstance(c.value, str):
-        out.append(c.value)
+        out.append(c.value.replace("\u2011", "-"))   # 改行しないハイフン（C.nobr_hyphen）は「-」として比べる
     for attr in ("content", "controls", "actions", "title"):
         v = getattr(c, attr, None)
         if isinstance(v, ft.Control):
@@ -208,6 +208,60 @@ async def test_kousei_moto_no_hyouji(db, theme):
 
 
 @pytest.mark.parametrize("theme", ["standard", "fiori"])
+async def test_kousei_koritsu_wo_hazusu(db, theme, monkeypatch):
+    """製品構成：今の版に無い工程を指したまま移せない行は、その工程グループの見直す点の下の「移せない割当を外す」から、
+    何を・何件・元に戻せないことを示した確認つきで外せる（DESIGN_NOTES 249）。URL の製品BOP が無ければ一言知らせる。"""
+    from test_q_kousei_tsukekae import _koritsu_tsukuru
+
+    from genpin.services import kousei
+    from genpin.ui import components as C
+    from genpin.ui import theme as T
+    from genpin.ui.app import load_screens
+    from genpin.ui.context import AppContext
+    from genpin.ui.screens import kousei as SK
+
+    ctx = AppContext(FakePage())
+    ctx.db = db
+    ctx.screens = load_screens()
+    await ctx.set_user("admin", None)
+    tsuuchi, kakunin = [], []
+    monkeypatch.setattr(ctx, "notify", lambda m, level="info": tsuuchi.append((m, level)))
+    monkeypatch.setattr(C, "confirm_dialog", lambda ctx_, title, msg, on_ok, **kw: kakunin.append((title, msg, on_ok, kw)))
+    _g1, _g2, b, uid = await _koritsu_tsukuru(db)
+    try:
+        T.apply(theme)
+        k = SK.Kousei(ctx, {"view": "seihin", "bop": "999999"})
+        await k.load()
+        assert tsuuchi and "製品BOP 999999 が見つかりません" in tsuuchi[0][0] and tsuuchi[0][1] == "warn"
+        assert k.bop is not None                     # ほかの製品BOP を開く
+        tsuuchi.clear()
+        k = SK.Kousei(ctx, {"view": "group", "group": "999999"})
+        await k.load()
+        assert len(tsuuchi) == 1 and "工程グループ 999999 が見つかりません" in tsuuchi[0][0]
+        tsuuchi.clear()
+        k = SK.Kousei(ctx, {"view": "seihin", "bop": str(b["seihin_bop_id"])})
+        await k.load()
+        k.draw()
+        assert tsuuchi == []
+        k.pick(("u", uid))
+        t = " ".join(_texts(k.root))
+        assert "移せない割当を外す" in t and "9 件は移せません" in t and "4 件（「直す」で保存し直すと同じ工程へ移ります）" in t
+        await k.ask_koritsu_hazusu(k.nodes[("u", uid)]["u"])
+        title, msg, on_ok, kw = kakunin[-1]
+        m = " ".join(_texts(msg))
+        assert title == "移せない割当を外す" and kw.get("danger") and kw.get("ok_text") == "外す"
+        assert "移せない 9 件を外します" in m and "PL-MAT-11" in m and "30 メッキ・膜厚選別" in m and "元に戻せません" in m
+        assert "進み方 1 件は残し" in m
+        await C.call(on_ok)
+        assert any("品目の割当 7 件・実施拠点の上書き 1 件・進み方の入る工程 1 件 を外しました" in x for x, _ in tsuuchi)
+        assert "移せない割当を外す" not in " ".join(_texts(k.root))
+        u = (await kousei.bop_kousei(db, b["seihin_bop_id"]))["shiyou_kasho"][0]
+        assert (u["koritsu_nokori"], u["koritsu_utsuseru"]) == (0, 4)
+    finally:
+        T.apply("standard")
+
+
+@pytest.mark.parametrize("theme", ["standard", "fiori"])
 async def test_trace_shiiresaki_lot_no_hyouji(db, theme):
     """トレース照会：仕入先から受け入れたロットは、一覧と詳細に仕入先ロット番号と受入を出す。"""
     from genpin.services import trace
@@ -257,7 +311,7 @@ async def test_smartcraft_sagyou_gamen(db):
         await s.open_lot(no)
         texts = _texts(s.root)
         assert "現品票" in texts and no in texts and "作業" in texts
-        band, _, main = s.root.content.controls
+        band, _, main = s.root.content.controls[0].content.controls   # 場面ごとのキーを付けた入れ物の中（C.set_body。DESIGN_NOTES 259・275）
         right = main.content.controls[1].content.controls      # 右の列：作業カード → 斜めの大ボタン → 操作
         assert right[1].key == "btn_main" and "btn_main" not in str([c.key for c in band.content.controls])
         y = s.y

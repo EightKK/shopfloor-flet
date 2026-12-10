@@ -2,8 +2,11 @@
 
 タブ
 - 品目：法人・区分で絞り込み、品目（区分・単位・ロット管理・グループ共通品目との対応）。行を選ぶと使用箇所と仕掛・在庫のロット
-- 工程：工程グループ（版・状態）を選ぶとステップ（種別・支給形態）・グループ内遷移・使う製品BOP。「工程の一覧」で工程と装置型式
-- 製品BOP：版を選ぶ → 使用箇所の並び → 選んだ使用箇所のステップ → 選んだステップの品目割当、下に遷移ルール
+- 工程：工程グループ（版・状態）を選ぶと工程（ステップ。種別・支給形態）・工程の間の進み方・使う製品BOP。「工程の一覧」で工程と装置型式
+- 製品BOP：版を選ぶ → 工程グループの並び（作る順。上が最初）→ 選んだ工程グループの工程 → 選んだ工程の投入・産出の品目、
+  下に工程グループの間の進み方
+用語は製品構成（/kousei）にそろえる（使用箇所＝製品の中の工程グループ、ステップ＝工程、遷移ルール＝進み方、品目割当＝投入・産出の品目）。
+製品BOP・工程グループ・品目の使用箇所から「製品構成で開く」で、製品構成の該当の製品・工程グループを開く（見て直すのは製品構成）。
 - グループ共通品目：共通品目ごとに各法人の対応品目と換算係数
 - 検査規格：規格（品目・工程・版・抜取方式）を選ぶと検査項目（下限・上限・判定方式）
 - 作業標準：作業標準（品目・工程・版）を選ぶと標準作業時間・注意事項・作業標準書と手順（内容・管理のポイント）
@@ -80,6 +83,14 @@ def side_list(items: list[dict], selected, on_select, *, width: float = 280, key
 
 
 class Master:
+    def kousei_btn(self, key: str, **params) -> list[ft.Control]:
+        """製品構成（/kousei）で該当の製品BOP・工程グループを開くボタン（開けない利用者には出さない）。"""
+        m = next((x for x in getattr(self.ctx, "screens", None) or [] if getattr(x, "ROUTE", None) == "/kousei"), None)
+        if m is None or not self.ctx.can_open(m):
+            return []
+        return [C.button("製品構成で開く", lambda: self.ctx.navigate("/kousei", **params), kind="outline",
+                         icon=ft.Icons.OPEN_IN_NEW, height=T.BTN_H - 8, size=T.FS_SUB, key=key)]
+
     def __init__(self, ctx, params: dict):
         self.ctx = ctx
         self.db = ctx.db
@@ -176,7 +187,7 @@ class Master:
         if self.h_sel and self.h_usage is not None:
             h = next((r for r in rows if r["hinmoku_id"] == self.h_sel), None)
             u = self.h_usage
-            w, l = self.usage_tables(u, scroll=True)
+            w, l = self.usage_tables(u, scroll=True, hiraku=self.kousei_btn)
             parts.append(ft.Container(ft.Column([
                 sub_title(f"{_hin(h) if h else ''}　{h['hinmoku_mei'] if h else ''}"),
                 ft.Row([ft.Column([C.txt("使用箇所", T.FS_SUB, color=T.SUB, bold=True), w.control], expand=3, spacing=4),
@@ -187,12 +198,15 @@ class Master:
         return ft.Column(parts, spacing=4, expand=True)
 
     @staticmethod
-    def usage_tables(u: dict, *, scroll: bool):
-        """品目の使用箇所の表とロットの表（標準と SAP Fiori風で共用）。"""
-        w = SelTable([("製品BOP", 3), ("版", 60), ("使用箇所", 3), ("ステップ", 3), ("区分", 80)], scroll=scroll, key="hw")
+    def usage_tables(u: dict, *, scroll: bool, hiraku=None):
+        """品目の使用箇所の表とロットの表（標準と SAP Fiori風で共用）。hiraku(key, bop=ID) は行の「製品構成で開く」。"""
+        cols = [("製品BOP", 3), ("版", 60), ("工程グループ", 3), ("工程", 3), ("区分", 80)]
+        btn = (lambda i, r: (hiraku(f"hw_kousei_{i}", bop=r["seihin_bop_id"]) or [""])[0]) if hiraku else None
+        w = SelTable(cols + ([("", 170)] if btn else []), scroll=scroll, key="hw")
         w.set_rows([[r["itm_cd"], str(r["han"]), f"{r['shiyou_jun']} {r['koutei_group_mei']}",
                      f"{r['step_no']} {r['koutei_mei']}", "投入" if r["tounyuu_sanshutsu_kbn"] == "IN" else "産出"]
-                    for r in u["wariate"]], empty_text="製品BOPで使われていません")
+                    + ([btn(i, r)] if btn else [])
+                    for i, r in enumerate(u["wariate"])], empty_text="製品BOPで使われていません")
         l = SelTable([("現品票番号", 3), ("状態", 2), ("数量", 2, "right"), ("所在", 2)], scroll=scroll, key="hl")
         l.set_rows([[r["genpinhyo_no"], label("BUTSURI_JOUTAI_KBN", r["butsuri_joutai_kbn"]),
                      C.fmt_qty(r["genzai_suuryou"]), r["kyoten_cd"]] for r in u["lots"]],
@@ -237,7 +251,7 @@ class Master:
         begin = C.list_column("品目", len(rows), t.control, filt=filt)
         if not open_mid:
             return C.fcl(begin)
-        w, l = self.usage_tables(u, scroll=False)
+        w, l = self.usage_tables(u, scroll=False, hiraku=self.kousei_btn)
         header = C.object_header(
             _hin(h), sub=h["hinmoku_mei"],
             tags=[C.badge(label("HINMOKU_KBN", h["hinmoku_kbn"]), "primary"),
@@ -294,21 +308,23 @@ class Master:
                 right = C.empty_state("工程グループを選んでください")
                 mid = C.column_page(right)
             else:
-                st = SelTable([("No", 60), ("工程コード", 2), ("工程", 3), ("種別", 2), ("支給形態", 2)], scroll=False, key="gs")
+                st = SelTable([("順", 60), ("工程コード", 2), ("工程", 3), ("種別", 2), ("支給形態", 2)], scroll=False, key="gs")
                 st.set_rows([[str(s["step_no"]), s["koutei_cd"], C.txt(s["koutei_mei"], T.FS_BODY, bold=True),
                               label("STEP_SHUBETSU_KBN", s["step_shubetsu_kbn"]),
                               label("SHIKYUU_KEITAI_KBN", s["shikyuu_keitai_kbn"]) or "—"] for s in g["steps"]])
                 se = SelTable([("元", 2), ("先", 2), ("種別", 3)], scroll=False, key="ge")
                 se.set_rows([[str(x["moto_step_no"]), str(x["saki_step_no"]),
                               label("M_KOUTEI_GROUP_SENI.SENI_SHUBETSU_KBN", x["seni_shubetsu_kbn"])] for x in g["seni"]],
-                            empty_text="グループ内遷移はありません")
+                            empty_text="進み方はありません")
+                kbtn = self.kousei_btn("btn_kousei_group", group=g["koutei_group_id"])
                 right = ft.Column([
                     ft.Row([C.txt(g["koutei_group_mei"], T.FS_H2, bold=True),
                             C.txt(f"{g['koutei_group_cd']}　版{g['han']}　{label('HAN_JOUTAI_KBN', g['joutai_kbn'])}"
-                                  f"　適用開始 {g['tekiyou_kaishi_bi'] or '—'}　法人{g['houjin_cd']}", T.FS_SUB, color=T.SUB)],
+                                  f"　適用開始 {g['tekiyou_kaishi_bi'] or '—'}　法人{g['houjin_cd']}", T.FS_SUB, color=T.SUB,
+                                  expand=True)] + kbtn,
                            spacing=14, vertical_alignment=ft.CrossAxisAlignment.END),
-                    sub_title("ステップ", f"{len(g['steps'])}"), st.control,
-                    sub_title("グループ内遷移"), se.control,
+                    sub_title("工程（作る順。上が最初）", f"{len(g['steps'])}"), st.control,
+                    sub_title("工程の間の進み方"), se.control,
                     sub_title("この工程グループを使う製品BOP"),
                     C.txt("、".join(f"{x['itm_cd']} 版{x['han']}" for x in g["shiyou_seihin"]) or "—", T.FS_BODY),
                 ], spacing=2, scroll=ft.ScrollMode.AUTO, expand=True)
@@ -317,10 +333,11 @@ class Master:
                         g["koutei_group_mei"], sub=g["koutei_group_cd"],
                         tags=[C.badge(label("HAN_JOUTAI_KBN", g["joutai_kbn"]),
                                       "ok" if g["joutai_kbn"] == "APPROVED" else "neutral")],
-                        attrs=[("版", str(g["han"])), ("適用開始", g["tekiyou_kaishi_bi"]), ("法人", f"法人{g['houjin_cd']}")])
+                        attrs=[("版", str(g["han"])), ("適用開始", g["tekiyou_kaishi_bi"]), ("法人", f"法人{g['houjin_cd']}")],
+                        actions=kbtn or None)
                     mid = C.object_page(header, [
-                        C.obj_section("ステップ", st.control, count=len(g["steps"])),
-                        C.obj_section("グループ内遷移", se.control),
+                        C.obj_section("工程（作る順。上が最初）", st.control, count=len(g["steps"])),
+                        C.obj_section("工程の間の進み方", se.control),
                         C.obj_section("この工程グループを使う製品BOP", C.txt(
                             "、".join(f"{x['itm_cd']} 版{x['han']}" for x in g["shiyou_seihin"]) or "—", T.FS_BODY))])
         if fiori:
@@ -358,22 +375,25 @@ class Master:
             return ft.Row([left, C.empty_state("製品BOPを選んでください")], expand=True)
         us = sorted(b["shiyou_kasho"], key=lambda u: u["shiyou_jun"])
         usage = next((u for u in us if u["bop_shiyou_kasho_id"] == self.usage_id), None)
-        ut = SelTable([("順", 50), ("工程グループ", 4), ("実施拠点", 2), ("標準LT", 80, "right"), ("ステップ数", 90, "right")],
+        ut = SelTable([("順", 50), ("工程グループ", 4), ("実施拠点", 2), ("標準LT", 80, "right"), ("工程数", 90, "right")],
                       self.pick_usage, scroll=False, key="u")
         ut.set_rows([[str(u["shiyou_jun"]), C.txt(u["koutei_group_mei"], T.FS_BODY, bold=True),
                       u["kitei_jisshi_kyoten_cd"] or "—", f"{C.fmt_qty(u['hyoujun_lt'])}日" if u["hyoujun_lt"] is not None else "—",
                       str(len(u["steps"]))] for u in us], [u["bop_shiyou_kasho_id"] for u in us], self.usage_id)
+        kbtn = self.kousei_btn("btn_kousei_bop", bop=b["seihin_bop_id"])
         parts: list[ft.Control] = [
             ft.Row([C.txt(f"{_hin(b)}　版{b['han']}", T.FS_H2, bold=True),
                     C.txt(f"{b['hinmoku_mei']}　{label('HAN_JOUTAI_KBN', b['joutai_kbn'])}　法人{b['houjin_cd']}",
-                          T.FS_SUB, color=T.SUB)], spacing=14, vertical_alignment=ft.CrossAxisAlignment.END),
-            sub_title("工程グループの順", f"{len(us)}"), ut.control]
-        secs: list[tuple] = [("工程グループの順", ut.control, len(us))]   # SAP Fiori風のセクション（題, 中身, 件数）
+                          T.FS_SUB, color=T.SUB, expand=True)] + kbtn, spacing=14,
+                   vertical_alignment=ft.CrossAxisAlignment.END),
+            sub_title("工程グループの順（作る順。上が最初）", f"{len(us)}"), ut.control]
+        # SAP Fiori風のセクション（題, 中身, 件数）。並びは作る順（製品構成の「作る順」と同じ向き）
+        secs: list[tuple] = [("工程グループの順（作る順。上が最初）", ut.control, len(us))]
         if usage:
             steps = sorted(usage["steps"], key=lambda s: s["step_no"])
             if self.step_id is None and steps:
                 self.step_id = steps[0]["koutei_group_step_id"]
-            stt = SelTable([("No", 50), ("工程", 3), ("種別", 2), ("実施拠点", 3), ("支給形態", 2), ("品目割当", 130)],
+            stt = SelTable([("順", 50), ("工程", 3), ("種別", 2), ("実施拠点", 3), ("支給形態", 2), ("投入・産出", 130)],
                            self.pick_step, scroll=False, key="st")
             stt.set_rows([[str(s["step_no"]), C.txt(s["koutei_mei"], T.FS_BODY, bold=True),
                            label("STEP_SHUBETSU_KBN", s["step_shubetsu_kbn"]),
@@ -382,8 +402,8 @@ class Master:
                            label("SHIKYUU_KEITAI_KBN", s["shikyuu_keitai_kbn"]) or "—",
                            f"投入{len(s['tounyuu'])}・産出{len(s['sanshutsu'])}"] for s in steps],
                           [s["koutei_group_step_id"] for s in steps], self.step_id)
-            parts += [sub_title(f"ステップ（{usage['shiyou_jun']} {usage['koutei_group_mei']}）"), stt.control]
-            secs.append((f"ステップ（{usage['shiyou_jun']} {usage['koutei_group_mei']}）", stt.control, None))
+            parts += [sub_title(f"工程（{usage['shiyou_jun']} {usage['koutei_group_mei']}）"), stt.control]
+            secs.append((f"工程（{usage['shiyou_jun']} {usage['koutei_group_mei']}）", stt.control, None))
             step = next((s for s in steps if s["koutei_group_step_id"] == self.step_id), None)
             if step:
                 wt = SelTable([("区分", 70), ("品目", 3), ("品目名", 3), ("構成数量", 110, "right"), ("産出比率", 100, "right"),
@@ -392,22 +412,22 @@ class Master:
                               "—", "—"] for x in step["tounyuu"]]
                             + [["産出", _hin(x), x["hinmoku_mei"], "—",
                                 C.fmt_qty(x["sanshutsu_hiritsu"]), C.fmt_qty(x["hyoujun_budomari"])] for x in step["sanshutsu"]],
-                            empty_text="品目割当はありません")
-                parts += [sub_title(f"品目割当（ステップ {step['step_no']} {step['koutei_mei']}）"), wt.control]
-                secs.append((f"品目割当（ステップ {step['step_no']} {step['koutei_mei']}）", wt.control, None))
-        rt = SelTable([("元", 3), ("先", 3), ("先のステップ", 2), ("種別", 2)], scroll=False, key="r")
+                            empty_text="投入・産出の品目はありません")
+                parts += [sub_title(f"投入・産出の品目（工程 {step['step_no']} {step['koutei_mei']}）"), wt.control]
+                secs.append((f"投入・産出の品目（工程 {step['step_no']} {step['koutei_mei']}）", wt.control, None))
+        rt = SelTable([("元", 3), ("先", 3), ("先の工程", 2), ("種別", 2)], scroll=False, key="r")
         rt.set_rows([[f"{x['moto_shiyou_jun']} {x['moto_koutei_group_mei']}" if x["moto_shiyou_jun"] is not None else "—",
                       f"{x['saki_shiyou_jun']} {x['saki_koutei_group_mei']}", str(x["saki_step_no"] or "—"),
                       C.txt(label("M_BOP_SENI.SENI_SHUBETSU_KBN", x["seni_shubetsu_kbn"]), T.FS_BODY,
                             color=T.ORANGE if x["seni_shubetsu_kbn"] == "REWORK" else T.TEXT)] for x in b["seni"]],
-                    empty_text="遷移ルールはありません")
-        parts += [sub_title("工程グループの間の進み方（遷移ルール）", f"{len(b['seni'])}"), rt.control]
-        if fiori:   # 左の列＝製品BOP の版の一覧、右の列＝選んだ版の Object page（順・ステップ・品目割当・遷移ルール）
-            secs.append(("工程グループの間の進み方（遷移ルール）", rt.control, len(b["seni"])))
+                    empty_text="進み方はありません")
+        parts += [sub_title("工程グループの間の進み方", f"{len(b['seni'])}"), rt.control]
+        if fiori:   # 左の列＝製品BOP の版の一覧、右の列＝選んだ版の Object page（順・工程・投入・産出の品目・進み方）
+            secs.append(("工程グループの間の進み方", rt.control, len(b["seni"])))
             header = C.object_header(
                 f"{_hin(b)}　版{b['han']}", sub=b["hinmoku_mei"],
                 tags=[C.badge(label("HAN_JOUTAI_KBN", b["joutai_kbn"]), "ok" if b["joutai_kbn"] == "APPROVED" else "neutral")],
-                attrs=[("法人", f"法人{b['houjin_cd']}"), ("工程グループ", f"{len(us)}")])
+                attrs=[("法人", f"法人{b['houjin_cd']}"), ("工程グループ", f"{len(us)}")], actions=kbtn or None)
             return C.fcl(C.list_column("製品BOP", len(bops), C.select_list(items, self.bop_id, self.pick_bop, key="b")),
                           C.object_page(header, [C.obj_section(t, c, count=n) for t, c, n in secs]), ratio=(3, 7))
         right = ft.Column(parts, spacing=2, scroll=ft.ScrollMode.AUTO, expand=True)

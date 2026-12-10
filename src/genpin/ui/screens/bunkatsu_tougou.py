@@ -101,11 +101,11 @@ class BunkatsuTougou:
 
     # ------------------------------------------------------------------
     def draw(self):
-        self.root.content = ft.Column([self.subbar(), ft.Container(self.body(), expand=True)], spacing=0, expand=True)
-        try:
-            self.root.update()
-        except Exception:  # noqa: BLE001  (まだページに載っていない)
-            pass
+        # 場面ごとの key で載せる（使い続けるスキャン欄を送り直さない。C.set_body・C.scan_field。DESIGN_NOTES 275）
+        C.set_body(self.root, ft.Column([self.subbar(), ft.Container(self.body(), expand=True)], spacing=0, expand=True),
+                   f"bt_{self.mode}")
+        C.update_body(self.root)   # 送った後、作り直した部品・使い続ける部品を整える（DESIGN_NOTES 275・278）
+        C.update_scan_hints(self)
 
     def subbar(self) -> ft.Control:
         items = [("分割", None), ("統合", (len(self.t_lots) or None) if not self.t_res else None)]
@@ -162,7 +162,7 @@ class BunkatsuTougou:
         return out
 
     def scan_row(self, hint: str, on_scan) -> ft.Control:
-        self.scan = C.ScanField(self.ctx, hint, on_scan, candidates=self.kouho, key=f"scan_{self.mode}")
+        self.scan = C.scan_field(self, f"scan_{self.mode}", hint, on_scan, candidates=self.kouho)
         return self.scan.control
 
     # ------------------------------------------------------------------

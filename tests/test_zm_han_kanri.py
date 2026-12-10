@@ -191,8 +191,10 @@ async def test_tekiyou_kaishi_bi_to_group(db):
     assert e.value.code == "HOSHU_HAN_TEKIYOU_MIRAI"
     # 製品BOP の新しい版が作成中の工程グループを使う → 承認できない
     v2 = (await hoshu.han_shinki(db, "admin", "M_SEIHIN_BOP", v1))["id"]
-    await db.execute("UPDATE M_BOP_SHIYOU_KASHO SET koutei_group_id = $1 WHERE seihin_bop_id = $2 AND koutei_group_id = $3",
-                     [g2, v2, g1])
+    # 付け替えは保存で行う（品目の割当も新しい版の同じ工程へ移る。DESIGN_NOTES 239）
+    for u in await db.query("SELECT bop_shiyou_kasho_id FROM M_BOP_SHIYOU_KASHO WHERE seihin_bop_id = $1 AND koutei_group_id = $2"
+                            " AND sakujo_flg = 0", [v2, g1]):
+        await hoshu.hoshu_hozon(db, "admin", "M_BOP_SHIYOU_KASHO", {"koutei_group_id": g2}, u["bop_shiyou_kasho_id"])
     with pytest.raises(GyoumuError) as e:
         await hoshu.han_shounin(db, "admin", "M_SEIHIN_BOP", v2)
     assert e.value.code == "HOSHU_HAN_GROUP_SAKUSEI_CHUU"

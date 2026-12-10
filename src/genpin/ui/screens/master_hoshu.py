@@ -2,6 +2,8 @@
 
 左＝表の一覧（組織・装置・品目・工程・製品BOP・検査規格・作業標準・共通）、中＝行の一覧（検索・絞り込み・新規・Excel/CSV 取込・
 テンプレートの保存）、右＝選んだ行の入力欄（保存・複製・削除。版のある表は「新しい版」「承認」、品目と工程は「影響を確認」）。
+製品BOP・工程グループの表は、表の形でまとめて入れる・確かめる所。1件ずつ直すのは製品構成（/kousei）で、選んだ行の
+「製品構成で開く」で、その製品BOP・工程グループを製品構成で開く（services/kousei.hiraku_saki）。
 """
 from __future__ import annotations
 
@@ -10,7 +12,7 @@ import sys
 import flet as ft
 
 from genpin.schema.codes import label
-from genpin.services import hoshu, master, torikomi
+from genpin.services import hoshu, kousei, master, torikomi
 from genpin.services.kengen import kengen_ari
 
 from .. import components as C
@@ -169,7 +171,11 @@ class Hoshu:
                                 on_error=on_err)
         if r:
             self.err = None
-            self.ctx.notify(f"{self.meta['jp']}を{'登録' if f['id'] is None else '変更'}しました")
+            # 使用箇所の保存で、今の版に無い工程を指したまま移せずに残った行（DESIGN_NOTES 249）
+            nokori = sum(x["kensuu"] for x in (r.get("tsukekae") or {}).get("nokori") or [])
+            self.ctx.notify(f"{self.meta['jp']}を{'登録' if f['id'] is None else '変更'}しました" + (
+                f"。今の版に無い工程を指す品目の割当など {nokori} 件は移せずに残っています（製品構成の見直す点から外せます）"
+                if nokori else ""), "warn" if nokori else "info")
             self.ctx.log("hoshu-hozon", {"table": self.table, "id": r["id"], "new": f["id"] is None})
             self.sel = r["id"]
             self.form = self.form_from(r, r["id"])
@@ -374,7 +380,7 @@ class Hoshu:
                    spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)], spacing=8)
         head = ft.Row([C.txt(m["jp"], T.FS_H2, bold=True), C.txt(f"{self.res['kensuu']} 件", T.FS_SUB, color=T.SUB)]
                       + chips, spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER)
-        return ft.Column([head, tools, ft.Container(t.control, expand=True)], spacing=10, expand=True)
+        return ft.Column([head, tools] + self.kousei_annai() + [ft.Container(t.control, expand=True)], spacing=10, expand=True)
 
     def right(self) -> ft.Control:
         if not self.form:
@@ -400,6 +406,8 @@ class Hoshu:
             if self.meta["eikyou"]:
                 btns.append(C.button("影響を確認（逆展開）", self.eikyou, kind="text", key="btn_eikyou",
                                      icon=ft.Icons.ACCOUNT_TREE_OUTLINED))
+            if self.kousei_ok():
+                btns.append(self.kousei_btn())
         return ft.Container(ft.Column([title, ft.Column(ctrls, spacing=10, scroll=ft.ScrollMode.AUTO, expand=True)]
                                       + btns, spacing=10),
                             width=FORM_W, padding=16)
@@ -487,6 +495,7 @@ class Hoshu:
         tools = ft.Row([search, C.outline_button("絞り込み", self.choose_shibori, width=120, key="btn_shibori")], spacing=8,
                        vertical_alignment=ft.CrossAxisAlignment.CENTER)
         body = [bar, tools] + ([ft.Row(chips, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)] if chips else [])
+        body += self.kousei_annai()
         return ft.Container(ft.Column(body + [ft.Container(t.control, expand=True)], spacing=10, expand=True), padding=16)
 
     def f_end(self) -> ft.Control:
@@ -505,7 +514,9 @@ class Hoshu:
         if "joutai_kbn" in cmap and f["labels"].get("joutai_kbn"):
             tags.append(C.badge(f["labels"]["joutai_kbn"], "ok" if f["vals"].get("joutai_kbn") == "APPROVED" else "primary"))
         close = C.icon_button(ft.Icons.CLOSE, self.close_form, tooltip="閉じる", key="btn_close_form")
-        header = C.object_header(title, sub=" ".join(x for x in (m["jp"], mei) if x), tags=tags, actions=[close])
+        # 製品構成で開く（画面の移動）は見出しの右。フッターは終える操作
+        lead = [self.kousei_btn(height=T.BTN_H - 8, size=T.FS_SUB)] if f["id"] is not None and self.kousei_ok() else []
+        header = C.object_header(title, sub=" ".join(x for x in (m["jp"], mei) if x), tags=tags, actions=lead + [close])
         body: list[ft.Control] = []
         if self.err:
             body.append(C.error_to_panel(self.err))
@@ -526,6 +537,34 @@ class Hoshu:
         footer = C.footer_bar(acts, layout="wrap")   # 狭い列でボタンが多いので右寄せのまま折り返す
         return C.column_page(ft.Column(body, spacing=16, tight=True), header=header, footer=footer)
 
+    def kousei_ok(self) -> bool:
+        """選んだ行から製品構成（/kousei）を開けるか（製品BOP・工程グループの表で、製品構成を開ける利用者）。"""
+        m = next((x for x in getattr(self.ctx, "screens", None) or [] if getattr(x, "ROUTE", None) == "/kousei"), None)
+        return kousei.hiraku_taishou(self.table) and m is not None and self.ctx.can_open(m)
+
+    def kousei_btn(self, **kw) -> ft.Control:
+        return C.button("製品構成で開く", self.kousei_hiraku, kind="text", icon=ft.Icons.ACCOUNT_TREE_OUTLINED,
+                        key="btn_kousei", **kw)
+
+    def kousei_annai(self) -> list[ft.Control]:
+        """製品BOP・工程グループの表の上の案内（案内が入のときだけ）：役割の書き分け。"""
+        if not kousei.hiraku_taishou(self.table):
+            return []
+        return [C.next_step("1件ずつ直すときは行を選んで「製品構成で開く」、まとめて入れるときは「取込」")]
+
+    async def kousei_hiraku(self):
+        rid = self.form["id"] if self.form else None
+        if rid is None:
+            return
+        r = await C.run_guarded(self.ctx, lambda: kousei.hiraku_saki(self.db, self.table, rid))
+        if not r:
+            return
+        self.ctx.log("hoshu-kousei", {"table": self.table, "id": rid, **r})
+        if r["bop"]:      # sel：その行（品目の割当・工程など）を木で選んで開く
+            self.ctx.navigate("/kousei", bop=r["bop"], sel=r.get("sel"))
+        elif r["group"]:
+            self.ctx.navigate("/kousei", group=r["group"], sel=r.get("sel"))
+
     def close_form(self):
         self.form, self.sel, self.err = None, None, None
         self.draw()
@@ -537,6 +576,17 @@ async def _read(name: str, data: bytes):
 
 async def build(ctx, params: dict) -> ft.Control:
     h = Hoshu(ctx, params)
+    # ほかの画面（製品構成など）から開いたとき：参照の列での絞り込み（?<列>=ID）と、選んでおく行（?row=ID）
+    for c in h.meta["columns"]:
+        if c["kind"] == "ref" and c["col"] in params and str(params[c["col"]]).isdigit():
+            v = int(params[c["col"]])
+            vals = await C.run_guarded(ctx, lambda t=c["ref_table"]: hoshu.hoshu_sentakushi(ctx.db, t)) or []
+            h.shibori = {c["col"]: v}
+            h.shibori_label = {c["col"]: next((i["label"] for i in vals if i["value"] == v), str(v))}
+            break
     await C.run_guarded(ctx, h.load)
-    h.draw()
+    if str(params.get("row", "")).isdigit() and any(r["id"] == int(params["row"]) for r in h.res["rows"]):
+        await h.pick_row(int(params["row"]))
+    else:
+        h.draw()
     return h.root

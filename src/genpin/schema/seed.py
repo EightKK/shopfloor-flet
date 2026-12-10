@@ -771,9 +771,11 @@ async def _history(db: Database, I: _Ids) -> None:
             for m in (mats or hist_mat):
                 ml = await one(db, "SELECT hinmoku_id FROM T_LOT WHERE genpinhyo_no = $1", [m])
                 if ml["hinmoku_id"] == b["hinmoku_id"]:
-                    await kj.buzai_scan(db, user, j["koutei_jisseki_id"], m)
+                    await kj.buzai_scan(db, user, j["koutei_jisseki_id"], m, sagyousha_cd=worker)
         await at(t1)
-        return await kj.kanryou(db, user, j["koutei_jisseki_id"], ryouhin_suu=ryouhin, rank_suu=rank, furyou=furyou)
+        # 作業した本人として記録する（加わっていない作業者の記録は止まる。DESIGN_NOTES 231）
+        return await kj.kanryou(db, user, j["koutei_jisseki_id"], ryouhin_suu=ryouhin, rank_suu=rank, furyou=furyou,
+                                sagyousha_cd=worker)
 
     async def issue(no, bop, qty, t, gaibu=None, shiji=None):
         await at(t)
@@ -904,7 +906,7 @@ async def _history(db: Database, I: _Ids) -> None:
     await at(jst(27, 7, 30))
     j = await kj.kaishi(db, "sato", genpinhyo_no="JP1-0004821812", kyoten_cd="JP1", sagyousha_cd="S1002", sagyouku_cd="PL1")
     await at(jst(27, 7, 45))
-    await kj.chuudan(db, "sato", j["koutei_jisseki_id"], "DANDORI")
+    await kj.chuudan(db, "sato", j["koutei_jisseki_id"], "DANDORI", sagyousha_cd="S1002")
     await issue("JP1-0004821814", SEMI, 320, jst(27, 7, 10), shiji="C")
     await issue("JP1-0004821815", FG, 280, jst(25, 8))
     await step("JP1-0004821815", "JP1", "S1006", jst(25, 9), jst(25, 11), souchi="CL-120-02", ryouhin=280, sagyouku="SM1")

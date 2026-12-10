@@ -98,6 +98,11 @@ class Shell:
         self.nav_open = self.nav_pref
         self.current = None
         self.render_seq = 0
+        self.kiroku_routes: list[str] = []   # URL に残しただけで作り直さないルート（通知が来るまで。続けて記録しても取りこぼさない）
+        self.leave_ok_route: str | None = None   # 離れる前の確認を済ませて移るルート（その通知では問い合わせ直さない）
+        self.leave_q: dict | None = None   # ブラウザの戻るなどで破棄の確認を出している間 {'r': 最後に来たルート}
+        self.url_now = ""                  # 最後に通知が来たルート（URL）
+        self.shown_route: str = page.route or ""   # 今の画面が出している URL（ブラウザの戻るを取り消すときに戻す先）
         # 画面の組み方（theme.LAYOUT）。テーマを切り替えるとシェルごと作り直すので、ここで決めてよい
         self.fiori = T.LAYOUT == "fiori"
         self.smartcraft = T.LAYOUT == "smartcraft"
@@ -381,12 +386,10 @@ class Shell:
                               color=T.SHELL_TEXT, box=40, key="annai_btn",
                               tooltip="画面の中の案内を隠す" if on else "画面の中に案内を出す"),
                 bgcolor=f"{T.SHELL_TEXT},0.22" if on else None, border_radius=999)
-        if T.LAYOUT == "fiori":   # シェルバーでは記号のボタン（入のときは選択中の淡い面）
-            return ft.Container(
-                C.icon_button(ft.Icons.LIGHTBULB if on else ft.Icons.LIGHTBULB_OUTLINE, self.toggle_annai, size=22,
-                              color=T.PRIMARY_DARK if on else T.TEXT, box=40, key="annai_btn",
-                              tooltip="画面の中の案内を隠す" if on else "画面の中に案内を出す"),
-                bgcolor=T.SELECTED_BG if on else None, border_radius=T.RADIUS)
+        if T.LAYOUT == "fiori":   # シェルバーでは記号＋短い文字のボタン（記号だけだと入／切が見分けにくい。入は選択中の枠）
+            return C.button("案内", self.toggle_annai, kind="outline" if on else "text", selected=on,
+                            icon=ft.Icons.LIGHTBULB if on else ft.Icons.LIGHTBULB_OUTLINE, height=40, size=T.FS_SUB,
+                            key="annai_btn", tooltip="画面の中の案内を隠す" if on else "画面の中に案内を出す")
         return C.button("案内", self.toggle_annai, kind="outline" if on else "text", selected=on,
                         icon=ft.Icons.LIGHTBULB if on else ft.Icons.LIGHTBULB_OUTLINE, height=40, size=T.FS_SUB + 1,
                         key="annai_btn", tooltip="画面の中の案内を隠す" if on else "画面の中に案内を出す")
@@ -397,6 +400,7 @@ class Shell:
         self.annai_holder.content = self.annai_button()
         log("annai", C.annai_on())
         self.page.update()
+        C.refocus_scan()   # 押した「案内」にフォーカスを残さない（次の読取がスキャン欄に入るように）
 
     def open_help(self):
         from .guide import open_help
@@ -494,12 +498,31 @@ class Shell:
 
     # ---- ルーティング ----
     def _navigate(self, route: str, params: dict):
+        kiroku = bool(params.pop("_kiroku", False))   # 画面を作り直さず、URL（ブラウザの履歴）だけを今の状態にする
         r = route + ("?" + urlencode(params) if params else "")
         log("navigate", r)
+        if kiroku:
+            if r != self.shown_route:
+                self.kiroku_routes.append(r)
+                self.shown_route = r
+                C.spawn(self.page.push_route, r)
+            return
+        self.leave_check(lambda: self._go(r))
+
+    def _go(self, r: str):
         if r == (self.page.route or ""):
             C.spawn(self.render, r)
         else:
+            # 確かめ済みの移動：push_route の通知（on_route_change）でもう一度問い合わせない（DESIGN_NOTES 271）
+            self.leave_ok_route = r
             C.spawn(self.page.push_route, r)
+
+    def leave_check(self, proceed, on_cancel=None):
+        """今の画面が「離れる前に確かめること」（ctx.leave_guard）を登録していれば問い合わせ、よければ proceed を呼ぶ（DESIGN_NOTES 256）。"""
+        guard = self.ctx.leave_guard
+        if guard is None:
+            return proceed()
+        return guard(proceed, on_cancel=on_cancel)
 
     def find(self, path: str):
         for m in self.screens:
@@ -511,12 +534,57 @@ class Shell:
         return next((m for m in self.screens if m.ROUTE == "/"), None), ""
 
     async def on_route_change(self, e):
-        await self.render(e.route)
+        r = e.route or ""
+        if r in self.kiroku_routes:
+            # 画面の中の切替を URL に残しただけ（作り直さない。戻る・再読込ではこの URL から開く）。通知は記録した順に来るので、
+            # これより前に記録したものも済んだことにする
+            del self.kiroku_routes[:self.kiroku_routes.index(r) + 1]
+            return
+        self.kiroku_routes.clear()
+        self.url_now = r
+        if self.leave_ok_route is not None:
+            ok, self.leave_ok_route = self.leave_ok_route == r, None
+            if ok:
+                await self.render(r)
+                return
+        q = self.leave_q
+        if q is not None:
+            dl = C._open_dialogs(self.page)
+            if dl is not None and not dl:   # 確認がどちらも押されずに閉じた：もう待たない
+                self.leave_q = None
+            else:
+                # 破棄の確認を出している間にもう一度戻る・進む：確認を重ねず、行き先だけを最後のルートにする
+                # （「破棄する」は今の URL の画面を開き、「入力に戻る」は元の URL を積み直す。DESIGN_NOTES 271）
+                q["r"] = r
+                log("leave-wait", r)
+                return
+        prev = self.shown_route
+        if self.ctx.leave_guard is not None and r != prev:
+            # ブラウザの戻る・進む・URL の直書き：入力中なら破棄を確かめる。「入力に戻る」なら元の URL を積み直す（作り直さない）
+            q = self.leave_q = {"r": r}
+
+            def back():
+                self.leave_q = None
+                if prev and self.url_now != prev:
+                    self.kiroku_routes.append(prev)
+                    C.spawn(self.page.push_route, prev)
+                log("leave-cancel", {"route": q["r"], "back": prev})
+
+            def go():
+                self.leave_q = None
+                C.spawn(self.render, q["r"])
+
+            self.leave_check(go, on_cancel=back)
+            return
+        await self.render(r)
 
     async def render(self, route: str | None = None):
         self.render_seq += 1
         seq = self.render_seq
         t_in = time.perf_counter()
+        self.shown_route = (route if route is not None else self.page.route) or ""
+        self.leave_q = None
+        self.ctx.leave_guard = None   # 前の画面の「離れる前に確かめること」を外す（作る画面が build で登録し直す）
         path, params = split_route(route if route is not None else self.page.route)
         # 前の画面で開いていたダイアログを閉じる（戻る・ハッシュの変更で移ったときに画面に残らないように）
         n_dlg = C.close_all_dialogs(self.page)
@@ -646,10 +714,14 @@ class Shell:
 
         async def apply():
             C.close_dialog(self.ctx)
-            r = await C.run_guarded(self.ctx, lambda: self.ctx.set_user(state["user"], state["area"]))
-            if r:
-                self.ctx.notify(f"{r['user_mei']}（{r['sagyouku_cd']} {r['sagyouku_mei']}）に切り替えました")
-                await self.render()
+
+            async def do():
+                r = await C.run_guarded(self.ctx, lambda: self.ctx.set_user(state["user"], state["area"]))
+                if r:
+                    self.ctx.notify(f"{r['user_mei']}（{r['sagyouku_cd']} {r['sagyouku_mei']}）に切り替えました")
+                    await self.render()
+
+            self.leave_check(lambda: C.spawn(do))   # 画面を作り直すので、入力中なら破棄を確かめる
 
         redraw()
         content = ft.Row([

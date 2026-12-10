@@ -305,10 +305,11 @@ async def sagyou_hyoujun(db: Database, hinmoku_id: int, koutei_cd: str) -> dict 
 async def hinmoku_shiyou_kasho(db: Database, hinmoku_id: int) -> dict:
     """品目の使用箇所（どの製品BOPのどのステップで投入・産出されるか）と、その品目を使う仕掛・在庫のロット（変更の影響確認用）。
 
-    戻り値: {'wariate': [{'itm_cd'(製品),'han','shiyou_jun','koutei_group_mei','step_no','koutei_mei','tounyuu_sanshutsu_kbn'}],
+    戻り値: {'wariate': [{'seihin_bop_id','itm_cd'(製品),'han','joutai_kbn'(製品BOP の版の状態),'shiyou_jun','koutei_group_mei',
+                          'step_no','koutei_mei','tounyuu_sanshutsu_kbn'}],
              'lots': [{'genpinhyo_no','butsuri_joutai_kbn','genzai_suuryou','kyoten_cd'}]}
     """
-    w = await db.query("""SELECT pi.itm_cd, b.han, u.shiyou_jun, g.koutei_group_mei, s.step_no, p.koutei_mei, w.tounyuu_sanshutsu_kbn
+    w = await db.query("""SELECT b.seihin_bop_id, pi.itm_cd, b.han, b.joutai_kbn, u.shiyou_jun, g.koutei_group_mei, s.step_no, p.koutei_mei, w.tounyuu_sanshutsu_kbn
                             FROM M_BOP_HINMOKU_WARIATE w
                             JOIN M_BOP_SHIYOU_KASHO u ON u.bop_shiyou_kasho_id = w.bop_shiyou_kasho_id
                             JOIN M_SEIHIN_BOP b ON b.seihin_bop_id = u.seihin_bop_id

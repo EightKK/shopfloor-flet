@@ -72,6 +72,10 @@ MESSAGES: dict[str, dict] = {
     "TACHAKUSHU": {"no": 10, "level": "WARN",
                    "text": "このロットは{sagyousha_mei}さんが {chakushu_jikoku} から作業中です。"
                            "一緒に作業するなら「作業に加わる」を押してください。"},
+    # 他の人が中断中（TACHAKUSHU の中断中の言い方。DESIGN_NOTES 260。1文目が1行に収まるよう「このロットは」を付けない。276）
+    "TACHUUDAN": {"no": 10, "level": "WARN",
+                  "text": "{sagyousha_mei}さんが {chakushu_jikoku} に着手し、中断しています。"
+                          "一緒に作業するなら「作業に加わる」を押してください。"},
     "IDOU_HITSUYOU": {"no": 12, "level": "WARN", "text": "{kyoten_mei}へ移動"},
     "HYOUJUN_CHOUKA": {"no": 13, "level": "WARN", "text": "標準超過"},
     "TORIKESHI_KANRYOU_ZUMI": {"no": 14, "level": "ERROR",
@@ -86,6 +90,9 @@ MESSAGES: dict[str, dict] = {
     "SOUCHI_MI_SCAN": {"text": "装置をスキャンしてください（型式 {hitsuyou_katashiki}）。"},
     "SAGYOUSHA_NASHI": {"text": "作業者 {sagyousha_cd} が見つかりません。作業者カードを確かめてください。"},
     "SAGYOUSHA_JUUFUKU": {"text": "{sagyousha_mei}さんはすでにこの作業に入っています。"},
+    # 加わっていない作業者の完了・中断・再開・不良・部材の記録（DESIGN_NOTES 231）
+    "SAGYOU_MI_SANKA": {"text": "この作業に加わっていません（{sagyousha_mei}さんが作業中）。"
+                                "「作業に加わる」を押してから操作してください。"},
     "JISSEKI_NASHI": {"text": "工程実績が見つかりません。"},
     "JISSEKI_JOUTAI": {"text": "この工程実績は{joutai}のため、この操作はできません。"},
     "BUZAI_JUUFUKU": {"text": "この部材の現品票（{genpinhyo_no}）はすでに読みました。"},
@@ -162,6 +169,14 @@ MESSAGES: dict[str, dict] = {
                                         "適用開始日が来てから承認するか、適用開始日を今日以前に直してください。"},
     "HOSHU_HAN_GROUP_SAKUSEI_CHUU": {"text": "製品BOP {itm_cd} 版{han} は作成中の工程グループ（{groups}）を使っているため承認できません。"
                                              "先に工程グループを承認してください。"},
+    "HOSHU_HAN_KORITSU": {"text": "承認できません。{basho} に、今の工程グループの版に無い工程を指す品目の割当などが {kensuu} 件あります"
+                                  "（{uchiwake}）。"},
+    "BOP_TSUKEKAE_FUKA": {"text": "工程グループを {group} に変えられません。{koutei} の{shurui} {kensuu} 件の移す先の工程が"
+                                  "決まりません。先に{hazusu}を外すか、同じ工程のある版を選んでください。"},
+    "HOSHU_HAN_SAKUSEI_CHUU_ARI": {"text": "{taishou}には作成中の版{han}があります。新しい版は作らずに、その版を直すか、"
+                                           "削除してから作ってください。"},
+    "BOP_WARIATE_JUUFUKU": {"text": "この工程にはもう {hinmoku}（{kbn}）があります。数量などを変えるときは、その行を選んで"
+                                    "「直す」を押してください。"},
     "HOSHU_TORIKOMI_ERR": {"text": "取込めませんでした（{kensuu}件のエラー。何も登録していません）：{ichiran}"},
     "TORIKOMI_FILE_FUSEI": {"text": "ファイルを読めません：{riyuu}"},
     # ---- 倉庫：出荷の配分・ピッキング、棚卸（services/souko.py） ----

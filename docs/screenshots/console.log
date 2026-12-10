@@ -1,0 +1,128 @@
+debug: Injecting <script> tag. Using callback.
+log: Flutter app loaded
+log: Starting up Python worker: http://127.0.0.1:8877/, args: [object Object]
+warning: [.WebGL-0x3354098e4200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels
+warning: [.WebGL-0x3354098e4200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels
+warning: [.WebGL-0x3354098e4200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels
+warning: [.WebGL-0x3354098e4200]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)
+log: python_module_name: main
+log: micropip_include_pre: False
+log: Downloading app archive
+log: Adding __pypackages__ to sys.path
+log: Loading msgpack
+log: Loaded msgpack
+log: Python worker initialized: http://127.0.0.1:8877/
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans SC 96 at assets/fonts/notosanssc/v37/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaG9_FnYkldv7JjxkkgFsFSSOPMOkySAZ73y9ViAt3acb8NexQ2w.119.woff2.
+warning: Font Noto Sans SC 96 at assets/fonts/notosanssc/v37/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaG9_FnYkldv7JjxkkgFsFSSOPMOkySAZ73y9ViAt3acb8NexQ2w.119.woff2 is permanently unavailable.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans SC 82 at assets/fonts/notosanssc/v37/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaG9_FnYkldv7JjxkkgFsFSSOPMOkySAZ73y9ViAt3acb8NexQ2w.105.woff2.
+warning: Font Noto Sans SC 82 at assets/fonts/notosanssc/v37/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaG9_FnYkldv7JjxkkgFsFSSOPMOkySAZ73y9ViAt3acb8NexQ2w.105.woff2 is permanently unavailable.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans TC 95 at assets/fonts/notosanstc/v36/-nFuOG829Oofr2wohFbTp9ifNAn722rq0MXz76Cy_C8mrWSt1KeqzFVoizG-KdWhyhvKuGOf8EUcrq3YKp7nxxk.114.woff2.
+warning: Font Noto Sans TC 95 at assets/fonts/notosanstc/v36/-nFuOG829Oofr2wohFbTp9ifNAn722rq0MXz76Cy_C8mrWSt1KeqzFVoizG-KdWhyhvKuGOf8EUcrq3YKp7nxxk.114.woff2 is permanently unavailable.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans TC 100 at assets/fonts/notosanstc/v36/-nFuOG829Oofr2wohFbTp9ifNAn722rq0MXz76Cy_C8mrWSt1KeqzFVoizG-KdWhyhvKuGOf8EUcrq3YKp7nxxk.119.woff2.
+warning: Font Noto Sans TC 100 at assets/fonts/notosanstc/v36/-nFuOG829Oofr2wohFbTp9ifNAn722rq0MXz76Cy_C8mrWSt1KeqzFVoizG-KdWhyhvKuGOf8EUcrq3YKp7nxxk.119.woff2 is permanently unavailable.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans HK 99 at assets/fonts/notosanshk/v32/nKKF-GM_FYFRJvXzVXaAPe97P1KHynJFP716qHB--oD7kYrUzT7-NvA3pTohjc3XVtNXX8A7gG1LO2KAPAw.114.woff2.
+warning: Font Noto Sans HK 99 at assets/fonts/notosanshk/v32/nKKF-GM_FYFRJvXzVXaAPe97P1KHynJFP716qHB--oD7kYrUzT7-NvA3pTohjc3XVtNXX8A7gG1LO2KAPAw.114.woff2 is permanently unavailable.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans HK 104 at assets/fonts/notosanshk/v32/nKKF-GM_FYFRJvXzVXaAPe97P1KHynJFP716qHB--oD7kYrUzT7-NvA3pTohjc3XVtNXX8A7gG1LO2KAPAw.119.woff2.
+warning: Font Noto Sans HK 104 at assets/fonts/notosanshk/v32/nKKF-GM_FYFRJvXzVXaAPe97P1KHynJFP716qHB--oD7kYrUzT7-NvA3pTohjc3XVtNXX8A7gG1LO2KAPAw.119.woff2 is permanently unavailable.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans JP 119 at assets/fonts/notosansjp/v53/-F6jfjtqLzI2JPCgQBnw7HFyzSD-AsregP8VFBEj756wwr4v0qHnANADNsISRDl2PRkiiWsg.119.woff2.
+warning: Font Noto Sans JP 119 at assets/fonts/notosansjp/v53/-F6jfjtqLzI2JPCgQBnw7HFyzSD-AsregP8VFBEj756wwr4v0qHnANADNsISRDl2PRkiiWsg.119.woff2 is permanently unavailable.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans JP 116 at assets/fonts/notosansjp/v53/-F6jfjtqLzI2JPCgQBnw7HFyzSD-AsregP8VFBEj756wwr4v0qHnANADNsISRDl2PRkiiWsg.116.woff2.
+warning: Font Noto Sans JP 116 at assets/fonts/notosansjp/v53/-F6jfjtqLzI2JPCgQBnw7HFyzSD-AsregP8VFBEj756wwr4v0qHnANADNsISRDl2PRkiiWsg.116.woff2 is permanently unavailable.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans KR 105 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.105.woff2.
+warning: Font Noto Sans KR 105 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.105.woff2 is permanently unavailable.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans KR 106 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.106.woff2.
+warning: Font Noto Sans KR 106 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.106.woff2 is permanently unavailable.
+warning: Font fallback service has reached the maximum number of global failures without a single success. This may indicate a problem with the fontFallbackBaseUrl (currently "assets/fonts/"). Disabling service for this session.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans KR 107 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.107.woff2.
+warning: Font Noto Sans KR 107 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.107.woff2 is permanently unavailable.
+warning: Font fallback service has reached the maximum number of global failures without a single success. This may indicate a problem with the fontFallbackBaseUrl (currently "assets/fonts/"). Disabling service for this session.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans KR 95 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.95.woff2.
+warning: Font Noto Sans KR 95 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.95.woff2 is permanently unavailable.
+warning: Font fallback service has reached the maximum number of global failures without a single success. This may indicate a problem with the fontFallbackBaseUrl (currently "assets/fonts/"). Disabling service for this session.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans KR 100 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.100.woff2.
+warning: Font Noto Sans KR 100 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.100.woff2 is permanently unavailable.
+warning: Font fallback service has reached the maximum number of global failures without a single success. This may indicate a problem with the fontFallbackBaseUrl (currently "assets/fonts/"). Disabling service for this session.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans KR 103 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.103.woff2.
+warning: Font Noto Sans KR 103 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.103.woff2 is permanently unavailable.
+warning: Font fallback service has reached the maximum number of global failures without a single success. This may indicate a problem with the fontFallbackBaseUrl (currently "assets/fonts/"). Disabling service for this session.
+error: Failed to load resource: the server responded with a status of 404 (File not found)
+warning: Permanent HTTP failure (status 404) for Noto Sans KR 104 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.104.woff2.
+warning: Font Noto Sans KR 104 at assets/fonts/notosanskr/v36/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLGC5nwuDo-KBTUm6CryotyJROlrnQ.104.woff2 is permanently unavailable.
+warning: Font fallback service has reached the maximum number of global failures without a single success. This may indicate a problem with the fontFallbackBaseUrl (currently "assets/fonts/"). Disabling service for this session.
+warning: Could not find a set of Noto fonts to display all missing characters. Please add a font asset for the missing characters. See: https://docs.flutter.dev/cookbook/design/fonts
+log: [GENPIN] seed-zurashi {"kyou": "2026-12-10", "shuu": 1}
+log: [GENPIN] user {"user_cd": "takahashi", "kyoten_cd": "JP1", "sagyouku_cd": "PL1", "sagyousha_cd": "S1001"}
+log: [GENPIN] startup {"open_ms": 4810, "seed_ms": 16564, "seeded": true, "route": "/", "versions": {"flet": "1.1.4", "pyodide": "314.0.7", "python": "3.14.2", "pglite": "0.6.0", "postgres": "19.0"}}
+log: [GENPIN] screen {"route": "/", "params": {}, "ms": 361, "db_n": 96, "db_ms": 303, "pre_ms": 25, "upd_ms": 61}
+log: [GENPIN] ready
+log: [GENPIN] screen {"route": "/genpinhyo-hakkou", "params": {}, "ms": 40, "db_n": 8, "db_ms": 34, "pre_ms": 29, "upd_ms": 21}
+log: [GENPIN] screen {"route": "/koutei-jisseki", "params": {}, "ms": 158, "db_n": 22, "db_ms": 75, "pre_ms": 16, "upd_ms": 40}
+log: [GENPIN] lot {"no": "JP1-0004821802", "joutai": "KAISHI_MACHI", "step": 20, "errors": []}
+log: [GENPIN] kaishi {"no": "JP1-0004821802", "jisseki": "WR-JP1-261210-0001", "tsuika": []}
+log: [GENPIN] furyou {"DAKON": "3.0000", "IBUTSU": "1.0000"}
+log: [GENPIN] kanryou {"jisseki": "WR-JP1-261210-0001", "kekka": {"tounyuu": "500.0000", "ryouhin": "496", "furyou": "4.0000", "rank": {}, "tani": "個", "tounyuu_moto": "500.0000", "moto_tani": "個", "taishou": "['JP1-0004821802']"}, "lots": [["JP1-0004821802", "GOOD", null, "496"], ["JP1-0004821803", "NG", null, "4.0000"]], "henkan": ["LT-JP1-261210-0001"], "label": 1}
+log: [GENPIN] screen {"route": "/", "params": {}, "ms": 299, "db_n": 97, "db_ms": 262, "pre_ms": 27, "upd_ms": 36}
+log: [GENPIN] screen {"route": "/koutei-jisseki", "params": {}, "ms": 239, "db_n": 22, "db_ms": 100, "pre_ms": 17, "upd_ms": 47}
+log: [GENPIN] lot {"no": "JP1-0004821771", "joutai": "CHAKUSHU_FUKA", "step": 20, "errors": ["FUGOUKAKU", "KOUTEI_SUBETE_KANRYOU"]}
+log: [GENPIN] r2a-moto JP1-0004821810 300.0000
+log: [GENPIN] screen {"route": "/bunkatsu-tougou", "params": {"no": "JP1-0004821810"}, "ms": 30, "db_n": 2, "db_ms": 11, "pre_ms": 11, "upd_ms": 25}
+log: [GENPIN] screen {"route": "/bunkatsu-tougou", "params": {"mode": "tougou"}, "ms": 6, "db_n": 0, "db_ms": 0, "pre_ms": 24, "upd_ms": 16}
+log: [GENPIN] r2a-tougou-add JP1-0004821814 1 320.0000
+log: [GENPIN] r2a-tougou-add JP1-0004821816 2 470.0000
+log: [GENPIN] r2a-zaiko {"view": 0, "rows": 28, "rows2": 0, "f": {"houjin": null, "kyoten": null, "itm": null, "joutai": null}}
+log: [GENPIN] screen {"route": "/zaiko", "params": {"view": "0"}, "ms": 56, "db_n": 5, "db_ms": 19, "pre_ms": 20, "upd_ms": 104}
+log: [GENPIN] r2a-zaiko {"view": 1, "rows": 17, "rows2": 0, "f": {"houjin": null, "kyoten": null, "itm": null, "joutai": null}}
+log: [GENPIN] screen {"route": "/zaiko", "params": {"view": "1"}, "ms": 44, "db_n": 4, "db_ms": 24, "pre_ms": 22, "upd_ms": 74}
+log: [GENPIN] r2a-zaiko {"view": 4, "rows": 21, "rows2": 20, "f": {"houjin": null, "kyoten": null, "itm": null, "joutai": null}}
+log: [GENPIN] screen {"route": "/zaiko", "params": {"view": "4"}, "ms": 94, "db_n": 9, "db_ms": 50, "pre_ms": 30, "upd_ms": 86}
+log: [GENPIN] ukeharai {"mode": "suuryou", "kikan": ["2026-12-01", "2026-12-10"], "rows": 35, "shisan": null, "keikoku": 0}
+log: [GENPIN] r2a-zaiko {"view": 5, "rows": 35, "rows2": 0, "f": {"houjin": null, "kyoten": null, "itm": null, "joutai": null}}
+log: [GENPIN] screen {"route": "/zaiko", "params": {"view": "5"}, "ms": 291, "db_n": 35, "db_ms": 68, "pre_ms": 26, "upd_ms": 148}
+log: [GENPIN] idou-list {"houjin": "A", "kubun": null, "joutai": null, "n": 17}
+log: [GENPIN] screen {"route": "/idou", "params": {}, "ms": 55, "db_n": 3, "db_ms": 22, "pre_ms": 22, "upd_ms": 38}
+log: [GENPIN] screen {"route": "/", "params": {}, "ms": 254, "db_n": 97, "db_ms": 221, "pre_ms": 19, "upd_ms": 51}
+log: [GENPIN] idou-list {"houjin": "A", "kubun": null, "joutai": null, "n": 17}
+log: [GENPIN] screen {"route": "/idou", "params": {}, "ms": 37, "db_n": 3, "db_ms": 22, "pre_ms": 22, "upd_ms": 33}
+log: [GENPIN] idou-tsumi JP1-0004821808
+log: [GENPIN] trace {"kiten": "JP1-0004821780", "houkou": "KOUKOU", "nodes": 11, "edges": 10, "houjin": ["A", "B"], "sedai": 5}
+log: [GENPIN] screen {"route": "/trace", "params": {"genpinhyo_no": "JP1-0004821780"}, "ms": 54, "db_n": 15, "db_ms": 33, "pre_ms": 19, "upd_ms": 24}
+log: [GENPIN] trace-graph {"view": [654, 522], "base": 0.322, "svg": [1956, 856]}
+log: [GENPIN] screen {"route": "/master", "params": {"tab": "bop"}, "ms": 26, "db_n": 7, "db_ms": 16, "pre_ms": 20, "upd_ms": 28}
+log: [GENPIN] screen {"route": "/master", "params": {"tab": "hinmoku"}, "ms": 47, "db_n": 2, "db_ms": 16, "pre_ms": 45, "upd_ms": 49}
+log: [GENPIN] kousei-load {"bops": 9, "groups": 10, "view": "ichiran"}
+log: [GENPIN] screen {"route": "/kousei", "params": {}, "ms": 144, "db_n": 22, "db_ms": 46, "pre_ms": 25, "upd_ms": 85}
+log: [GENPIN] navigate /kousei?view=seihin&bop=8
+log: [GENPIN] kousei-view {"view": "seihin", "bop": 8}
+log: [GENPIN] navigate /kousei?view=seihin&bop=2
+log: [GENPIN] kousei-view {"view": "seihin", "bop": 2}
+log: [GENPIN] kousei-pick ["u", 5]
+log: [GENPIN] kousei-load {"bops": 9, "groups": 10, "view": "group"}
+log: [GENPIN] screen {"route": "/kousei", "params": {"view": "group"}, "ms": 126, "db_n": 22, "db_ms": 53, "pre_ms": 20, "upd_ms": 26}
+log: [GENPIN] kousei-load {"bops": 9, "groups": 10, "view": "seihin"}
+log: [GENPIN] screen {"route": "/kousei", "params": {"view": "seihin"}, "ms": 103, "db_n": 22, "db_ms": 37, "pre_ms": 19, "upd_ms": 35}
+log: [GENPIN] navigate /kousei?view=seihin&bop=4
+log: [GENPIN] kousei-view {"view": "seihin", "bop": 4}
+log: [GENPIN] kousei-form 工程グループを足す
+log: [GENPIN] notify info 工程グループを足しました
+log: [GENPIN] kousei-hozon 工程グループを足しました
+log: [GENPIN] kousei-load {"bops": 9, "groups": 10, "view": "seihin"}
+log: [GENPIN] screen {"route": "/sekkei", "params": {"tab": "functions"}, "ms": 21, "db_n": 0, "db_ms": 0, "pre_ms": 25, "upd_ms": 74}
+log: [GENPIN] screen {"route": "/sekkei", "params": {"tab": "bpmn"}, "ms": 5, "db_n": 0, "db_ms": 0, "pre_ms": 33, "upd_ms": 23}
+log: [DOCS] diagram docs/bpmn/flow1.svg {'view': [974, 390], 'base': 0.748}
+log: [GENPIN] screen {"route": "/sekkei", "params": {"tab": "er"}, "ms": 7, "db_n": 0, "db_ms": 0, "pre_ms": 27, "upd_ms": 25}
+log: [DOCS] diagram docs/dm/dm_er_m1.svg {'view': [974, 273], 'base': 1.0}
+log: [GENPIN] screen {"route": "/settei", "params": {}, "ms": 18, "db_n": 0, "db_ms": 0, "pre_ms": 14, "upd_ms": 14}

@@ -101,21 +101,15 @@ class Hinshitsu:
         body = [self.tab_list, self.tab_kensa, self.tab_torikeshi][self.tab]()
         tabs = C.tabs([(TABS[0], len(self.rows) if self.rows else None), (TABS[1], None), (TABS[2], None)],
                       self.tab, self.set_tab)
+        # タブごとの key で載せる（使い続けるスキャン欄を送り直さない。C.set_body・C.scan_field。DESIGN_NOTES 275）
         if C.is_fiori():   # タブは白い帯、保留・不合格は一覧と詳細の2列（Flexible Column Layout）
-            self.root.content = C.fiori_page(body, tabs=tabs, own_surface=True)   # どのタブも C.fcl の列
-            try:
-                self.root.update()
-            except Exception:  # noqa: BLE001
-                pass
-            return
-        self.root.content = ft.Column([C.tabs([(TABS[0], len(self.rows) if self.rows else None), (TABS[1], None),
-                                               (TABS[2], None)], self.tab, self.set_tab),
-                                       ft.Container(body, expand=True, padding=ft.Padding.only(top=10))],
-                                      spacing=0, expand=True)
-        try:
-            self.root.update()
-        except Exception:  # noqa: BLE001
-            pass
+            C.set_body(self.root, C.fiori_page(body, tabs=tabs, own_surface=True), f"hs_{self.tab}")   # どのタブも C.fcl の列
+        else:
+            C.set_body(self.root, ft.Column([C.tabs([(TABS[0], len(self.rows) if self.rows else None), (TABS[1], None),
+                                                     (TABS[2], None)], self.tab, self.set_tab),
+                                             ft.Container(body, expand=True, padding=ft.Padding.only(top=10))],
+                                            spacing=0, expand=True), f"hs_{self.tab}")
+        C.update_body(self.root)   # 送った後、作り直した部品・使い続ける部品を整える（DESIGN_NOTES 275・278）
 
     # ================================================================ タブ1：保留・不合格
     async def load_list(self):
@@ -279,7 +273,7 @@ class Hinshitsu:
         self.ctx.page.show_dialog(dlg)
 
     def tab_list(self) -> ft.Control:
-        scan = C.ScanField(self.ctx, "現品票をスキャン", self.on_scan, candidates=self.list_kouho, key="hs_scan")
+        scan = C.scan_field(self, "hs_scan", "現品票をスキャン", self.on_scan, candidates=self.list_kouho)
         scan.control.expand = True
         t = C.SelTable([("現品票番号", 168), ("品目・工程", 5), ("数量", 84, "right"), ("", 12), ("状態・理由", 5)],
                        self.pick, key="hs")
@@ -551,7 +545,7 @@ class Hinshitsu:
             self.draw()
 
     def tab_kensa(self) -> ft.Control:
-        scan = C.ScanField(self.ctx, "検査するロットの現品票をスキャン", self.k_scan, candidates=self.k_kouho, key="k_scan")
+        scan = C.scan_field(self, "k_scan", "検査するロットの現品票をスキャン", self.k_scan, candidates=self.k_kouho)
         left: list[ft.Control] = [scan.control]
         parts: dict = {}   # SAP Fiori風で組み直すための部品（標準の組み方には使わない）
         if self.k_err:
@@ -721,7 +715,7 @@ class Hinshitsu:
                          f"着手前の待ちに戻します。{extra}", run, ok_text="取り消す", danger=True)
 
     def tab_torikeshi(self) -> ft.Control:
-        scan = C.ScanField(self.ctx, "訂正するロットの現品票をスキャン", self.t_scan, candidates=self.t_kouho, key="t_scan")
+        scan = C.scan_field(self, "t_scan", "訂正するロットの現品票をスキャン", self.t_scan, candidates=self.t_kouho)
         ctrls: list[ft.Control] = [scan.control]
         parts: dict = {}   # SAP Fiori風で組み直すための部品
         if self.t_no is None and not self.t_err:
@@ -767,5 +761,7 @@ async def build(ctx, params: dict) -> ft.Control:
     await h.load_list()
     if params.get("no") and h.tab == 1:
         await h.k_scan(params["no"])
+    elif params.get("no") and h.tab == 2:   # 工程実績入力の登録結果の「完了を取り消す」から（そのロットの完了を出す）
+        await h.t_scan(params["no"])
     h.draw()
     return h.root
